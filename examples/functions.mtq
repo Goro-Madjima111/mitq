@@ -1,0 +1,26 @@
+fn square(x) {
+    return x * x
+}
+
+fn doubleValue(x) {
+    return x * 2
+}
+
+fn apply(operation, value) {
+    return operation(value)
+}
+
+fn choose(useSquare) {
+    if useSquare {
+        return square
+    }
+    return doubleValue
+}
+
+print square(5)
+calculate = square
+print calculate(6)
+print apply(doubleValue, 7)
+print choose(true)(8)
+operations = [square, doubleValue]
+print operations[1](9)

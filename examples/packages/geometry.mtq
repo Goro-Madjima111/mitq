@@ -1,0 +1,7 @@
+fn square(x) {
+    return x * x
+}
+
+fn distanceSquared(x, y) {
+    return square(x) + square(y)
+}

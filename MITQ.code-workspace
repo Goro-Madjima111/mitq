@@ -1,0 +1,4 @@
+{
+  "folders": [{ "name": "MITQ", "path": "." }],
+  "settings": { "files.exclude": { ".tools": true, ".zig-cache": true } }
+}

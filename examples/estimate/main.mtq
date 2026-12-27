@@ -1,0 +1,22 @@
+import webview
+
+// The UI sends a project name and an array of numbers.
+fn estimate(project, values) {
+    hours = values[0]
+    rate = values[1]
+    discount = values[2]
+    if hours <= 0 or rate <= 0 or discount < 0 or discount > 100 {
+        return [false, "Проверьте часы, ставку и процент скидки"]
+    }
+
+    subtotal = hours * rate
+    saved = subtotal * discount / 100
+    total = subtotal - saved
+
+    // Events update history. The return value updates the current estimate.
+    webview.emit("calculated", [project, hours, total])
+    return [true, subtotal, saved, total]
+}
+
+webview.bind("estimate", estimate)
+webview.file("MITQ · Смета проекта", "index.html", 950, 680)

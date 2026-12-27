@@ -1,0 +1,169 @@
+import {spawnSync} from 'node:child_process';
+import {mkdtempSync, writeFileSync, rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join, resolve} from 'node:path';
+import {fileURLToPath} from 'node:url';
+import assert from 'node:assert/strict';
+
+const root = fileURLToPath(new URL('../',import.meta.url));
+const native = process.argv.includes('--native');
+const executables = process.argv.slice(2).filter(x=>x!=='--native').map(x=>resolve(x));
+if (!executables.length) executables.push(join(root,'dist',process.platform==='win32'?'mitq.exe':'mitq'));
+const cases = [
+  ["print 2+3*4, (2+3)*4, 12/3/2", "14 20 2\n", ""],
+  ["x=1 repeat 3 {repeat 2 {x=x+1}} print x", "7\n", ""],
+  ["if 3!=3 {print 0} else {print -2.5}", "-2.5\n", ""],
+  ['// hello\n name="Մի" print name+"տք"', "Միտք\n", ""],
+  ["print 1\nprint 2/0", "1\n", "Строка 2"],
+  ["repeat -1 {}", "", "целое"],
+  ["print x", "", "Неизвестная"],
+  ["if true { print 1", "", "Ожидалось"],
+  ["if 1 {}", "", "Условие"],
+  ["print 1 == 1, 2 <= 3, 5 >= 6", "true true false\n", ""],
+  ["n=3;repeat n {n=n-1} print n", "0\n", ""],
+  ["repeat 0 {print unknown} if false {print 1/0}", "", ""],
+  ["print 123; if true {", "", "Ожидалось"],
+  ["print 1,missing", "", "Неизвестная"],
+  ["repeat 2.5 {}", "", "целое"],
+  ["print true+2", "", "Ожидалось число"],
+  ['print "x"+1', "", "Ожидалось число"],
+  ['print true==1, "x"!="y", false==false', "false true true\n", ""],
+  ['s="A" t=s repeat 4 {s=s+"B"} t=t print s,t', "ABBBB A\n", ""],
+  ["print \"\\u0410\\n\\x42\\101\\t\\\"\\\\\\U0001F642\"", 'А\nBA\t"\\🙂\n', ""],
+  ["print \"a\\000b\"==\"a\", \"a\\000\"+\"b\"", "false a\0b\n", ""],
+  ["\ufeff/* hi\n */ _a2=.25;print -(-_a2),1_000,0x1.8p2", "0.25 1000 6\n", ""],
+  ["print 0.1+0.2,1e6,1e-5", "0.30000000000000004 1e+06 1e-05\n", ""],
+  ["if true {x=10} print x", "10\n", ""],
+  ["print 3>2,1<0,1>=1,2!=2", "true false true false\n", ""],
+  ["print 1 }", "", "Лишняя скобка"],
+  ["x=0 repeat 100000 {x=x+1} print x", "100000\n", ""],
+  ["//" + "x".repeat(20000) + "\nprint 42", "42\n", ""],
+  ["", "", ""],
+  ["f=sq fn sq(n){return n*n} print f(5),f==sq,f==len", "25 true false\n", ""],
+  ["fn apply(f,x){return f(x)} print apply(len,[1,2])", "2\n", ""],
+  ["fn id(x){return x} print id(id)(len)([1])", "1\n", ""],
+  ["fn show(x){print x} a=[[show]] a[0][0](42)", "42\n", ""],
+  ["fn f(x){return x} fn g(f){return f([2,3])} print g(len),f(4)", "2 4\n", ""],
+  ["a=[len] b=a a[0]=num print b[0]([]),a[0](3)", "0 3\n", ""],
+  ["fn sq(x){return x*x} print (sq)(3),sq", "9 <fn sq>\n", ""],
+  ["fn f(x){return x} g=f g()", "", "число аргументов"],
+  ["n=3 print n()", "", "нельзя вызвать"],
+  ["print [1][0](2)", "", "нельзя вызвать"],
+  ["print false and missing()", "false\n", ""],
+  ["a=[[1]] a[len([])][0]=2 print a", "[[2]]\n", ""],
+  ["print sum(3,4) fn sum(a,b){return a+b}", "7\n", ""],
+  ["fn fact(n){if n<=1{return 1} return n*fact(n-1)} print fact(6)", "720\n", ""],
+  ["x=1 fn f(){x=x+1 return x} print f(),x", "2 1\n", ""],
+  ["fn log(s){print s} log(42) print log(1)", "42\n1\nnil\n", ""],
+  ["fn f(){repeat 5 {return 1}} repeat 2 {print f()}", "1\n1\n", ""],
+  ['fn edit(a){a[0]="y" return a} x=["x"] print edit(x),x', "[y] [x]\n", ""],
+  ["fn f(x){return x} print f()", "", "число аргументов"],
+  ["fn f(x,x){}", "", "Повтор"],
+  ["fn f(){} fn f(){}", "", "уже определена"],
+  ["return 1", "", "вне функции"],
+  ["fn f(){return f()} f()", "", "глубина"],
+  ["missing()", "", "Неизвестная функция"],
+  ["a=[[1,2]] b=a b[0][1]=9 print a,b", "[[1, 2]] [[1, 9]]\n", ""],
+  ['a=[] b=append(a,"x") print len(a),b[0],len(b)', "0 x 1\n", ""],
+  ["a=[1] a[0]=a print a", "[[1]]\n", ""],
+  ["print [true, 2, [3]][2][0]", "3\n", ""],
+  ["print [1][-1]", "", "Индекс"],
+  ["a=[] a[0]=1", "", "Индекс"],
+  ["print [1][0.5]", "", "Индекс"],
+  ["print len(2)", "", "массив"],
+  ["print false and missing, true or 1/0, not false", "false true true\n", ""],
+  ["print !false || false && false, false && 1/0, 1!=2", "true false true\n", ""],
+  ["print false or 2>1 and not (3<4)", "false\n", ""],
+  ["print true and 1", "", "true или false"],
+  ["print not 0", "", "true или false"],
+  ['print num(" 2.5 ")*2', "5\n", ""],
+  ['print num("123x")', "", "Некорректное число"],
+];
+
+for (const exe of executables) {
+  const tmp = mkdtempSync(join(tmpdir(),'mitq-'));
+  const env = {...process.env, MITQ_HOME: join(tmp,'пакеты MITQ'), PATH:''};
+  let count=0;
+  function run(args,input='',output=null,error='') {
+    const p=spawnSync(exe,args,{input,env,encoding:'utf8',timeout:10000});
+    if(p.error) throw p.error;
+    const context=[args,input.slice(0,100),p.stdout,p.stderr].join('\n');
+    assert.equal(p.status,error?1:0,context);
+    if(output!==null)assert.equal(p.stdout,output,context);
+    if(error)assert.ok(p.stderr.includes(error),context);
+    else assert.equal(p.stderr,'',context);
+    count++;
+  }
+  function source(code,out='',error=''){run(['-'],code,out,error)}
+  const example=name=>join(root,'examples',name+'.mtq');
+  try {
+    if(native){
+      const programs=cases.map(([code])=>[code,'']);
+      programs.push(['print input(),num(input())+1','Իմ անունը\n41\n'],
+        ['repeat 3 {repeat 2 {print 3}} repeat 0 {}',''],
+        ['fn f(n){if n==0{return false} return true and f(n-1)} print f(5)','']);
+      for(const [code,input] of programs){
+        const src=join(tmp,'source.mtq');
+        const app=join(tmp,'app'+count+(process.platform==='win32'?'.exe':''));
+        writeFileSync(src,code);
+        const opts={input,encoding:'utf8',env,timeout:10000};
+        const expected=spawnSync(exe,[src],opts);
+        const build=spawnSync(exe,['build',src,'-o',app],{...opts,env:{...process.env,MITQ_HOME:env.MITQ_HOME},timeout:180000});
+        assert.ifError(build.error);
+        const actual=build.status===0?spawnSync(app,[],opts):build;
+        assert.ifError(actual.error);
+        for(const field of ['stdout','stderr','status'])
+          assert.equal(actual[field],expected[field],code+'\n'+actual.stderr);
+        count++;
+      }
+      console.log(count,'native/interpreter comparisons passed');
+      continue;
+    }
+    for(const args of cases)source(...args);
+    run([example('order')],'','Итого со скидкой 324\n');
+    run([example('hello')],'','Привет, Мир!\n'+[1,2,3,4,5].map(i=>i+' в квадрате = '+i*i+'\n').join('')+'Готово!\n');
+    const file=join(tmp,'тест программы.mtq');
+    writeFileSync(file,'\ufeffprint "OK"');
+    run([file],'','OK\n');
+    writeFileSync(file,'name=input("Имя: ") print name,num(input())+1');
+    run([file],'Иван Петров\r\n41\r\n','Имя: Иван Петров 42\n');
+    writeFileSync(file,'print input(),input()');
+    run([file],'x'.repeat(5000)+'\n','x'.repeat(5000)+' \n');
+    run([example('scores')],'Alex\n90\n60\n75\n','Имя: '+'Баллы от 0 до 100: '.repeat(3)+'Alex [90, 60, 75]\nСредний балл 75\n');
+    run([example('functions')],'','25\n36\n14\n64\n18\n');
+    const pkg=example('packages/geometry');
+    run(['list'],'','');
+    source('import geometry','','не установлен');
+    run(['install',pkg]);
+    run(['install',pkg]);
+    run(['list'],'','geometry\n');
+    source('import geometry; import geometry fn square(n){return 0} print geometry.distanceSquared(3,4), square(3)','25 0\n');
+    source('import geometry op=geometry.square print op(4)','16\n');
+    source('geometry.square(2)','','import');
+    source('import geometry geometry.none()','','Нет такой');
+    source('if false {import geometry}','','верхнем уровне');
+    run(['remove','../geometry'],'',null,'Недопустимое');
+    run(['install','http://example.org/x.mtq'],'',null,'HTTPS');
+    const bad=join(tmp,'geometry.mtq');
+    writeFileSync(bad,'fn square(x){return 2}');
+    run(['install',bad],'',null,'замены');
+    writeFileSync(bad,'print "no"');
+    run(['install',bad],'',null,'объявления');
+    run(['remove','geometry']);
+    run(['list'],'','');
+    source('import webview','','не установлен');
+    run(['install','webview']);
+    run(['install','webview']);
+    run(['list'],'','webview 1.0.0\n');
+    source('import webview print webview.html','<fn webview.html>\n');
+    source('import webview webview.html("a","b",0,500)','','Размер');
+    source('import webview webview.url("a","file:///tmp")','','https://');
+    source('import webview webview.file("a","no-such-file.html")','','не найден');
+    source('import webview webview.html(1)','','заголовок');
+    run(['remove','webview']);
+    source('import webview','','не установлен');
+    console.log(exe, count, 'checks passed');
+  } finally {
+    rmSync(tmp,{recursive:true,force:true});
+  }
+}

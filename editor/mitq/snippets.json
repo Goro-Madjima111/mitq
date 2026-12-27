@@ -1,0 +1,100 @@
+{
+  "Print": {
+    "prefix": "print",
+    "body": "print \"$1\"$0"
+  },
+  "Repeat": {
+    "prefix": "repeat",
+    "body": [
+      "repeat ${1:5} {",
+      "\t$0",
+      "}"
+    ]
+  },
+  "Condition": {
+    "prefix": "if",
+    "body": [
+      "if ${1:condition} {",
+      "\t$0",
+      "}"
+    ]
+  },
+  "Branches": {
+    "prefix": "ife",
+    "body": [
+      "if ${1:condition} {",
+      "\t$2",
+      "} else {",
+      "\t$0",
+      "}"
+    ]
+  },
+  "fn": {
+    "prefix": "fn",
+    "body": [
+      "fn ${1:square}(${2:x}) {",
+      "\treturn $2 * $2",
+      "}$0"
+    ]
+  },
+  "return": {
+    "prefix": "return",
+    "body": "return $1$0"
+  },
+  "array": {
+    "prefix": "array",
+    "body": "${1:items} = [$2]$0"
+  },
+  "input": {
+    "prefix": "input",
+    "body": "input(\"$1\")$0"
+  },
+  "num": {
+    "prefix": "num",
+    "body": "num($1)$0"
+  },
+  "len": {
+    "prefix": "len",
+    "body": "len($1)$0"
+  },
+  "append": {
+    "prefix": "append",
+    "body": "${1:items} = append($1, $2)$0"
+  },
+  "and": {
+    "prefix": "and",
+    "body": "and $0"
+  },
+  "or": {
+    "prefix": "or",
+    "body": "or $0"
+  },
+  "not": {
+    "prefix": "not",
+    "body": "not $0"
+  },
+  "Import package": {
+    "prefix": "import",
+    "body": "import ${1:webview}$0"
+  },
+  "Desktop window": {
+    "prefix": "webapp",
+    "body": [
+      "import webview",
+      "",
+      "webview.file(\"${1:MITQ}\", \"${2:index.html}\", ${3:900}, ${4:640})$0"
+    ]
+  },
+  "WebView file": {
+    "prefix": "wvfile",
+    "body": "webview.file(\"${1:MITQ}\", \"${2:index.html}\")$0"
+  },
+  "WebView html": {
+    "prefix": "wvhtml",
+    "body": "webview.html(\"${1:MITQ}\", \"${2:<h1>Hello, MITQ!</h1>}\")$0"
+  },
+  "WebView url": {
+    "prefix": "wvurl",
+    "body": "webview.url(\"${1:MITQ}\", \"${2:https://example.org}\")$0"
+  }
+}

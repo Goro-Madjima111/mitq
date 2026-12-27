@@ -1,0 +1,12 @@
+name = "Мир"
+print "Привет, " + name + "!"
+number = 1
+repeat 5 {
+    print number, "в квадрате =", number * number
+    number = number + 1
+}
+if number == 6 {
+    print "Готово!"
+} else {
+    print "Проверь счётчик"
+}

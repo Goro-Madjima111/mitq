@@ -1,0 +1,29 @@
+fn average(scores) {
+    total = 0
+    i = 0
+    repeat len(scores) {
+        total = total + scores[i]
+        i = i + 1
+    }
+    if len(scores) == 0 {
+        return 0
+    }
+    return total / len(scores)
+}
+
+name = input("Имя: ")
+scores = []
+repeat 3 {
+    score = num(input("Баллы от 0 до 100: "))
+    if score >= 0 and score <= 100 {
+        scores = append(scores, score)
+    } else {
+        print "Пропускаю значение вне диапазона"
+    }
+}
+if len(scores) > 0 {
+    print name, scores
+    print "Средний балл", average(scores)
+} else {
+    print "Нет подходящих значений"
+}

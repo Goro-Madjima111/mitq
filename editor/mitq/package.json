@@ -1,0 +1,46 @@
+{
+  "name": "mitq",
+  "displayName": "MITQ",
+  "publisher": "mitq-local",
+  "version": "0.6.0",
+  "description": "MITQ syntax, package imports, functions and WebView snippets",
+  "engines": {
+    "vscode": "^1.75.0"
+  },
+  "categories": [
+    "Programming Languages"
+  ],
+  "contributes": {
+    "languages": [
+      {
+        "id": "mitq",
+        "aliases": [
+          "MITQ",
+          "mitq"
+        ],
+        "extensions": [
+          ".mtq"
+        ],
+        "configuration": "./language.json",
+        "icon": {
+          "light": "./mitq-light.svg",
+          "dark": "./mitq-dark.svg"
+        }
+      }
+    ],
+    "grammars": [
+      {
+        "language": "mitq",
+        "scopeName": "source.mitq",
+        "path": "./mitq.tmLanguage.json"
+      }
+    ],
+    "snippets": [
+      {
+        "language": "mitq",
+        "path": "./snippets.json"
+      }
+    ]
+  },
+  "icon": "icon.png"
+}

@@ -1,0 +1,13 @@
+    // Сколько стоит заказ?
+    price = 120
+    total = 0
+    repeat 3 {
+        total = total + price
+    }
+    if total >= 300 {
+        print "Итого со скидкой", total * 0.9
+    } else {
+        print "Итого", total
+    }
+
+

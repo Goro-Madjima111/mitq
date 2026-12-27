@@ -1,0 +1,65 @@
+{
+  "scopeName": "source.mitq",
+  "patterns": [
+    {
+      "name": "comment.line.double-slash.mitq",
+      "match": "//.*$"
+    },
+    {
+      "name": "comment.block.mitq",
+      "begin": "/\\*",
+      "end": "\\*/"
+    },
+    {
+      "name": "string.quoted.double.mitq",
+      "begin": "\"",
+      "end": "\"|$",
+      "patterns": [
+        {
+          "name": "constant.character.escape.mitq",
+          "match": "\\\\."
+        }
+      ]
+    },
+    {
+      "name": "keyword.control.mitq",
+      "match": "\\b(if|else|repeat|fn|return|import)\\b"
+    },
+    {
+      "name": "support.function.mitq",
+      "match": "(?<=webview\\.)(file|url|html|bind|emit)\\b"
+    },
+    {
+      "name": "entity.name.namespace.mitq",
+      "match": "\\b[a-z_][a-z_0-9]*(?=\\s*\\.)"
+    },
+    {
+      "name": "support.function.mitq",
+      "match": "\\bprint\\b|\\b(input|len|append|num)\\b(?=\\s*\\()"
+    },
+    {
+      "name": "constant.language.mitq",
+      "match": "\\b(true|false)\\b"
+    },
+    {
+      "name": "constant.numeric.mitq",
+      "match": "(?:\\b[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)(?:[eE][+-]?[0-9]+)?"
+    },
+    {
+      "name": "keyword.operator.mitq",
+      "match": "\\b(and|or|not)\\b|&&|\\|\\||==|!=|>=|<=|[-+*/=<>!]"
+    },
+    {
+      "name": "entity.name.function.mitq",
+      "match": "[\\p{L}_][\\p{L}\\p{Nd}_]*(?=\\s*\\()"
+    },
+    {
+      "name": "punctuation.section.brackets.mitq",
+      "match": "[\\[\\]]"
+    },
+    {
+      "name": "variable.other.readwrite.mitq",
+      "match": "[\\p{L}_][\\p{L}\\p{Nd}_]*"
+    }
+  ]
+}

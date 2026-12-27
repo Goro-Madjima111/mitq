@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'">
+<title>Смета проекта</title>
+<link rel="stylesheet" href="style.css">
+<script defer src="app.js"></script>
+</head>
+<body>
+<header>
+  <strong><svg width="32" height="32" viewBox="0 0 100 100" aria-hidden="true"><path fill="#2453CD" d="M0 84 34 14 54 55 66 37 100 84H78L67 67 51 90 34 54 21 84Z"/><circle cx="66" cy="23" r="12" fill="#f59230"/></svg>MITQ</strong>
+  <span id="status" role="status">Подключение…</span>
+</header>
+<main>
+<h1>Смета проекта</h1>
+<section class="grid">
+<form id="editor">
+<label>Название проекта<input name="project" required maxlength="42" value="Дизайн приложения"></label>
+<div class="pair">
+<label>Часы<input name="hours" type="number" step="0.5" min="0.5" max="100000" value="32" required></label>
+<label>Ставка, ₽/ч<input name="rate" type="number" min="1" max="10000000" value="2500" required></label>
+</div>
+<label class="range">Скидка <output id="percent">10%</output><input type="range" name="discount" min="0" max="100" value="10"></label>
+<button type="submit" disabled>Рассчитать <span aria-hidden="true">→</span></button>
+<small role="alert" id="error"></small>
+</form>
+<article aria-live="polite">
+<svg viewBox="0 0 200 125" aria-hidden="true"><g fill="none" stroke="#6588f5" stroke-width="1.5">
+<path id="mount" d="M0 125L73 4l41 70 28-41 58 92"/>
+<use href="#mount" y="10"/><use href="#mount" y="20"/><use href="#mount" y="30"/><use href="#mount" y="40"/><use href="#mount" y="50"/><use href="#mount" y="60"/><use href="#mount" y="70"/><use href="#mount" y="80"/>
+</g><circle cx="120" cy="26" r="13" fill="#ffb158"/></svg>
+<div class="caption">Итого</div>
+<div id="total">—</div>
+<div id="title">Нет расчёта</div>
+<dl><div><dt>Стоимость работ</dt><dd id="subtotal">—</dd></div>
+<div><dt>Скидка</dt><dd id="saved">—</dd></div></dl>
+</article>
+</section>
+<section class="history">
+<div class="row"><h2>История расчётов</h2><button type="button" id="clear">Очистить</button></div>
+<ol></ol>
+</section>
+</main>
+</body>
+</html>
