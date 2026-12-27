@@ -25,6 +25,12 @@ try {
     assert.ok(!bytes.includes(Buffer.from(token)),token);
   run(exe,['build',src],false);
   assert.deepEqual(readFileSync(app),bytes);
+  writeFileSync(join(cwd,'local.mtq'),'// PRIVATE_LOCAL_COMMENT\nfn twice(x){return x*2}');
+  writeFileSync(src,'import local print local.twice(21)');
+  const localApp=join(cwd,'local-app'+(process.platform==='win32'?'.exe':''));
+  run(exe,['build',src,'-o',localApp]);
+  assert.ok(!readFileSync(localApp).includes(Buffer.from('PRIVATE_LOCAL_COMMENT')));
+  assert.equal(run(localApp,[]).trim(),'42');
   writeFileSync(src,'print (');
   run(exe,['build',src,'-o','invalid'],false);
   assert.ok(!existsSync(join(cwd,'invalid'))&&!existsSync(join(cwd,'invalid.exe')));

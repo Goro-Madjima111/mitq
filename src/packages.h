@@ -1,10 +1,10 @@
-// Single-file MITQ packages. Only function declarations are accepted.
+// Single-file MITQ modules and packages. Only function declarations are accepted.
 typedef struct Module {
   struct Module *next;
   char name[65];
 } Module;
 static Module *modules;
-static bool installed_import(const char *s) {
+static bool imported_module(const char *s) {
   for (Module *m = modules; m; m = m->next)
     if (!strcmp(m->name, s))
       return true;
@@ -82,16 +82,28 @@ static void import_module(int at) {
   memcpy(name, start, length);
   if (!valid_package(name))
     fail(at, "Недопустимое имя пакета");
-  if (!installed_import(name)) {
-    init_home();
-    char *file = package_path(name);
-    FILE *f = open_path(file, "rb");
-    free(file);
+  if (!imported_module(name)) {
+    // A file next to the script wins over the installed package. The native
+    // webview package is never shadowed by a local file.
+    FILE *f = NULL;
+    if (strcmp(name, "webview")) {
+      char leaf[80];
+      snprintf(leaf, sizeof leaf, "%s.mtq", name);
+      char *file = join_path(script_dir, leaf);
+      f = open_path(file, "rb");
+      free(file);
+    }
     if (!f) {
-      fprintf(
-          stderr,
-          "Строка %d. Пакет %s не установлен. Используйте mitq install %s\n",
-          at, name, name);
+      init_home();
+      char *file = package_path(name);
+      f = open_path(file, "rb");
+      free(file);
+    }
+    if (!f) {
+      fprintf(stderr,
+              "Строка %d. Модуль %s не найден рядом со скриптом и не "
+              "установлен. Используйте mitq install %s\n",
+              at, name, name);
       exit(1);
     }
     size_t n;

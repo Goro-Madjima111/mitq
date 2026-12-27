@@ -151,6 +151,20 @@ for (const exe of executables) {
     run(['install',bad],'',null,'объявления');
     run(['remove','geometry']);
     run(['list'],'','');
+    // A local module next to the script wins over the installed package.
+    const local=join(tmp,'sum.mtq'), entry=join(tmp,'main.mtq');
+    writeFileSync(local,'fn sum(a,b){return a*b}');
+    writeFileSync(entry,'import sum print sum.sum(3,4)');
+    run([entry],'','12\n');
+    run(['install',local]);
+    writeFileSync(local,'fn sum(a,b){return a+b}');
+    run([entry],'','7\n');
+    writeFileSync(local,'fn sum(a,b){return a+b}\nprint sum(1,2)');
+    run([entry],'',null,'объявления');
+    rmSync(local);
+    run([entry],'','12\n');
+    run(['remove','sum']);
+    run([entry],'',null,'не установлен');
     source('import webview','','не установлен');
     run(['install','webview']);
     run(['install','webview']);

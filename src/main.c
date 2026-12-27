@@ -217,12 +217,12 @@ static Variable *variable(void) {
     return member(module_name);
   return intern(start, length);
 }
-static bool installed_import(const char *s);
+static bool imported_module(const char *s);
 static Variable *reference(void) {
   Variable *v = variable();
   scan();
   if (take('.')) {
-    if (!installed_import(v->name))
+    if (!imported_module(v->name))
       fail(line, "Сначала добавьте import для пакета");
     identifier();
     v = member(v->name);

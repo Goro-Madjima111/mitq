@@ -11,7 +11,7 @@ function Add-PackageText([string]$Name,[string]$Content) {
 }
 try {
     foreach ($asset in Get-ChildItem -LiteralPath $src -File) {
-        if ($asset.Extension -notin '.json','.svg','.png') { continue }
+        if ($asset.Extension -notin '.json','.svg','.png','.js') { continue }
         $target = $zip.CreateEntry("extension/$($asset.Name)").Open()
         $inputFile = $asset.OpenRead()
         try { $inputFile.CopyTo($target) } finally { $inputFile.Dispose(); $target.Dispose() }
@@ -21,6 +21,7 @@ try {
 <Default Extension="png" ContentType="image/png"/>
 <Default Extension="svg" ContentType="image/svg+xml"/>
 <Default Extension="json" ContentType="application/json"/>
+<Default Extension="js" ContentType="application/javascript"/>
 <Default Extension="vsixmanifest" ContentType="text/xml"/>
 </Types>
 "@
