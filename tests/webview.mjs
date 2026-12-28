@@ -5,7 +5,8 @@ import {promisify} from 'node:util';
 import {rm} from 'node:fs/promises';
 import {mkdtempSync, mkdirSync, writeFileSync, renameSync, copyFileSync, readFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
-import {join, resolve} from 'node:path';
+import {join, resolve, dirname} from 'node:path';
+import {fileURLToPath} from 'node:url';
 import assert from 'node:assert/strict';
 const dir=mkdtempSync(join(tmpdir(),'mitq-view-'));
 const exe=resolve(process.argv[2]);
@@ -17,6 +18,13 @@ const server=createServer((req,res)=>{
 try {
   await new Promise(ok=>server.listen(0,'127.0.0.1',ok));
   const options={env:{...process.env,MITQ_HOME:dir},timeout:45000};
+  const tool=join(dir,process.platform==='win32'?'mitqc.exe':'mitqc');
+  const compilerSource=fileURLToPath(new URL('../compiler/compiler.mtq',import.meta.url));
+  await run(exe,['build',compilerSource,'-o',tool],options);
+  if(process.platform==='win32'){
+    for(const file of ['WebView2Loader.dll','WebView2-LICENSE.txt','WebView2-NOTICE.txt'])
+      copyFileSync(join(dirname(exe),file),join(dir,file));
+  }
   await run(exe,['install','webview'],options);
   const file=join(dir,'app.mtq');
   writeFileSync(join(dir,'тест page.html'),'<title>Native file</title>');
@@ -89,7 +97,7 @@ try {
   copyFileSync(file,suiteFile);
   copyFileSync(join(dir,'страница ui.html'),join(suite,'страница ui.html'));
   const suiteApp=join(dir,'suite'+(process.platform==='win32'?'.exe':''));
-  await run(exe,['build',suiteFile,'-o',suiteApp],{...options,timeout:180000});
+  await run(tool,['build',suiteFile,'-o',suiteApp],{...options,timeout:180000});
   await rm(suite,{recursive:true});
   const native=await run(suiteApp,[],options);
   assert.equal(native.stdout,response.stdout,native.stderr);
@@ -109,7 +117,7 @@ try {
     addEventListener("mitq-ready",()=>mitq.call("testDone",
       getComputedStyle(document.documentElement).backgroundColor==="rgb(1, 2, 3)"?"APP_OK":"CSS_ERROR"))
   `);
-  await run(exe,['build','main.mtq'],{...options,cwd:project,timeout:180000});
+  await run(tool,['build','main.mtq'],{...options,cwd:project,timeout:180000});
   const ext=process.platform==='win32'?'.exe':'';
   const app=join(dir,'Приложение'+ext);
   renameSync(join(project,'main'+ext),app);

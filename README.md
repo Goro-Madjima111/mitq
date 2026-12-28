@@ -4,7 +4,7 @@
 
 Название происходит от армянского слова «միտք» — «мысль». Запуск первой программы из корня проекта — `mitq main.mtq`.
 
-MITQ — язык для консольных и оконных приложений. Команда `mitq main.mtq` запускает программу в интерпретаторе. Команда `mitq build main.mtq` компилирует её в машинный код через C11. Пакет webview использует системный веб-движок.
+MITQ — язык для консольных и оконных приложений. Команда `mitq main.mtq` запускает программу в интерпретаторе. Команда `mitq build main.mtq` напрямую генерирует машинный код x86-64 или ARM64. Пакет webview использует системный веб-движок.
 
 **[Руководство по языку](docs/guide.md)** · [Примеры](examples) · [Расширение для Cursor и VS Code](editor/mitq.vsix)
 
@@ -18,7 +18,19 @@ MITQ — язык для консольных и оконных приложен
 
 ## Сборка в один файл
 
-Команда `mitq build main.mtq` создаёт рядом с программой `main.exe` на Windows или `main` на Linux и macOS. Для сборки нужны компилятор C11 и заголовки из `src`. Для запуска готового приложения устанавливать MITQ или компилятор не нужно. После установки webview выполните `mitq build examples/estimate/main.mtq -o Estimate`, чтобы собрать пример вместе с HTML, CSS и JavaScript. [Настройка компилятора и сборка](docs/build.md).
+Команда `mitq build main.mtq` создаёт рядом с программой `main.exe` на Windows или `main` на Linux и macOS. В версии из `dist` уже есть генератор кода и библиотека времени выполнения. Zig, GCC и заголовки C для сборки программ MITQ не нужны. После установки webview выполните `mitq build examples/estimate/main.mtq -o Estimate`, чтобы собрать пример вместе с HTML, CSS и JavaScript. [Сборка и системные требования](docs/build.md).
+
+## Самокомпиляция
+
+[Компилятор написан на MITQ](compiler/compiler.mtq). Готовый `mitqc` может собрать следующую версию из одного файла исходников. На Windows из корня проекта выполните
+
+```powershell
+.\dist\mitqc.exe build compiler\compiler.mtq -o mitqc-next
+.\mitqc-next.exe build examples\functions.mtq -o Functions
+.\Functions.exe
+```
+
+Для самой первой сборки на любой поддерживаемой платформе используйте `mitq build compiler/compiler.mtq -o mitqc`. [Как проверить самосборку и изменить компилятор](docs/selfhost.md).
 
 ## Менеджер пакетов и WebView
 
@@ -60,35 +72,32 @@ mitq examples/desktop/main.mtq
 
 ## Разработчикам MITQ
 
-В [src/main.c](src/main.c) находятся лексический анализатор, разбор выражений и команд, генерация внутренних инструкций и их выполнение. Функции используют локальные переменные. Строки и массивы хранятся со счётчиками ссылок, массивы копируются при изменении.
-
-[Генератор C](src/compiler.h) использует результат того же разбора. [Общие операции](src/runtime.h) и [поддержка нативных функций](src/native.h) компилируются вместе с программой. Для сравнения с интерпретатором запустите `node tests/test.mjs --native dist/mitq.exe`. Команда `node tests/build.mjs dist/mitq.exe` проверяет автономную сборку и импорт пакетов.
-
-### Сборка для текущей системы
-
-Для компиляции интерпретатора и нативных окон достаточно компилятора C11 и системного SDK. Заголовок WebView2 для Windows входит в [vendor/webview2](vendor/webview2).
-
-Linux с glibc или macOS
-
-```sh
-cc -std=c11 -O2 -Wall -Wextra src/main.c -ldl -lm -o mitq
-./mitq examples/order.mtq
-```
-
-Windows x64 с MinGW-w64 в PowerShell
+[Исходный код на MITQ](compiler/compiler.mtq) содержит общий лексер и парсер, интерпретатор, генераторы x86-64 и ARM64, сборщик образов приложений и обработчики вызовов из WebView для скриптов. Изменение этого файла можно проверить без C и Zig. Из корня проекта в Windows выполните
 
 ```powershell
-gcc -std=c11 -O2 src/main.c -lshell32 -luser32 -lole32 -luuid -lshlwapi -o mitq.exe
-Copy-Item vendor/webview2/WebView2Loader.dll .
-Copy-Item vendor/webview2/LICENSE.txt WebView2-LICENSE.txt
-Copy-Item vendor/webview2/NOTICE.txt WebView2-NOTICE.txt
-.\mitq.exe examples\order.mtq
+.\dist\mitq.exe build compiler/compiler.mtq -o mitq-next
+.\mitq-next.exe examples/order.mtq
+.\mitq-next.exe build examples/functions.mtq -o Functions
+.\Functions.exe
 ```
 
-### Кросс-компиляция и проверки
+[Самосборка на всех платформах](docs/selfhost.md) описывает передачу готовых шаблонов между поколениями. Файлы из старых выпусков могут не поддерживать новый служебный интерфейс. Используйте исполняемый файл из того же выпуска, что и исходник.
 
-Установите [Zig 0.14.1](https://ziglang.org/download/) и поместите zig в PATH. На Windows запустите `.\build.ps1` для создания всех пяти сборок в dist. Для создания VSIX выполните `.\editor\build.ps1` из корня проекта в PowerShell 7.
+Для обновления исполняемого файла текущей платформы в `dist` запустите `.\build.ps1` из PowerShell 7. Сценарий сравнит два поколения и проверит запуск примера перед заменой файлов. В Linux и macOS сначала выдайте файлу своей платформы право на запуск через `chmod +x`.
 
-Тесты используют Node.js 22+ и встроенные модули. Node.js не участвует в работе или сборке интерпретатора. Для проверки Windows-сборки выполните `node tests/test.mjs dist/mitq.exe`. На других ОС передайте путь к своему исполняемому файлу.
+### Пересборка системного слоя
 
-Для проверки графики соберите отдельный тестовый файл с флагом `-DMITQ_WEBVIEW_TEST` и передайте его путь команде `node tests/webview.mjs`. Этот режим закрывает окна после загрузки и предназначен только для тестов. [Конфигурация CI](.github/workflows/test.yml) содержит команды для трёх ОС.
+В [src/runner.c](src/runner.c) и подключаемых заголовках остаётся код на C для работы с памятью, значениями, файлами, пакетами и системными WebView. Для выпуска пяти вариантов из Windows запустите `.\build.ps1 -RebuildRuntime`. Нужны готовый `dist/mitq.exe` с командой `emit` и [Zig 0.14.1](https://ziglang.org/download/). Сценарий получает машинный код из MITQ, собирает нативные шаблоны и сравнивает два поколения Windows-компилятора.
+
+Для локальной сборки через GCC или Clang см. [команды CI](.github/workflows/test.yml). Команда `emit compiler/compiler.mtq 1 seed.code seed.data` создаёт два файла для встраивания при компоновке. Выберите 0 для x86-64 Linux/macOS, 1 для Windows x64 или 2 для ARM64 Linux/macOS. При локальной сборке без встроенного набора шаблонов держите `mitq.rt` и `mitqc.rt` рядом с программой.
+
+### Проверки
+
+Из корня проекта выполните с Node.js 22+ и укажите исполняемый файл своей платформы.
+
+```powershell
+node tests/test.mjs dist/mitq.exe
+node tests/selfhost.mjs dist/mitq.exe
+```
+
+Вторая команда проверяет повторяемость самосборки, сравнивает результаты интерпретации и нативных программ, проверяет генерацию кода и заголовки Mach-O. Для проверки графики соберите `testview` с шаблонами по инструкциям CI и передайте путь к нему команде `node tests/webview.mjs`. Тестовые окна закрываются автоматически.

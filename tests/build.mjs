@@ -8,7 +8,9 @@ const exe=resolve(process.argv[2] || 'dist/mitq.exe');
 const cwd=mkdtempSync(join(tmpdir(),'mitq-build-'));
 const home=join(cwd,'packages');
 function run(path,args,success=true){
-  const result=spawnSync(path,args,{cwd,env:{...process.env,MITQ_HOME:home},encoding:'utf8',timeout:180000});
+  if(args[0]==='build'&&process.env.MITQ_TEST_COMPILER)path=process.env.MITQ_TEST_COMPILER;
+  const result=spawnSync(path,args,{cwd,env:{...process.env,MITQ_HOME:home,
+    PATH:'',MITQ_CC:'compiler-must-not-run',MITQ_SDK:'no-sdk'},encoding:'utf8',timeout:30000});
   assert.ifError(result.error);
   assert.equal(result.status===0,success,result.stderr+result.stdout);
   return result.stdout;
@@ -19,8 +21,34 @@ try {
   const src=join(cwd,'тест файл.mtq');
   writeFileSync(src,'// PRIVATE_MAIN_COMMENT\nimport maths print "Միտք", maths.square(7)');
   const app=join(cwd,'тест файл'+(process.platform==='win32'?'.exe':''));
-  assert.ok(!run(exe,['build',src]).includes('49'));
+  assert.equal(run(exe,['build',src]).trim(),'Built '+app);
   const bytes=readFileSync(app);
+  if(process.platform==='win32'||process.platform==='linux'){
+    const tiny=join(cwd,process.platform==='win32'?'tiny.exe':'tiny');
+    writeFileSync(join(cwd,'tiny.mtq'),'price=120 total=0 repeat 3 {total=total+price} if total>=300 {print "Միտք",total*0.9} else {print false}');
+    run(exe,['build','tiny.mtq','-o',tiny]);
+    assert.equal(run(tiny,[]),'Միտք 324\n');
+    const image=readFileSync(tiny);
+    assert.ok(image.length<=2048 && !image.includes(Buffer.from('MITQ-AOT')));
+    if(process.platform==='win32'){
+      const opt=image.readUInt32LE(60)+24;
+      const sections=opt+240;
+      const offset=rva=>{
+        for(let i=sections;i<sections+120;i+=40){
+          const n=rva-image.readUInt32LE(i+12);
+          if(n>=0&&n<image.readUInt32LE(i+16))return n+image.readUInt32LE(i+20);
+        }
+        assert.fail('unmapped import');
+      };
+      const imp=offset(image.readUInt32LE(opt+120));
+      const dll=offset(image.readUInt32LE(imp+12));
+      assert.equal(image.toString('ascii',dll,image.indexOf(0,dll)),'KERNEL32.dll');
+      assert.deepEqual(image.subarray(imp+20,imp+40),Buffer.alloc(20));
+    }else{
+      assert.equal(image.readUInt16LE(56),1);
+      assert.equal(image.readUInt32LE(64),1);
+    }
+  }
   for(const token of ['PRIVATE_MAIN_COMMENT','PRIVATE_PACKAGE_COMMENT','main.mtq','mitq install','maths.mtq'])
     assert.ok(!bytes.includes(Buffer.from(token)),token);
   run(exe,['build',src],false);
@@ -31,6 +59,10 @@ try {
   run(exe,['build',src,'-o',localApp]);
   assert.ok(!readFileSync(localApp).includes(Buffer.from('PRIVATE_LOCAL_COMMENT')));
   assert.equal(run(localApp,[]).trim(),'42');
+  writeFileSync(src,'n=0\n'+'n=n+1\n'.repeat(1200)+'print n');
+  const large=join(cwd,'large'+(process.platform==='win32'?'.exe':''));
+  run(exe,['build',src,'-o',large]);
+  assert.equal(run(large,[]).trim(),'1200');
   writeFileSync(src,'print (');
   run(exe,['build',src,'-o','invalid'],false);
   assert.ok(!existsSync(join(cwd,'invalid'))&&!existsSync(join(cwd,'invalid.exe')));

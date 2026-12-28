@@ -1,4 +1,4 @@
-// Native launcher + length-prefixed entries. The offset lives in a data
+// Native runtime + constants, symbols and optional assets. The offset lives in a data
 // section so macOS can append a new code signature after the archive.
 #ifdef __APPLE__
 #include <mach-o/dyld.h>
@@ -70,6 +70,7 @@ static FILE *new_file(const char *path) {
   return fopen(path, "wbx");
 #endif
 }
+#ifdef MITQ_NATIVE
 // Only clean up paths we created. Never recursively remove an arbitrary tree.
 typedef struct Extracted {
   struct Extracted *next;
@@ -123,17 +124,11 @@ static char *temp_app(void) {
 #endif
   return dir;
 }
-#ifdef MITQ_NATIVE
-static void unpack_assets(void) {
-  char *self = self_path();
-  FILE *in = open_path(self, "rb");
-  if (!in || fseek(in, app_marker.offset, SEEK_SET))
-    bundle_error("Ошибка чтения", self);
-  free(self);
+static void unpack_assets(FILE *in) {
   bundle_dir = temp_app();
   remember_file(bundle_dir, true);
   atexit(cleanup_bundle);
-  uint64_t total = app_marker.offset;
+  uint64_t total = ftell(in);
   for (;;) {
     uint32_t len, size;
     read_bytes(in, &len, 4);
@@ -175,7 +170,6 @@ static void unpack_assets(void) {
         bundle_error("Ошибка записи", path);
     }
   }
-  fclose(in);
   script_dir = join_path(bundle_dir, "ui");
 }
 #endif

@@ -17,21 +17,40 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-0 xvfb xauth
       - if: runner.os != 'Windows'
         run: |
-          cc -std=c11 -Wall -Wextra -O2 src/main.c -ldl -lm -o mitq
-          cc -std=c11 -DMITQ_WEBVIEW_TEST src/main.c -ldl -lm -o testview
+          os=$(uname -s | tr '[:upper:]' '[:lower:]')
+          arch=amd64
+          abi=0
+          case "$(uname -m)" in arm64|aarch64) arch=arm64; abi=2;; esac
+          seed=dist/mitq-$os-$arch
+          chmod +x "$seed"
+          "$seed" emit compiler/compiler.mtq "$abi" seed.code seed.data
+          cc -std=c11 -O2 src/runner.c -ldl -lm -o mitq.rt
+          cc -std=c11 -O2 -DMITQ_COMPILER_RUNTIME src/runner.c -ldl -lm -o mitqc.rt
+          cc -std=c11 -DMITQ_WEBVIEW_TEST src/runner.c -ldl -lm -o testview.rt
+          cc -std=c11 -DMITQ_WEBVIEW_TEST -DMITQ_COMPILER_RUNTIME src/runner.c -ldl -lm -o testview-compiler.rt
+          cc -std=c11 -Wall -Wextra -O2 -DMITQ_COMPILER_RUNTIME "-DMITQ_TEXT=seed.code" "-DMITQ_DATA=seed.data" src/runner.c -ldl -lm -o mitq
+          cc -std=c11 -DMITQ_WEBVIEW_TEST -DMITQ_COMPILER_RUNTIME "-DMITQ_TEXT=seed.code" "-DMITQ_DATA=seed.data" src/runner.c -ldl -lm -o testview
           node tests/test.mjs ./mitq
           node tests/build.mjs ./mitq
           node tests/test.mjs --native ./mitq
+          node tests/selfhost.mjs ./mitq
       - if: runner.os == 'Windows'
         run: |
           Copy-Item vendor/webview2/WebView2Loader.dll .
           Copy-Item vendor/webview2/LICENSE.txt WebView2-LICENSE.txt
           Copy-Item vendor/webview2/NOTICE.txt WebView2-NOTICE.txt
-          gcc -std=c11 -O2 src/main.c -lshell32 -luser32 -lole32 -luuid -lshlwapi -o mitq.exe
-          gcc -std=c11 -DMITQ_WEBVIEW_TEST src/main.c -lshell32 -luser32 -lole32 -luuid -lshlwapi -o testview.exe
+          .\dist\mitq.exe emit compiler/compiler.mtq 1 seed.code seed.data
+          if ($LASTEXITCODE) { throw 'MITQ bootstrap failed' }
+          gcc -std=c11 -O2 src/runner.c -lshell32 -luser32 -lole32 -luuid -lshlwapi -o mitq.rt
+          gcc -std=c11 -O2 -DMITQ_COMPILER_RUNTIME src/runner.c -lshell32 -luser32 -lole32 -luuid -lshlwapi -o mitqc.rt
+          gcc -std=c11 -DMITQ_WEBVIEW_TEST src/runner.c -lshell32 -luser32 -lole32 -luuid -lshlwapi -o testview.rt
+          gcc -std=c11 -DMITQ_WEBVIEW_TEST -DMITQ_COMPILER_RUNTIME src/runner.c -lshell32 -luser32 -lole32 -luuid -lshlwapi -o testview-compiler.rt
+          gcc -std=c11 -O2 -DMITQ_COMPILER_RUNTIME "-DMITQ_TEXT=seed.code" "-DMITQ_DATA=seed.data" src/runner.c -lshell32 -luser32 -lole32 -luuid -lshlwapi -o mitq.exe
+          gcc -std=c11 -DMITQ_WEBVIEW_TEST -DMITQ_COMPILER_RUNTIME "-DMITQ_TEXT=seed.code" "-DMITQ_DATA=seed.data" src/runner.c -lshell32 -luser32 -lole32 -luuid -lshlwapi -o testview.exe
           node tests/test.mjs ./mitq.exe
           node tests/build.mjs ./mitq.exe
           node tests/test.mjs --native ./mitq.exe
+          node tests/selfhost.mjs ./mitq.exe
           node tests/webview.mjs ./testview.exe
       - if: runner.os == 'Linux'
         run: xvfb-run -a node tests/webview.mjs ./testview

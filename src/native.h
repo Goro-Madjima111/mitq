@@ -1,21 +1,9 @@
 // Only value operations and optional UI support are linked into a native
-// executable. The parser, instruction stream and interpreter live in main.c.
+// executable. The compiler and interpreter live in compiler/compiler.mtq.
 #define MITQ_NATIVE
 #include "runtime.h"
-#ifndef MITQ_CONSOLE
-#include "resources.h"
-#endif
 
-static Value native_number(uint64_t bits) {
-  double n;
-  memcpy(&n, &bits, sizeof n);
-  return number(n);
-}
-static Value native_string(const char *bytes, size_t n) {
-  Value v = string(n);
-  memcpy(v.str->data, bytes, n);
-  return v;
-}
+#include "resources.h"
 static void native_store(Variable *v, Value *locals, Value *keys, size_t n,
                          int at) {
   Value *dest = locals ? locals + v->id : &v->value;
@@ -60,8 +48,7 @@ static void native_cleanup(void) {
     free(v->params);
     free(v);
   }
-#ifndef MITQ_CONSOLE
-  free((void *)script_dir);
+  if (webview_enabled && !compiler_host)
+    free((void *)script_dir);
   free(home);
-#endif
 }

@@ -108,7 +108,7 @@ for (const exe of executables) {
         writeFileSync(src,code);
         const opts={input,encoding:'utf8',env,timeout:10000};
         const expected=spawnSync(exe,[src],opts);
-        const build=spawnSync(exe,['build',src,'-o',app],{...opts,env:{...process.env,MITQ_HOME:env.MITQ_HOME},timeout:180000});
+        const build=spawnSync(process.env.MITQ_TEST_COMPILER||exe,['build',src,'-o',app],opts);
         assert.ifError(build.error);
         const actual=build.status===0?spawnSync(app,[],opts):build;
         assert.ifError(actual.error);
@@ -120,6 +120,8 @@ for (const exe of executables) {
       continue;
     }
     for(const args of cases)source(...args);
+    source('// @mitq-compiler\nprint __io("templates")','','Неизвестная функция');
+    source('fn identity(x){return x} repeat 24000 {y=identity(7)} print y','7\n');
     run([example('order')],'','Итого со скидкой 324\n');
     run([example('hello')],'','Привет, Мир!\n'+[1,2,3,4,5].map(i=>i+' в квадрате = '+i*i+'\n').join('')+'Готово!\n');
     const file=join(tmp,'тест программы.mtq');

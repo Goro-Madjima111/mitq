@@ -1,0 +1,1169 @@
+// @mitq-compiler
+// MITQ compiler. All string offsets and instruction offsets count bytes.
+// __io provides byte buffers, file access and platform services.
+fn vec() { return __io("vector") }
+fn put(v,x) { return __io("push",v,x) }
+fn get(v,i) { return __io("get",v,i) }
+fn set(v,i,x) { __io("set",v,i,x) }
+fn size(x) { return __io("size",x) }
+fn join(v) { return __io("join",v) }
+fn byte(s,i) { return __io("byte",s,i) }
+fn cut(s,i,j) { return __io("slice",s,i,j) }
+fn chr(n) { return __io("chr",n) }
+fn word(n) { return __io("u32",n) }
+fn div(a,b) { return __io("floor",a/b) }
+fn mod(a,b) { return a-div(a,b)*b }
+fn error(line,message) { __io("error",line,message) }
+
+// Scanner
+fn digit(c) {
+    if c>=48 and c<=57 { return c-48 }
+    if c>=65 and c<=70 { return c-55 }
+    if c>=97 and c<=102 { return c-87 }
+    return 99
+}
+fn letter(c) {
+    return c>=128 or c==95 or (c>=65 and c<=90) or (c>=97 and c<=122)
+}
+fn utf8(n,line) {
+    if n>1114111 or (n>=55296 and n<=57343) { error(line,"Ошибка в строке") }
+    if n<128 { return chr(n) }
+    tail=chr(128+mod(n,64))
+    n=div(n,64)
+    if n<32 { return chr(192+n)+tail }
+    tail=chr(128+mod(n,64))+tail
+    n=div(n,64)
+    if n<16 { return chr(224+n)+tail }
+    return chr(240+div(n,64))+chr(128+mod(n,64))+tail
+}
+fn escape(s,i,line) {
+    c=byte(s,i)
+    keys="abfnrtv\\\""
+    values="\a\b\f\n\r\t\v\\\""
+    k=0
+    repeat 9 {
+        if c==byte(keys,k) { return [cut(values,k,k+1),i+1] }
+        k=k+1
+    }
+    base=8
+    count=3
+    if c==120 or c==117 or c==85 {
+        i=i+1
+        base=16
+        count=2
+        if c==117 { count=4 }
+        if c==85 { count=8 }
+    }
+    n=0
+    repeat count {
+        d=digit(byte(s,i))
+        if d>=base { error(line,"Ошибка в строке") }
+        n=n*base+d
+        i=i+1
+    }
+    if count>=4 { return [utf8(n,line),i] }
+    if n>255 { error(line,"Ошибка в строке") }
+    return [chr(n),i]
+}
+fn quoted(s,i,line) {
+    first=i
+    out=""
+    repeat size(s)+1 {
+        c=byte(s,i)
+        if c==34 { return [out+cut(s,first,i),i+1] }
+        if c<0 or c==10 { error(line,"Незакрытая строка") }
+        if c==92 {
+            part=escape(s,i+1,line)
+            out=out+cut(s,first,i)+part[0]
+            i=part[1]
+            first=i
+        } else { i=i+1 }
+    }
+}
+fn decimal(s,i,line) {
+    start=i
+    c=byte(s,i+1)
+    hex=byte(s,i)==48 and (c==88 or c==120)
+    base=10
+    if hex { i=i+2; base=16 }
+    dot=false
+    exponent=false
+    high=false
+    digits=cut(s,start,i)
+    repeat size(s)+1 {
+        c=byte(s,i)
+        if digit(c)<base {
+            if c==56 or c==57 { high=true }
+            digits=digits+chr(c)
+            i=i+1
+        } else {
+            if c==95 {
+                if i==start or digit(byte(s,i-1))>=base or digit(byte(s,i+1))>=base {
+                    error(line,"Некорректное число")
+                }
+                i=i+1
+            } else {
+                if c==46 and not dot and not exponent {
+                    digits=digits+"."
+                    dot=true
+                    i=i+1
+                } else {
+                    if not exponent and ((hex and (c==80 or c==112)) or (not hex and (c==69 or c==101))) {
+                        exponent=true
+                        base=10
+                        digits=digits+chr(c)
+                        i=i+1
+                        c=byte(s,i)
+                        if c==43 or c==45 { digits=digits+chr(c); i=i+1 }
+                    } else {
+                        if (hex and not exponent) or (not dot and not exponent and high and byte(s,start)==48) {
+                            error(line,"Некорректное число")
+                        }
+                        return [__io("parse",digits,line),i]
+                    }
+                }
+            }
+        }
+    }
+}
+fn skipComment(s,i,line,block) {
+    repeat size(s)+1 {
+        c=byte(s,i)
+        if block {
+            if c<0 { error(line,"Незакрытый комментарий") }
+            if c==42 and byte(s,i+1)==47 { return [i+2,line] }
+            if c==10 { line=line+1 }
+        } else {
+            if c<0 or c==10 { return [i,line] }
+        }
+        i=i+1
+    }
+}
+fn endName(s,i) {
+    repeat size(s)+1 {
+        c=byte(s,i)
+        if not letter(c) and digit(c)>=10 { return i }
+        i=i+1
+    }
+}
+fn scan(s) {
+    tokens=vec()
+    line=1
+    i=0
+    if size(s)>=3 and cut(s,0,3)=="\xef\xbb\xbf" { i=3 }
+    repeat size(s)+1 {
+        c=byte(s,i)
+        if c<0 { put(tokens,["",0,0,line]); return tokens }
+        next=byte(s,i+1)
+        if c==32 or (c>=9 and c<=13) {
+            if c==10 { line=line+1 }
+            i=i+1
+        } else {
+            if c==47 and (next==47 or next==42) {
+                pair=skipComment(s,i+2,line,next==42)
+                i=pair[0]
+                line=pair[1]
+            } else {
+                start=i
+                kind=0
+                value=0
+                if c==34 or digit(c)<10 or (c==46 and digit(next)<10) {
+                    if c==34 { pair=quoted(s,i+1,line); kind=3 }
+                    else { pair=decimal(s,i,line); kind=1 }
+                    value=pair[0]
+                    i=pair[1]
+                    text="#literal"
+                } else {
+                    if letter(c) {
+                        i=endName(s,i+1)
+                        text=cut(s,start,i)
+                        if text!="and" and text!="or" and text!="not" { kind=4 }
+                    } else {
+                        i=i+1
+                        text=chr(c)
+                        if next==61 and (c==33 or c==61 or c==60 or c==62) {
+                            text=text+"="
+                            i=i+1
+                        } else {
+                            if c==33 { text="not" }
+                            if c==38 and next==38 { text="and"; i=i+1 }
+                            if c==124 and next==124 { text="or"; i=i+1 }
+                        }
+                    }
+                }
+                put(tokens,[text,kind,value,line])
+            }
+        }
+    }
+}
+
+// Parser state: token stream, cursor, module, function, output kind, console.
+state=vec()
+put(state,0); put(state,0); put(state,""); put(state,false); put(state,0); put(state,false)
+symbols=vec()
+parameters=vec()
+imports=vec()
+ir=vec()
+literals=vec()
+values=vec()
+running=__io("run")
+fn token() { return get(get(state,0),get(state,1)) }
+fn peek() { return token()[0] }
+fn lineNo() { return token()[3] }
+fn advance() { set(state,1,get(state,1)+1) }
+fn take(t) {
+    if peek()!=t { return false }
+    advance()
+    return true
+}
+fn need(t) {
+    if not take(t) { error(lineNo(),"Ожидалось \""+t+"\"") }
+}
+fn identifier() {
+    t=peek()
+    if token()[1]!=4 or t=="true" or t=="false" or t=="if" or t=="else" or t=="fn" or t=="return" or t=="repeat" or t=="import" or t=="print" {
+        error(lineNo(),"Ожидалось имя")
+    }
+    advance()
+    return t
+}
+fn builtinName(t) {
+    if t=="input" or t=="num" or t=="append" or t=="len" { return true }
+    if get(state,4)==2 and t=="__io" { return true }
+    if get(state,4)!=1 { return false }
+    return t=="webview.file" or t=="webview.url" or t=="webview.html" or t=="webview.bind" or t=="webview.emit"
+}
+fn intern(t) {
+    id=__io("find",symbols,t)
+    if id>=0 { return id }
+    if t=="input" { set(state,5,true) }
+    put(parameters,false)
+    return put(symbols,t)
+}
+fn variable(t) {
+    scope=get(state,2)
+    if scope!="" and not builtinName(t) { return intern(scope+"."+t) }
+    return intern(t)
+}
+fn reference() {
+    name=peek()
+    id=variable(name)
+    advance()
+    if take(".") {
+        name=get(symbols,id)
+        if __io("find",imports,name)<0 { error(lineNo(),"Сначала добавьте import для пакета") }
+        at=lineNo()
+        qualified=name+"."+identifier()
+        id=intern(qualified)
+        if get(parameters,id)==false and not builtinName(qualified) { error(at,"Нет такой функции в пакете") }
+    }
+    return id
+}
+
+// Intermediate records contain operation, operand, symbol and line.
+// Numeric operations use the runtime ABI in src/abi.h.
+fn emit(op,arg,id,at) { return put(ir,[op,arg,id,at]) }
+fn patch(i) {
+    row=get(ir,i)
+    set(ir,i,[row[0],size(ir),row[2],row[3]])
+}
+fn literal(kind,value,at) {
+    if not running {
+        if kind==2 { put(values,value!=0) } else { put(values,value) }
+    }
+    if running {
+        if kind==2 { value=value!=0 }
+        if kind==5 { value=__io("nil") }
+        emit(0,put(values,value),0,at)
+        return
+    }
+    if kind==3 { data=word(size(value))+value }
+    else { data=__io("f64",value) }
+    emit(0,put(literals,word(kind)+data),0,at)
+}
+fn priority(op) {
+    if op=="or" { return 1 }
+    if op=="and" { return 2 }
+    if op=="==" or op=="!=" { return 3 }
+    if op=="<" or op=="<=" or op==">" or op==">=" { return 4 }
+    if op=="+" or op=="-" { return 5 }
+    if op=="*" or op=="/" { return 6 }
+    return 0
+}
+operators=["+","-","*","/","==","!=","<","<=",">",">="]
+fn binaryOp(op) {
+    i=0
+    repeat len(operators) {
+        if operators[i]==op { return 16+i }
+        i=i+1
+    }
+    error(lineNo(),"Неизвестный оператор")
+}
+fn arguments(end,depth) {
+    if take(end) { return 0 }
+    n=0
+    repeat size(get(state,0)) {
+        expression(1,depth+1)
+        n=n+1
+        if not take(",") { need(end); return n }
+    }
+}
+fn postfix(depth) {
+    repeat size(get(state,0)) {
+        at=lineNo()
+        if take("(") {
+            n=arguments(")",depth)
+            emit(6,n,0,at)
+        } else {
+            if not take("[") { return }
+            expression(1,depth+1)
+            need("]")
+            emit(5,0,0,at)
+        }
+    }
+}
+fn loadName(id,at) {
+    if peek()=="(" { return emit(2,id,0,at) }
+    return emit(1,id,0,at)
+}
+fn expression(minimum,depth) {
+    at=lineNo()
+    if depth>256 { error(at,"Слишком глубокая вложенность") }
+    t=token()
+    op=t[0]
+    if take("(") {
+        expression(1,depth+1)
+        need(")")
+    } else {
+        if take("-") or take("not") {
+            expression(7,depth+1)
+            if op=="-" { emit(15,0,0,at) } else { emit(10,0,0,at) }
+        } else {
+            if take("[") {
+                n=arguments("]",depth)
+                emit(4,n,0,at)
+            } else {
+                if take("#literal") { literal(t[1],t[2],at) }
+                else {
+                    if take("true") { literal(2,1,at) }
+                    else {
+                        if take("false") { literal(2,0,at) }
+                        else {
+                            if t[1]!=4 { error(at,"Ожидалось выражение") }
+                            loadName(reference(),at)
+                        }
+                    }
+                }
+            }
+        }
+    }
+    postfix(depth)
+    repeat size(get(state,0)) {
+        op=peek()
+        prec=priority(op)
+        if prec<minimum { return }
+        at=lineNo()
+        advance()
+        if op=="and" or op=="or" {
+            test=emit(op,0,0,at)
+            expression(prec+1,depth+1)
+            emit(9,0,0,at)
+            patch(test)
+        } else {
+            expression(prec+1,depth+1)
+            emit(binaryOp(op),0,0,at)
+        }
+    }
+}
+fn readParams() {
+    args=[]
+    if take(")") { return args }
+    repeat size(get(state,0)) {
+        param=variable(identifier())
+        k=0
+        repeat len(args) {
+            if args[k]==param { error(lineNo(),"Повтор параметра") }
+            k=k+1
+        }
+        args=append(args,param)
+        if not take(",") { need(")"); return args }
+    }
+}
+fn definition(at) {
+    id=variable(identifier())
+    if get(parameters,id)!=false or builtinName(get(symbols,id)) { error(at,"Функция уже определена") }
+    need("(")
+    args=readParams()
+    set(parameters,id,args)
+    skip=emit("jump",0,0,at)
+    emit("begin",0,id,at)
+    set(state,3,true)
+    program(1)
+    set(state,3,false)
+    literal(5,0,at)
+    emit(7,0,0,at)
+    emit("end",0,id,at)
+    patch(skip)
+}
+fn module(at) {
+    name=peek()
+    if token()[1]!=4 or size(name)>64 { error(at,"Ожидалось имя пакета") }
+    advance()
+    if __io("find",imports,name)>=0 { return }
+    s=__io("module",name,at)
+    put(imports,name)
+    if name=="webview" {
+        if s!="webview 1.0.0\n" { error(at,"Выполните mitq install webview") }
+        if get(state,4)==2 { error(at,"Нельзя подключить WebView к компилятору") }
+        set(state,4,1)
+        return
+    }
+    saved=get(state,0)
+    pos=get(state,1)
+    set(state,0,scan(s))
+    set(state,1,0)
+    set(state,2,name)
+    if peek()=="" { error(1,"Пустая библиотека") }
+    program(0)
+    set(state,0,saved)
+    set(state,1,pos)
+    set(state,2,"")
+}
+fn indices(base,at) {
+    chain=[base]
+    repeat size(get(state,0)) {
+        if not take("[") { return chain }
+        expression(1,1)
+        need("]")
+        chain=append(chain,emit(5,0,0,at))
+    }
+}
+fn statement(at) {
+    if token()[1]!=4 or peek()=="true" or peek()=="false" { error(at,"Ожидалось имя переменной") }
+    member=get(get(state,0),get(state,1)+1)[0]=="."
+    id=reference()
+    if member and peek()!="(" { error(at,"Функции пакета доступны только для вызова") }
+    base=loadName(id,at)
+    chain=indices(base,at)
+    if peek()=="(" {
+        postfix(0)
+        emit(8,0,0,at)
+    } else {
+        need("=")
+        k=0
+        repeat len(chain) { set(ir,chain[k],[26,0,0,at]); k=k+1 }
+        expression(1,0)
+        emit(3,len(chain)-1,id,at)
+    }
+}
+fn command(depth) {
+    at=lineNo()
+    if get(state,2)!="" and depth==0 and peek()!="fn" { error(at,"В библиотеке разрешены только объявления fn") }
+    if take("import") {
+        if depth!=0 { error(at,"import разрешён только на верхнем уровне") }
+        module(at)
+        return
+    }
+    if take("fn") {
+        if depth!=0 { error(at,"Объявите функцию вне блока") }
+        definition(at)
+        return
+    }
+    if take("return") {
+        if not get(state,3) { error(at,"return вне функции") }
+        if peek()=="}" or peek()==";" { literal(5,0,at) } else { expression(1,0) }
+        emit(7,0,0,at)
+        return
+    }
+    if take("print") {
+        set(state,5,true)
+        n=0
+        repeat size(get(state,0)) {
+            expression(1,0)
+            n=n+1
+            if not take(",") { emit(11,n,0,at); return }
+        }
+    }
+    if take("repeat") {
+        expression(1,0)
+        test=emit(13,0,0,at)
+        program(depth+1)
+        emit(14,test+1,0,at)
+        patch(test)
+        return
+    }
+    if take("if") {
+        expression(1,0)
+        test=emit(12,0,0,at)
+        program(depth+1)
+        if take("else") {
+            skip=emit("jump",0,0,at)
+            patch(test)
+            program(depth+1)
+            patch(skip)
+        } else { patch(test) }
+        return
+    }
+    statement(at)
+}
+fn program(depth) {
+    if depth>256 { error(lineNo(),"Слишком глубокая вложенность") }
+    if depth>0 { need("{") }
+    repeat size(get(state,0))+1 {
+        if peek()=="" or peek()=="}" {
+            if depth>0 { need("}") }
+            else { if peek()=="}" { error(lineNo(),"Лишняя скобка }") } }
+            return
+        }
+        command(depth)
+        take(";")
+    }
+}
+
+// Backends. target 0 = System V x64, 1 = Win64, 2 = AArch64.
+// Each call passes the native frame, a fixed slot, immediate and line.
+// Store carries the destination symbol in the high half of the immediate.
+target=__io("target")
+fn prologue() {
+    if target==2 {
+        return word(0xd503245fp0)+word(0xa9be7bfdp0)+word(0x910003fdp0)+word(0xa90153f3p0)+word(0xaa0003f3p0)+word(0xaa0103f4p0)
+    }
+    prefix="\xf3\x0f\x1e\xfa\x53\x41\x54\x48\x83\xec\x28"
+    if target==1 { return prefix+"\x48\x89\xcb\x49\x89\xd4" }
+    return prefix+"\x48\x89\xfb\x49\x89\xf4"
+}
+fn epilogue() {
+    if target==2 { return word(0xa94153f3p0)+word(0xa8c27bfdp0)+word(0xd65f03c0p0) }
+    return "\x48\x83\xc4\x28\x41\x5c\x5b\xc3"
+}
+fn armImmediate(reg,lo,hi) {
+    // MOVZ followed by MOVK for non-zero halfwords.
+    out=word(0xd2800000p0+reg+mod(lo,65536)*32)
+    half=div(lo,65536)
+    if half!=0 { out=out+word(0xf2a00000p0+reg+half*32) }
+    half=mod(hi,65536)
+    if half!=0 { out=out+word(0xf2c00000p0+reg+half*32) }
+    half=div(hi,65536)
+    if half!=0 { out=out+word(0xf2e00000p0+reg+half*32) }
+    return out
+}
+fn helper(op,slot,lo,hi,at) {
+    if target==2 {
+        return word(0xaa1303e0p0)+armImmediate(1,slot,0)+armImmediate(2,lo,hi)+armImmediate(3,at,0)+word(0xf9400290p0+op*1024)+word(0xd63f0200p0)
+    }
+    if target==1 {
+        out="\x48\x89\xd9\xba"+word(slot)
+        if hi==0 { out=out+"\x41\xb8"+word(lo) }
+        else { out=out+"\x49\xb8"+word(lo)+word(hi) }
+        out=out+"\x41\xb9"+word(at)
+    } else {
+        out="\x48\x89\xdf\xbe"+word(slot)
+        if hi==0 { out=out+"\xba"+word(lo) }
+        else { out=out+"\x48\xba"+word(lo)+word(hi) }
+        out=out+"\xb9"+word(at)
+    }
+    return out+"\x41\xff\x94\x24"+word(op*8)
+}
+fn branchPrefix(kind) {
+    if target==2 {
+        if kind=="jump" { return "" }
+        if kind=="zero" { return word(0x35000040p0) }
+        return word(0x34000040p0)
+    }
+    if kind=="jump" { return "\xe9" }
+    if kind=="zero" { return "\x85\xc0\x0f\x84" }
+    return "\x85\xc0\x0f\x85"
+}
+fn displacement(from,to) {
+    if target==2 { return word(0x14000000p0+mod((to-from)/4,67108864)) }
+    return word(to-from-4)
+}
+entries=vec()
+slots=vec()
+fn lower() {
+    out=vec()
+    labels=vec()
+    fixes=vec()
+    repeat size(symbols)+1 { put(entries,0); put(slots,1) }
+    owner=size(symbols)
+    sp=0
+    loops=0
+    p=0
+    prefix=prologue()
+    suffix=epilogue()
+    put(out,prefix)
+    pc=size(prefix)
+    repeat size(ir) {
+        put(labels,pc)
+        row=get(ir,p)
+        op=row[0]
+        n=row[1]
+        id=row[2]
+        at=row[3]
+        piece=""
+        jump=""
+        if op=="begin" {
+            owner=id
+            set(entries,id,pc)
+            piece=prefix
+        } else {
+            if op=="end" { owner=size(symbols) }
+            else {
+                if op=="jump" or op==26 {
+                    if get(state,4)==1 { piece=helper(26,0,0,0,at) }
+                    if op=="jump" { jump="jump" }
+                } else {
+                    slot=sp-1
+                    low=n
+                    high=0
+                    if op=="and" or op=="or" {
+                        if op=="and" { jump="zero" } else { jump="nonzero" }
+                        op=9
+                        sp=sp-1
+                        low=0
+                    } else {
+                        if op<=2 { slot=sp; sp=sp+1 }
+                        if op==3 { sp=sp-n-1; slot=sp; high=id }
+                        if op==4 { slot=sp-n; sp=slot+1 }
+                        if op==5 or op>=16 { sp=sp-1; slot=sp-1 }
+                        if op==6 { sp=sp-n; slot=sp-1 }
+                        if op==7 or op==8 { sp=sp-1 }
+                        if op==11 { sp=sp-n; slot=sp }
+                        if op==12 { sp=sp-1; jump="zero"; low=0 }
+                        if op==13 { sp=sp-1; jump="zero"; low=loops; loops=loops+1 }
+                        if op==14 { loops=loops-1; low=loops; slot=0; jump="nonzero" }
+                    }
+                    if slot<0 or sp<0 or loops<0 or loops>256 { error(at,"Invalid compiler stack") }
+                    piece=helper(op,slot,low,high,at)
+                    if op==7 { piece=piece+suffix }
+                }
+            }
+        }
+        if sp>=get(slots,owner) { set(slots,owner,sp+1) }
+        if jump!="" { piece=piece+branchPrefix(jump) }
+        put(out,piece)
+        pc=pc+size(piece)
+        if jump!="" {
+            put(fixes,[put(out,""),pc,n])
+            pc=pc+4
+        }
+        p=p+1
+    }
+    if sp!=0 or loops!=0 { error(0,"Unbalanced compiler stack") }
+    put(labels,pc)
+    put(out,suffix)
+    i=0
+    repeat size(fixes) {
+        fix=get(fixes,i)
+        set(out,fix[0],displacement(fix[1],get(labels,fix[2])))
+        i=i+1
+    }
+    return join(out)
+}
+fn metadata(length) {
+    headers=vec()
+    params=vec()
+    count=size(symbols)
+    put(headers,word(0x3141544dp0)+word(get(state,4))+word(count)+word(size(literals))+word(get(slots,count))+word(length))
+    i=0
+    repeat count {
+        name=get(symbols,i)
+        args=get(parameters,i)
+        arity=0
+        if args!=false {
+            arity=len(args)
+            j=0
+            repeat arity {
+                put(params,word(args[j]))
+                j=j+1
+            }
+        }
+        put(headers,word(size(name))+word(get(entries,i))+word(get(slots,i))+word(arity)+name)
+        i=i+1
+    }
+    return join(headers)+join(params)+join(literals)
+}
+// Compact template records contain flags/capacity, prefix and suffix lengths.
+fn readWord(data,i) {
+    if i<0 or i+4>size(data) { error(0,"Invalid MITQ runtime") }
+    return byte(data,i)+256*(byte(data,i+1)+256*(byte(data,i+2)+256*byte(data,i+3)))
+}
+fn patchBytes(data,i,value) {
+    return cut(data,0,i)+value+cut(data,i+size(value),size(data))
+}
+fn linkImage(pack,code,tool,gui) {
+    i=0
+    repeat div(size(pack),12)+1 {
+        if i==size(pack) { error(0,"Программа превышает размер доступной секции кода") }
+        flags=readWord(pack,i)
+        head=readWord(pack,i+4)
+        tail=readWord(pack,i+8)
+        capacity=mod(flags,2147483648)
+        i=i+12
+        end=i+head+tail
+        if capacity>33554432 or end>size(pack) or head+capacity+tail>536870912 { error(0,"Invalid MITQ runtime") }
+        if tool==(flags>=2147483648) and size(code)<=capacity {
+            if head<16 or cut(pack,i+head-16,i+head)!="MITQ-AOT-0001-RX" { error(0,"Invalid MITQ text section") }
+            image=cut(pack,i,i+head)+code+__io("zeros",capacity-size(code))+cut(pack,i+head,end)
+            tag="MITQ\x19\x82\xda\xbbT\x98\xaav\x92\xb1#\x07"
+            offset=__io("locate",image,tag,0)
+            if offset<0 or __io("locate",image,tag,offset+1)>=0 { error(0,"Не найден уникальный заголовок MITQ") }
+            image=patchBytes(image,offset+16,word(size(image)))
+            if gui and cut(image,0,2)=="MZ" {
+                pe=readWord(image,60)
+                if pe+94>size(image) or readWord(image,pe)!=17744 { error(0,"Invalid PE header") }
+                image=patchBytes(image,pe+88,word(0)+chr(2)+chr(0))
+            }
+            return image
+        }
+        i=end
+    }
+    error(0,"Invalid MITQ runtime")
+}
+// Extend __LINKEDIT over the payload and move any old signature to EOF.
+// The platform signer replaces that signature after the file is closed.
+fn finishMach(image,length) {
+    limit=32+readWord(image,20)
+    if limit>size(image) { error(0,"Invalid Mach-O header") }
+    header=cut(image,0,limit)
+    link=0
+    signature=0
+    pos=32
+    repeat readWord(header,16) {
+        command=readWord(header,pos)
+        span=readWord(header,pos+4)
+        if span<8 or pos+span>limit { error(0,"Invalid Mach-O load command") }
+        if command==25 and span>=72 and cut(header,pos+8,pos+19)=="__LINKEDIT\x00" { link=pos }
+        if command==29 and span>=16 { signature=pos }
+        pos=pos+span
+    }
+    if link==0 or readWord(header,link+44)!=0 { error(0,"Invalid Mach-O layout") }
+    start=readWord(header,link+40)
+    if start>=size(image) { error(0,"Invalid Mach-O segment") }
+    tail=__io("zeros",mod(16-mod(length,16),16))
+    if signature!=0 {
+        offset=readWord(header,signature+8)
+        count=readWord(header,signature+12)
+        if offset+count>size(image) { error(0,"Invalid Mach-O signature") }
+        header=patchBytes(header,signature+8,word(length+size(tail)))
+        tail=tail+cut(image,offset,offset+count)
+    }
+    span=length+size(tail)-start
+    header=patchBytes(header,link+48,word(span)+word(0))
+    header=patchBytes(header,link+32,word(div(span+16383,16384)*16384)+word(0))
+    return [header,tail]
+}
+// Standalone console images. All addresses in the Windows code are RIP-relative.
+fn zeros(n) { return __io("zeros",n) }
+fn alignTo(n,boundary) { return div(n+boundary-1,boundary)*boundary }
+fn padded(s,n) { return s+zeros(n-size(s)) }
+fn wideWord(n) { return word(n)+word(0) }
+fn peSection(name,rva,n,offset,flags) {
+    return padded(name,8)+word(n)+word(rva)+word(alignTo(n,512))+word(offset)+zeros(12)+word(flags)
+}
+fn kernelCall(code,index) {
+    return code+"\xff\x15"+word(8320+8*index-4096-size(code)-6)
+}
+fn peConsole(payload) {
+    names=["GetStdHandle","WriteFile","GetConsoleOutputCP","SetConsoleOutputCP","ExitProcess"]
+    imports=""
+    table=""
+    i=0
+    repeat len(names) {
+        table=table+wideWord(8416+size(imports))
+        imports=imports+zeros(2)+names[i]+chr(0)
+        imports=padded(imports,alignTo(size(imports),2))
+        i=i+1
+    }
+    table=padded(table,64)
+    dll=word(8256)+zeros(8)+word(8384)+word(8320)
+    data=padded(dll,64)+table+table+padded("KERNEL32.dll",32)+imports
+
+    // 32 bytes of shadow space, one stack argument and the byte count.
+    code=kernelCall("\x48\x83\xec\x38",2)+"\x89\xc5"
+    code=kernelCall(code+"\xb9"+word(65001),3)
+    code=kernelCall(code+"\xb9"+word(-11),0)+"\x48\x89\xc3"
+    code=code+"\x48\x8d\x35"+word(12288-4096-size(code)-7)+"\xbf"+word(size(payload))
+    loopStart=size(code)
+    code=code+"\x48\x89\xd9\x48\x89\xf2\x41\x89\xf8\x4c\x8d\x4c\x24\x28"
+    code=kernelCall(code+"\x48\xc7\x44\x24\x20"+word(0),1)
+    code=code+"\x85\xc0\x74\x13\x8b\x44\x24\x28\x85\xc0\x74\x0b"
+    code=code+"\x48\x01\xc6\x29\xc7\x75"+chr(256+loopStart-size(code)-7)
+    code=code+"\x31\xff\xeb\x05\xbf"+word(1)
+    code=kernelCall(code+"\x89\xe9",3)
+    code=kernelCall(code+"\x89\xf9",4)
+
+    raw=alignTo(size(payload),512)
+    dos=patchBytes(padded("MZ",64),60,word(64))
+    coff="PE"+zeros(2)+word(0x38664p0)+zeros(12)+word(0x2200f0p0)
+    opt=word(523)+word(512)+word(512+raw)+word(0)+word(4096)+word(4096)
+    opt=opt+word(0x40000000p0)+word(1)+word(4096)+word(512)
+    opt=opt+word(6)+word(0)+word(6)+word(0)+word(12288+alignTo(raw,4096))+word(512)+word(0)+word(0x81600003p0)
+    opt=opt+wideWord(1048576)+wideWord(4096)+wideWord(1048576)+wideWord(4096)+word(0)+word(16)
+    opt=opt+zeros(8)+word(8192)+word(40)+zeros(80)+word(8320)+word(48)+zeros(24)
+    sections=peSection(".text",4096,size(code),512,0x60000020p0)
+    sections=sections+peSection(".idata",8192,size(data),1024,0xc0000040p0)
+    sections=sections+peSection(".rdata",12288,size(payload),1536,0x40000040p0)
+    return padded(dos+coff+opt+sections,512)+padded(code,512)+padded(data,512)+padded(payload,raw)
+}
+// One read/execute PT_LOAD, no dynamic loader. Retry partial writes.
+fn elfConsole(payload,arm) {
+    if arm {
+        arch=183
+        code=word(0x10000401p0)+armImmediate(2,size(payload),0)
+        // write(1, x1, x2), advance the buffer and exit with status 0 or 1.
+        code=code+word(0xd2800020p0)+word(0xd2800808p0)+word(0xd4000001p0)
+        code=code+word(0xf100001fp0)+word(0x540000cdp0)
+        code=code+word(0x8b000021p0)+word(0xeb000042p0)+word(0x54ffff21p0)
+        code=code+word(0xd2800000p0)+word(0x14000002p0)+word(0xd2800020p0)
+        code=code+word(0xd2800ba8p0)+word(0xd4000001p0)
+    } else {
+        arch=62
+        code="\x48\x8d\x35"+word(121)+"\xba"+word(size(payload))+"\xbf"+word(1)
+        code=code+"\xb8"+word(1)+"\x0f\x05\x48\x85\xc0\x7e\x0b"
+        code=code+"\x48\x01\xc6\x29\xc2\x75\xed\x31\xff\xeb\x05\xbf"+word(1)
+        code=code+"\xb8"+word(60)+"\x0f\x05"
+    }
+    length=248+size(payload)
+    header="\x7fELF\x02\x01\x01"+zeros(9)+word(2+arch*65536)+word(1)
+    header=header+wideWord(4194424)+wideWord(64)+zeros(12)+word(64+56*65536)+word(1)+word(0)
+    segment=word(1)+word(5)+wideWord(0)+wideWord(4194304)+wideWord(4194304)
+    segment=segment+wideWord(length)+wideWord(length)+wideWord(65536)
+    return header+segment+padded(code,128)+payload
+}
+// Evaluate a bounded, side-effect-free subset of IR. false means the
+// regular runtime is needed, including for any possible runtime error.
+fn decimalText(x) {
+    if x==0 {
+        if byte(__io("f64",x),7)==128 { return "-0" }
+        return "0"
+    }
+    if x<0 { return "-"+decimalText(-x) }
+    digits=""
+    repeat 6 {
+        digits=chr(48+mod(x,10))+digits
+        x=div(x,10)
+        if x==0 { return digits }
+    }
+    return false
+}
+fn fixedOutput() {
+    locals=vec()
+    missing=[]
+    repeat size(symbols) { put(locals,missing) }
+    stack=vec()
+    loops=vec()
+    result=vec()
+    total=0
+    pc=0
+    sp=0
+    level=0
+    budget=1048576
+    repeat 8192 {
+        if pc==size(ir) {
+            if total==0 { return false }
+            return join(result)
+        }
+        row=get(ir,pc)
+        pc=pc+1
+        op=row[0]
+        n=row[1]
+        if op=="jump" { pc=n; op=26 }
+        if __io("type",op)!=1 or op==2 or (op>=4 and op<=10) or op>26 { return false }
+        if op==0 or op==1 {
+            if op==0 { value=get(values,n) } else { value=get(locals,n) }
+            if value==missing { return false }
+            __io("slot",stack,sp,value)
+            sp=sp+1
+        }
+        if op==3 {
+            if n!=0 { return false }
+            sp=sp-1
+            set(locals,row[2],get(stack,sp))
+        }
+        if op==11 {
+            sp=sp-n
+            i=0
+            repeat n {
+                v=get(stack,sp+i)
+                kind=__io("type",v)
+                if kind==1 {
+                    if not (v>-1000000 and v<1000000) or v!=__io("floor",v) { return false }
+                    v=decimalText(v)
+                }
+                if kind==2 {
+                    if v { v="true" } else { v="false" }
+                }
+                if __io("type",v)!=3 { return false }
+                total=total+size(v)+1
+                if total>1048576 { return false }
+                if i>0 { put(result," ") }
+                put(result,v)
+                i=i+1
+            }
+            put(result,"\n")
+        }
+        if op==12 or op==13 {
+            sp=sp-1
+            v=get(stack,sp)
+            if op==12 {
+                if __io("type",v)!=2 { return false }
+                if not v { pc=n }
+            } else {
+                if __io("type",v)!=1 or not (v>=0 and v<=8192) or __io("floor",v)!=v { return false }
+                if v==0 { pc=n }
+                else { __io("slot",loops,level,v); level=level+1 }
+            }
+        }
+        if op==14 {
+            left=get(loops,level-1)-1
+            if left==0 { level=level-1 }
+            else { set(loops,level-1,left); pc=n }
+        }
+        if op==15 {
+            v=get(stack,sp-1)
+            if __io("type",v)!=1 { return false }
+            set(stack,sp-1,-v)
+        }
+        if op>=16 and op<=25 {
+            sp=sp-1
+            a=get(stack,sp-1)
+            b=get(stack,sp)
+            if op==16 and __io("type",a)==3 and __io("type",b)==3 {
+                budget=budget-size(a)-size(b)
+                if budget<0 { return false }
+            } else {
+                if __io("type",a)!=1 or __io("type",b)!=1 or (op==19 and b==0) { return false }
+            }
+            set(stack,sp-1,__io("binary",op,a,b,row[3]))
+        }
+    }
+    return false
+}
+fn standalone() {
+    if get(state,4)!=0 or __io("emitting") { return false }
+    output=fixedOutput()
+    if output==false { return false }
+    if target==1 { image=peConsole(output) }
+    else {
+        if cut(__io("templates"),12,16)!="\x7fELF" { return false }
+        image=elfConsole(output,target==2)
+    }
+    __io("beginFile",image,"",0)
+    __io("finishFile","","")
+    return true
+}
+fn publish(machine,meta,kind,gui) {
+    if __io("emitting") { __io("emit",machine,meta); return }
+    pack=__io("templates")
+    image=linkImage(pack,machine,kind==2,gui)
+    if kind==2 { meta=meta+word(size(pack))+pack }
+    length=__io("beginFile",image,meta,kind)
+    if readWord(image,0)==0xfeedfacfp0 {
+        update=finishMach(image,length)
+        __io("finishFile",update[0],update[1])
+    } else { __io("finishFile","","") }
+}
+// Interpreter. Instruction numbers match the native helper table.
+// Each call owns three temporary buffers. Only global values outlive the root.
+fn interpretFunction(id,args,depth,at) {
+    params=get(parameters,id)
+    if params==false { return systemCall(get(symbols,id),args,at) }
+    if len(params)!=len(args) { error(at,"Неверное число аргументов") }
+    if depth>128 { error(at,"Превышена глубина вызовов") }
+    locals=vec()
+    __io("reserve",locals,size(symbols))
+    i=0
+    repeat len(params) {
+        set(locals,params[i],args[i])
+        i=i+1
+    }
+    result=executeBody(get(entries,id),locals,depth)
+    __io("release",locals)
+    return result
+}
+// Each local window has its own export table. Never look up arbitrary
+// names from a page in the program's global symbol table.
+exportNames=vec()
+exportIds=vec()
+fn webDispatch(name,args) {
+    index=__io("find",exportNames,name)
+    if index<0 { error(0,"Функция не зарегистрирована") }
+    return interpretFunction(get(exportIds,index),args,1,0)
+}
+fn bridgeCall(name,args,at) {
+    if len(args)!=2 or __io("type",args[0])!=3 or size(args[0])==0 or size(args[0])>64 or __io("locate",args[0],chr(0),0)>=0 {
+        error(at,"Ожидались имя (1–64 байта) и значение")
+    }
+    if name=="webview.emit" {
+        if not __io("callback") { error(at,"webview.emit доступен внутри вызова из JavaScript") }
+        return __io("window",name,args,at)
+    }
+    if __io("callback") or __io("type",args[1])!=6 {
+        error(at,"webview.bind ожидает функцию MITQ до открытия окна")
+    }
+    id=__io("callee",args[1],at)
+    if get(parameters,id)==false { error(at,"webview.bind ожидает функцию MITQ до открытия окна") }
+    if __io("find",exportNames,args[0])>=0 { error(at,"Имя уже зарегистрировано") }
+    if size(exportNames)>=128 { error(at,"Слишком много функций") }
+    put(exportNames,args[0])
+    put(exportIds,id)
+    return __io("bind",webDispatch)
+}
+fn systemCall(name,args,at) {
+    if name=="input" {
+        if __io("callback") { error(at,"input недоступен в обработчике") }
+        if len(args)>1 { error(at,"input принимает не более одного аргумента") }
+        if len(args)==1 { __io("write",args[0]) }
+        return __io("read",at)
+    }
+    if name=="len" or name=="append" or name=="num" {
+        n=1
+        if name=="append" { n=2 }
+        if len(args)!=n { error(at,"Неверное число аргументов") }
+        if name=="num" { return __io("number",args[0],at) }
+        if __io("type",args[0])!=4 { error(at,"Ожидался массив") }
+        if name=="len" { return len(args[0]) }
+        return __io("append",args[0],args[1],at)
+    }
+    if name=="webview.bind" or name=="webview.emit" {
+        return bridgeCall(name,args,at)
+    }
+    if __io("callback") { error(at,"Вложенные окна не поддерживаются") }
+    if len(args)==2 { args=[args[0],args[1],900,640] }
+    if len(args)!=4 { error(at,"webview: укажите заголовок, содержимое и при необходимости ширину и высоту") }
+    result=__io("window",name,args,at)
+    __io("clear",exportNames)
+    __io("clear",exportIds)
+    return result
+}
+fn executeBody(pc,locals,depth) {
+    stack=vec()
+    loops=vec()
+    sp=0
+    level=0
+    limit=size(ir)
+    repeat 9007199254740991 {
+        if pc>=limit { return __io("nil") }
+        row=__io("step",ir,pc)
+        pc=pc+1
+        op=row[0]
+        n=row[1]
+        at=row[3]
+        if op==0 {
+            __io("slot",stack,sp,__io("get",values,n))
+            sp=sp+1
+        }
+        if op==1 or op==2 {
+            __io("slot",stack,sp,__io("lookup",locals,n,at,op==2))
+            sp=sp+1
+        }
+        if op==3 {
+            sp=sp-n-1
+            __io("assign",locals,row[2],stack,sp,n,at)
+        }
+        if op==4 {
+            sp=sp-n
+            __io("slot",stack,sp,__io("items",stack,sp,n,at))
+            sp=sp+1
+        }
+        if op==5 {
+            sp=sp-1
+            __io("set",stack,sp-1,__io("index",__io("get",stack,sp-1),__io("get",stack,sp),at))
+        }
+        if op==6 {
+            sp=sp-n
+            id=__io("callee",get(stack,sp-1),at)
+            result=interpretFunction(id,__io("items",stack,sp,n,at),depth+1,at)
+            set(stack,sp-1,result)
+        }
+        if op==7 { return get(stack,sp-1) }
+        if op==8 { sp=sp-1 }
+        if op==9 or op==10 or op=="and" or op=="or" {
+            flag=get(stack,sp-1)
+            if __io("type",flag)!=2 { error(at,"Ожидалось true или false") }
+            if op==10 { set(stack,sp-1,not flag) }
+            if op=="and" or op=="or" {
+                if (op=="or")==flag { pc=n } else { sp=sp-1 }
+            }
+        }
+        if op==11 {
+            sp=sp-n
+            i=0
+            repeat n {
+                if i>0 { __io("write"," ") }
+                __io("write",get(stack,sp+i))
+                i=i+1
+            }
+            __io("write","\n")
+        }
+        if op=="jump" { pc=n }
+        if op==12 {
+            sp=sp-1
+            flag=get(stack,sp)
+            if __io("type",flag)!=2 { error(at,"Условие должно давать true или false") }
+            if not flag { pc=n }
+        }
+        if op==13 {
+            sp=sp-1
+            count=__io("count",get(stack,sp),at)
+            if count==0 { pc=n }
+            else { __io("slot",loops,level,count); level=level+1 }
+        }
+        if op==14 {
+            count=__io("get",loops,level-1)-1
+            if count==0 { level=level-1 }
+            else { __io("set",loops,level-1,count); pc=n }
+        }
+        if op==15 { set(stack,sp-1,-__io("numeric",get(stack,sp-1),at)) }
+        if op!="jump" and op!="and" and op!="or" and op>=16 and op<=25 {
+            sp=sp-1
+            __io("set",stack,sp-1,__io("binary",op,__io("get",stack,sp-1),__io("get",stack,sp),at))
+        }
+    }
+    error(0,"Instruction limit exceeded")
+}
+fn interpret() {
+    i=0
+    repeat size(symbols) {
+        params=get(parameters,i)
+        arity=0
+        if params!=false { arity=len(params) }
+        __io("symbol",get(symbols,i),params!=false,arity)
+        put(entries,0)
+        i=i+1
+    }
+    i=0
+    repeat size(ir) {
+        row=get(ir,i)
+        if row[0]=="begin" { set(entries,row[2],i+1) }
+        i=i+1
+    }
+    __io("web",get(state,4)==1)
+    globals=vec()
+    executeBody(0,globals,0)
+}
+source=__io("source")
+if size(source)>=3 and cut(source,0,3)=="\xef\xbb\xbf" { source=cut(source,3,size(source)) }
+marker="// @mitq-compiler"
+installName=__io("install")
+if installName=="" and not running and size(source)>=size(marker) and cut(source,0,size(marker))==marker {
+    endMarker=byte(source,size(marker))
+    if endMarker==10 or endMarker==13 or endMarker<0 { set(state,4,2) }
+}
+set(state,0,scan(source))
+if installName!="" {
+    set(state,2,installName)
+    if peek()=="" { error(1,"Пустая библиотека") }
+}
+program(0)
+if installName=="" {
+    if running {
+        interpret()
+    } else {
+        if not standalone() {
+            machine=lower()
+            publish(machine,metadata(size(machine)),get(state,4),get(state,4)==1 and not get(state,5))
+        }
+    }
+}

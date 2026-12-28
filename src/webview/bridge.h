@@ -18,7 +18,11 @@ static void bridge_begin(bool local) {
 #ifdef MITQ_WEBVIEW_TEST
   bridge_done = false;
 #endif
+#ifdef MITQ_COMPILER_RUNTIME
+  if (!guest_dispatch || !local)
+#else
   if (!binding_count || !local)
+#endif
     return;
   unsigned char bytes[16];
 #ifdef _WIN32
@@ -223,18 +227,26 @@ static void dispatch(const char *s) {
   Array *args = req.arr->items[1].arr;
   if (!name || !args || memchr(name->data, 0, name->len))
     bad_packet();
+  Value *frame = vm_alloc(names * sizeof(Value));
+#ifdef MITQ_COMPILER_RUNTIME
+  Variable *fn = guest_dispatch;
+  if (!fn)
+    fail(0, "Missing WebView dispatcher");
+  frame[fn->params[0]->id] = req.arr->items[0];
+  frame[fn->params[1]->id] = req.arr->items[1];
+#else
   Binding *binding = lookup(name->data);
   if (!binding)
     fail(0, "Функция не зарегистрирована");
   Variable *fn = binding->fn;
   if (fn->arity != args->len)
     fail(0, "Неверное число аргументов");
-  Value *frame = vm_alloc(names * sizeof(Value));
   for (size_t j = 0; j < args->len; j++)
     frame[fn->params[j]->id] = retain(args->items[j]);
+#endif
   Value result = invoke(fn, frame, 1);
 #ifdef MITQ_WEBVIEW_TEST
-  if (!strcmp(binding->name, "testDone"))
+  if (!strcmp(name->data, "testDone"))
     bridge_done = true;
 #endif
   adds(&output, "true,");
@@ -255,6 +267,9 @@ static char *bridge_reply(const char *message) {
   if (*s != ':' || s == id || s - id > 16)
     return NULL;
   output.n = events.n = 0;
+#ifdef MITQ_COMPILER_RUNTIME
+  guest_scope(true);
+#endif
   if (!setjmp(recovery)) {
     in_callback = true;
     callback_budget = 2000000;
@@ -265,6 +280,9 @@ static char *bridge_reply(const char *message) {
     encode_text(&output, callback_error, strlen(callback_error));
     adds(&output, ",[]");
   }
+#ifdef MITQ_COMPILER_RUNTIME
+  guest_scope(false);
+#endif
   clear_scratch();
   char *script = alloc(output.n + 112);
   snprintf(script, output.n + 112, "window.__mitq_%s?.(%.*s,%s);", key,
@@ -275,6 +293,9 @@ static void bridge_end(void) {
   key[0] = 0;
   injected = false;
   binding_count = 0;
+#ifdef MITQ_COMPILER_RUNTIME
+  guest_dispatch = NULL;
+#endif
   free(output.data);
   free(events.data);
   output = (Buffer){0};

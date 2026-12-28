@@ -1,65 +1,7 @@
-// Single-file MITQ modules and packages. Only function declarations are accepted.
-typedef struct Module {
-  struct Module *next;
-  char name[65];
-} Module;
-static Module *modules;
-static bool imported_module(const char *s) {
-  for (Module *m = modules; m; m = m->next)
-    if (!strcmp(m->name, s))
-      return true;
-  return false;
-}
-static bool valid_package(const char *s) {
-  size_t n = strlen(s);
-  if (!n || n > 64 || isdigit((unsigned char)*s))
-    return false;
-  for (size_t i = 0; i < n; i++)
-    if (!((s[i] >= 'a' && s[i] <= 'z') || (s[i] >= '0' && s[i] <= '9') ||
-          s[i] == '_'))
-      return false;
-  if (n == 4 && (!strncmp(s, "com", 3) || !strncmp(s, "lpt", 3)) &&
-      isdigit((unsigned char)s[3]))
-    return false;
-  const char *reserved[] = {"nul", "con",   "prn",    "aux",    "import", "fn",
-                            "if",  "else",  "return", "repeat", "and",    "or",
-                            "not", "print", "true",   "false",  NULL};
-  for (int i = 0; reserved[i]; i++)
-    if (!strcmp(s, reserved[i]))
-      return false;
-  return true;
-}
 static char *package_path(const char *name) {
   char leaf[80];
   snprintf(leaf, sizeof leaf, "%s.mtq", name);
   return join_path(home, leaf);
-}
-static void parse_library(const char *name, char *source) {
-  char *old_cursor = cursor, *old_start = start;
-  int old_line = line, old_token = token;
-  size_t old_length = length;
-  Value old_literal = literal;
-  module_name = name;
-  line = 1;
-  cursor = source;
-  if (!strncmp(cursor, "\xef\xbb\xbf", 3))
-    cursor += 3;
-  scan();
-  if (token == END)
-    fail(1, "Пустая библиотека");
-  while (token != END) {
-    if (!word("fn"))
-      fail(line, "В библиотеке разрешены только объявления fn");
-    definition(line);
-    take(';');
-  }
-  cursor = old_cursor;
-  start = old_start;
-  line = old_line;
-  token = old_token;
-  length = old_length;
-  literal = old_literal;
-  module_name = NULL;
 }
 #define MAX_PACKAGE (1024 * 1024)
 static char *read_package(FILE *f, size_t *length_out) {
@@ -73,56 +15,6 @@ static char *read_package(FILE *f, size_t *length_out) {
   }
   *length_out = n;
   return buf;
-}
-static void import_module(int at) {
-  scan();
-  if (token != NAME || length > 64)
-    fail(at, "Ожидалось имя пакета");
-  char name[65] = {0};
-  memcpy(name, start, length);
-  if (!valid_package(name))
-    fail(at, "Недопустимое имя пакета");
-  if (!imported_module(name)) {
-    // A file next to the script wins over the installed package. The native
-    // webview package is never shadowed by a local file.
-    FILE *f = NULL;
-    if (strcmp(name, "webview")) {
-      char leaf[80];
-      snprintf(leaf, sizeof leaf, "%s.mtq", name);
-      char *file = join_path(script_dir, leaf);
-      f = open_path(file, "rb");
-      free(file);
-    }
-    if (!f) {
-      init_home();
-      char *file = package_path(name);
-      f = open_path(file, "rb");
-      free(file);
-    }
-    if (!f) {
-      fprintf(stderr,
-              "Строка %d. Модуль %s не найден рядом со скриптом и не "
-              "установлен. Используйте mitq install %s\n",
-              at, name, name);
-      exit(1);
-    }
-    size_t n;
-    char *buf = read_package(f, &n);
-    if (!buf)
-      fail(at, "Ошибка чтения пакета");
-    Module *m = alloc(sizeof *m);
-    strcpy(m->name, name);
-    m->next = modules;
-    modules = m;
-    if (!strcmp(name, "webview")) {
-      if (strcmp(buf, "webview 1.0.0\n"))
-        fail(at, "Выполните mitq install webview");
-      webview_enabled = true;
-    } else
-      parse_library(m->name, buf);
-    free(buf);
-  }
-  scan();
 }
 static void list_entry(char *s) {
   size_t n = strlen(s);
@@ -165,6 +57,7 @@ static int package_error(const char *s) {
   fprintf(stderr, "MITQ: %s\n", s);
   return 1;
 }
+static int save_package(const char *, char *, size_t);
 static int package_cli(int argc, char **argv) {
   init_home();
   if (!strcmp(argv[1], "list") && argc == 2)
@@ -261,8 +154,14 @@ static int package_cli(int argc, char **argv) {
     buf = read_package(f, &n);
     if (!buf)
       return package_error("Нужен текстовый файл .mtq до 1 МиБ");
-    parse_library(name, buf);
+    strcpy(install_name, name);
+    install_data = buf;
+    install_length = n;
+    return 0;
   }
+  return save_package(name, buf, n);
+}
+static int save_package(const char *name, char *buf, size_t n) {
   char *dest = package_path(name);
   FILE *out = open_path(dest, "wbx");
   if (!out) {

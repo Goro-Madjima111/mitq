@@ -112,35 +112,7 @@ static double numeric(Value v, int line) {
   return v.n;
 }
 
-enum {
-  END = 256,
-  NAME,
-  LITERAL,
-  EQ,
-  NE,
-  LE,
-  GE,
-  LOAD,
-  STORE,
-  PRINT,
-  BRANCH,
-  JUMP,
-  LOOP,
-  NEXT,
-  NEG,
-  OP_AND,
-  OP_OR,
-  OP_NOT,
-  CHECK_BOOL,
-  LOAD_CALLABLE,
-  SKIP_SLOT,
-  CALL_FN,
-  RET,
-  POP_VALUE,
-  BUILD_ARRAY,
-  GET_ITEM,
-  SET_ITEM
-};
+enum { EQ = 256, NE, LE, GE };
 static unsigned digit(char c) {
   if (c >= '0' && c <= '9')
     return c - '0';
@@ -156,30 +128,31 @@ typedef struct Variable {
   struct Variable *next;
   Value value;
   size_t id, arity;
-#ifdef MITQ_NATIVE
-  Value (*entry)(Value *, int);
-#else
-  size_t entry;
-#endif
+  uint32_t entry, slots;
   struct Variable **params;
   char name[];
 } Variable;
 static Variable *vars;
 static size_t names;
-#ifdef MITQ_NATIVE
-#define invoke(fn, frame, depth) ((fn)->entry(frame, depth))
-#else
-static Value execute(size_t pc, Value *locals, int calls);
-#define invoke(fn, frame, depth) execute((fn)->entry, frame, depth)
-#endif
+static Value invoke(Variable *fn, Value *locals, int depth);
 
 static void update_height(Array *a, Value child, int at);
-#ifndef MITQ_CONSOLE
-#include "webview.h"
+#ifdef MITQ_COMPILER_RUNTIME
+static Variable *guest_dispatch;
+static void guest_scope(bool entering);
 #endif
+#include "webview.h"
 
 static bool webview_enabled;
+#ifdef MITQ_COMPILER_RUNTIME
+static bool compiler_host;
+static Value host_call(Value *a, size_t count, int at);
+#else
+#define compiler_host false
+#endif
 static bool builtin(Variable *v) {
+  if (compiler_host && !strcmp(v->name, "__io"))
+    return true;
   if (webview_enabled &&
       (!strcmp(v->name, "webview.html") || !strcmp(v->name, "webview.file") ||
        !strcmp(v->name, "webview.url") || !strcmp(v->name, "webview.bind") ||
@@ -383,12 +356,14 @@ static void set_item(Value *slot, Value *keys, size_t count, Value val,
   for (size_t j = 0; j < a->len; j++)
     update_height(a, a->items[j], at);
 }
-static Value builtin_call(Variable *fn, Value *args, size_t count, int at) {
-  const char *name = fn->name;
-#ifndef MITQ_CONSOLE
+static Value builtin_call(const char *name, Value *args, size_t count, int at) {
+
+#ifdef MITQ_COMPILER_RUNTIME
+  if (compiler_host && !strcmp(name, "__io"))
+    return host_call(args, count, at);
+#endif
   if (!strncmp(name, "webview.", 8))
     return window_call(name + 8, args, count, at);
-#endif
   if (!strcmp(name, "input")) {
     if (in_callback)
       fail(at, "input недоступен в обработчике");
@@ -454,7 +429,7 @@ static Value call_value(Variable *fn, Value *args, size_t count, int at,
 
   Value out;
   if (builtin(fn)) {
-    out = builtin_call(fn, args, count, at);
+    out = builtin_call(fn->name, args, count, at);
     for (size_t j = 0; j < count; j++)
       drop(args[j]);
   } else {
@@ -462,7 +437,7 @@ static Value call_value(Variable *fn, Value *args, size_t count, int at,
       fail(at, "Неизвестная функция");
     if (fn->arity != count)
       fail(at, "Неверное число аргументов");
-    if (calls >= 128)
+    if (calls >= (compiler_host ? 1400 : 128))
       fail(at, "Превышена глубина вызовов");
     Value *frame = vm_alloc(names * sizeof(Value));
     for (size_t j = 0; j < count; j++)
