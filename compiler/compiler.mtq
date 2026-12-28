@@ -762,23 +762,9 @@ fn peSection(name,rva,n,offset,flags) {
     return padded(name,8)+word(n)+word(rva)+word(alignTo(n,512))+word(offset)+zeros(12)+word(flags)
 }
 fn kernelCall(code,index) {
-    return code+"\xff\x15"+word(8320+8*index-4096-size(code)-6)
+    return code+"\xff\x15"+word(8360+8*index-4096-size(code)-6)
 }
 fn peConsole(payload) {
-    names=["GetStdHandle","WriteFile","GetConsoleOutputCP","SetConsoleOutputCP","ExitProcess"]
-    imports=""
-    table=""
-    i=0
-    repeat len(names) {
-        table=table+wideWord(8416+size(imports))
-        imports=imports+zeros(2)+names[i]+chr(0)
-        imports=padded(imports,alignTo(size(imports),2))
-        i=i+1
-    }
-    table=padded(table,64)
-    dll=word(8256)+zeros(8)+word(8384)+word(8320)
-    data=padded(dll,64)+table+table+padded("KERNEL32.dll",32)+imports
-
     // 32 bytes of shadow space, one stack argument and the byte count.
     code=kernelCall("\x48\x83\xec\x38",2)+"\x89\xc5"
     code=kernelCall(code+"\xb9"+word(65001),3)
@@ -793,18 +779,41 @@ fn peConsole(payload) {
     code=kernelCall(code+"\x89\xe9",3)
     code=kernelCall(code+"\x89\xf9",4)
 
+    return peImage(payload,code,false)
+}
+fn peImage(payload,code,dynamic) {
+    names=["GetStdHandle","WriteFile","GetConsoleOutputCP","SetConsoleOutputCP","ExitProcess"]
+    if dynamic {
+        names=append(names,"ReadFile"); names=append(names,"VirtualAlloc"); names=append(names,"VirtualFree")
+        names=append(names,"ReadConsoleW"); names=append(names,"WideCharToMultiByte")
+        names=append(names,"GetConsoleMode"); names=append(names,"GetLastError")
+    }
+    imports=""
+    table=""
+    i=0
+    repeat len(names) {
+        table=table+wideWord(8496+size(imports))
+        imports=imports+zeros(2)+names[i]+chr(0)
+        imports=padded(imports,alignTo(size(imports),2))
+        i=i+1
+    }
+    table=padded(table,104)
+    dll=word(8256)+zeros(8)+word(8464)+word(8360)
+    data=padded(dll,64)+table+table+padded("KERNEL32.dll",32)+imports
+
+    textBytes=alignTo(size(code),512)
     raw=alignTo(size(payload),512)
     dos=patchBytes(padded("MZ",64),60,word(64))
     coff="PE"+zeros(2)+word(0x38664p0)+zeros(12)+word(0x2200f0p0)
-    opt=word(523)+word(512)+word(512+raw)+word(0)+word(4096)+word(4096)
+    opt=word(523)+word(textBytes)+word(512+raw)+word(0)+word(4096)+word(4096)
     opt=opt+word(0x40000000p0)+word(1)+word(4096)+word(512)
     opt=opt+word(6)+word(0)+word(6)+word(0)+word(12288+alignTo(raw,4096))+word(512)+word(0)+word(0x81600003p0)
     opt=opt+wideWord(1048576)+wideWord(4096)+wideWord(1048576)+wideWord(4096)+word(0)+word(16)
-    opt=opt+zeros(8)+word(8192)+word(40)+zeros(80)+word(8320)+word(48)+zeros(24)
+    opt=opt+zeros(8)+word(8192)+word(40)+zeros(80)+word(8360)+word((len(names)+1)*8)+zeros(24)
     sections=peSection(".text",4096,size(code),512,0x60000020p0)
-    sections=sections+peSection(".idata",8192,size(data),1024,0xc0000040p0)
-    sections=sections+peSection(".rdata",12288,size(payload),1536,0x40000040p0)
-    return padded(dos+coff+opt+sections,512)+padded(code,512)+padded(data,512)+padded(payload,raw)
+    sections=sections+peSection(".idata",8192,size(data),512+textBytes,0xc0000040p0)
+    sections=sections+peSection(".rdata",12288,size(payload),1024+textBytes,0x40000040p0)
+    return padded(dos+coff+opt+sections,512)+padded(code,textBytes)+padded(data,512)+padded(payload,raw)
 }
 // One read/execute PT_LOAD, no dynamic loader. Retry partial writes.
 fn elfConsole(payload,arm) {
@@ -824,12 +833,15 @@ fn elfConsole(payload,arm) {
         code=code+"\x48\x01\xc6\x29\xc2\x75\xed\x31\xff\xeb\x05\xbf"+word(1)
         code=code+"\xb8"+word(60)+"\x0f\x05"
     }
-    length=248+size(payload)
+    return elfImage(payload,padded(code,128),arch)
+}
+fn elfImage(payload,code,arch) {
+    length=120+size(code)+size(payload)
     header="\x7fELF\x02\x01\x01"+zeros(9)+word(2+arch*65536)+word(1)
     header=header+wideWord(4194424)+wideWord(64)+zeros(12)+word(64+56*65536)+word(1)+word(0)
     segment=word(1)+word(5)+wideWord(0)+wideWord(4194304)+wideWord(4194304)
     segment=segment+wideWord(length)+wideWord(length)+wideWord(65536)
-    return header+segment+padded(code,128)+payload
+    return header+segment+code+payload
 }
 // Evaluate a bounded, side-effect-free subset of IR. false means the
 // regular runtime is needed, including for any possible runtime error.
@@ -940,14 +952,308 @@ fn fixedOutput() {
     }
     return false
 }
+// Native x64 line storage. A string expression is a list of immutable
+// literal slices and input IDs. Aliases share a single allocation.
+fn textPlan() {
+    vars=vec()
+    stack=vec()
+    plan=vec()
+    repeat size(symbols) { put(vars,false) }
+    sp=0
+    lines=0
+    pc=0
+    repeat size(ir) {
+        row=get(ir,pc)
+        pc=pc+1
+        op=row[0]
+        n=row[1]
+        if op!=0 and op!=1 and op!=2 and op!=3 and op!=6 and op!=11 and op!=16 and op!=26 { return false }
+        if op==0 or op==1 or op==2 {
+            if op==0 {
+                value=get(values,n)
+                if __io("type",value)!=3 { return false }
+                value=[value]
+            }
+            if op==1 {
+                value=get(vars,n)
+                if value==false { return false }
+            }
+            if op==2 {
+                if get(symbols,n)!="input" or get(vars,n)!=false { return false }
+                value=false
+            }
+            __io("slot",stack,sp,value)
+            sp=sp+1
+        }
+        if op==3 {
+            if n!=0 { return false }
+            sp=sp-1
+            set(vars,row[2],get(stack,sp))
+        }
+        if op==16 {
+            sp=sp-1
+            left=get(stack,sp-1)
+            right=get(stack,sp)
+            if len(left)+len(right)>80 { return false }
+            i=0
+            repeat len(right) { left=append(left,right[i]); i=i+1 }
+            set(stack,sp-1,left)
+        }
+        if op==6 or op==11 {
+            if op==6 and (n>1 or lines>=48) { return false }
+            sp=sp-n
+            i=0
+            repeat n {
+                if i>0 { put(plan," ") }
+                parts=get(stack,sp+i)
+                k=0
+                repeat len(parts) { put(plan,parts[k]); k=k+1 }
+                i=i+1
+                if size(plan)>120 { return false }
+            }
+            if op==11 { put(plan,"\n") }
+            else {
+                put(plan,-1-lines)
+                set(stack,sp-1,[lines])
+                lines=lines+1
+            }
+        }
+    }
+    if lines==0 { return false }
+    return plan
+}
+
+// Branch references are resolved after the three runtime routines are placed.
+fn raw(a,s) { set(a,0,get(a,0)+s) }
+fn label(a,name) {
+    put(get(a,1),name)
+    put(get(a,2),size(get(a,0)))
+}
+fn branchTo(a,opcode,name) {
+    raw(a,opcode)
+    put(get(a,3),[size(get(a,0)),name])
+    raw(a,word(0))
+}
+fn resolveCode(a) {
+    code=get(a,0)
+    i=0
+    repeat size(get(a,3)) {
+        ref=get(get(a,3),i)
+        index=__io("find",get(a,1),ref[1])
+        if index<0 { error(0,"Missing native label") }
+        code=patchBytes(code,ref[0],word(get(get(a,2),index)-ref[0]-4))
+        i=i+1
+    }
+    return code
+}
+fn winAPI(a,i) { set(a,0,kernelCall(get(a,0),i)) }
+fn nativeFree(a) {
+    // r12 = address, r14 = region size
+    if target==1 {
+        raw(a,"\x4c\x89\xe1\x31\xd2\x41\xb8"+word(32768))
+        winAPI(a,7)
+        raw(a,"\x85\xc0")
+        branchTo(a,"\x0f\x84","fail")
+    } else {
+        raw(a,"\x4c\x89\xe7\x4c\x89\xf6\xb8"+word(11)+"\x0f\x05\x85\xc0")
+        branchTo(a,"\x0f\x85","fail")
+    }
+}
+fn growLine(a) {
+    // Double the capacity. Retain the old pages until the copy succeeds.
+    raw(a,"\x4b\x8d\x1c\x36\x48\x85\xdb")
+    branchTo(a,"\x0f\x84","fail")
+    if target==1 {
+        raw(a,"\x31\xc9\x48\x89\xda\x41\xb8"+word(12288)+"\x41\xb9"+word(4))
+        winAPI(a,6)
+        raw(a,"\x48\x85\xc0")
+        branchTo(a,"\x0f\x84","fail")
+    } else {
+        // mmap(NULL, bytes, PROT_READ|PROT_WRITE, MAP_PRIVATE|MAP_ANONYMOUS, -1, 0)
+        raw(a,"\x31\xff\x48\x89\xde\xba"+word(3)+"\x41\xba"+word(34)+"\x49\xc7\xc0"+word(-1)+"\x45\x31\xc9\xb8"+word(9)+"\x0f\x05\x48\x3d"+word(-4095))
+        branchTo(a,"\x0f\x83","fail")
+    }
+    raw(a,"\x48\x89\xc5\x4d\x85\xe4")
+    branchTo(a,"\x0f\x84","fresh")
+    raw(a,"\x48\x89\xc7\x4c\x89\xe6\x4c\x89\xe9\xf3\xa4")
+    nativeFree(a)
+    label(a,"fresh")
+    raw(a,"\x49\x89\xec\x49\x89\xde")
+}
+fn readRoutine(a) {
+    label(a,"read")
+    // r12/r13/r14 hold the line pointer, length and capacity.
+    raw(a,"\x48\x83\xec\x48\x45\x31\xe4\x45\x31\xed\x41\xbe"+word(2048))
+    label(a,"grow")
+    growLine(a)
+    label(a,"next")
+    raw(a,"\x41\x8b\x47\x60\x41\x3b\x47\x64")
+    branchTo(a,"\x0f\x82","byte")
+    if target==1 {
+        raw(a,"\x49\x8b\x4f\x50\x4d\x8d\x4f\x44\x49\xc7\x47\xc0"+word(0)+"\x41\x83\x7f\x48\x00")
+        branchTo(a,"\x0f\x84","pipe")
+        // Console input arrives as UTF-16. Keep redirected input byte-exact.
+        raw(a,"\x49\x8d\x97"+word(1152)+"\x41\xb8"+word(256))
+        winAPI(a,8)
+        raw(a,"\x85\xc0")
+        branchTo(a,"\x0f\x84","fail")
+        raw(a,"\x45\x8b\x4f\x44\x45\x85\xc9")
+        branchTo(a,"\x0f\x84","end")
+        raw(a,"\xb9"+word(65001)+"\x31\xd2\x4d\x8d\x87"+word(1152))
+        raw(a,"\x49\x8d\x87"+word(128)+"\x49\x89\x47\xc0\x49\xc7\x47\xc8"+word(1024))
+        raw(a,"\x49\x89\x57\xd0\x49\x89\x57\xd8")
+        winAPI(a,9)
+        raw(a,"\x85\xc0")
+        branchTo(a,"\x0f\x84","fail")
+        branchTo(a,"\xe9","filled")
+        label(a,"pipe")
+        raw(a,"\x49\x8d\x97"+word(128)+"\x41\xb8"+word(1024))
+        winAPI(a,5)
+        raw(a,"\x85\xc0")
+        branchTo(a,"\x0f\x85","got")
+        winAPI(a,11)
+        raw(a,"\x83\xf8\x6d")
+        branchTo(a,"\x0f\x85","fail")
+        branchTo(a,"\xe9","end")
+        label(a,"got")
+        raw(a,"\x41\x8b\x47\x44")
+    } else {
+        raw(a,"\x31\xc0\x31\xff\x49\x8d\xb7"+word(128)+"\xba"+word(1024)+"\x0f\x05\x83\xf8\xfc")
+        branchTo(a,"\x0f\x84","next")
+        raw(a,"\x85\xc0")
+        branchTo(a,"\x0f\x88","fail")
+    }
+    label(a,"filled")
+    raw(a,"\x85\xc0")
+    branchTo(a,"\x0f\x84","end")
+    raw(a,"\x41\x89\x47\x64\x31\xc0")
+    label(a,"byte")
+    raw(a,"\x41\x8a\x94\x07"+word(128)+"\xff\xc0\x41\x89\x47\x60\x80\xfa\x0a")
+    branchTo(a,"\x0f\x84","end")
+    raw(a,"\x43\x88\x14\x2c\x49\xff\xc5\x4d\x39\xf5")
+    branchTo(a,"\x0f\x84","grow")
+    branchTo(a,"\xe9","next")
+    label(a,"end")
+    raw(a,"\x4d\x85\xed")
+    branchTo(a,"\x0f\x84","return")
+    raw(a,"\x43\x80\x7c\x2c\xff\x0d")
+    branchTo(a,"\x0f\x85","return")
+    raw(a,"\x49\xff\xcd")
+    label(a,"return")
+    raw(a,"\x48\x83\xc4\x48\xc3")
+}
+fn writeRoutine(a) {
+    label(a,"write")
+    raw(a,"\x48\x83\xec\x48")
+    label(a,"more")
+    raw(a,"\x4d\x85\xed")
+    branchTo(a,"\x0f\x84","return")
+    // Bound the count passed to WriteFile and write.
+    raw(a,"\xba"+word(1048576)+"\x49\x39\xd5\x49\x0f\x42\xd5")
+    if target==1 {
+        raw(a,"\x49\x8b\x4f\x58\x49\x89\xd0\x4c\x89\xe2\x4d\x8d\x4f\x44\x49\xc7\x47\xc0"+word(0))
+        winAPI(a,1)
+        raw(a,"\x85\xc0")
+        branchTo(a,"\x0f\x84","fail")
+        raw(a,"\x41\x8b\x47\x44")
+    } else {
+        raw(a,"\xb8"+word(1)+"\xbf"+word(1)+"\x4c\x89\xe6\x0f\x05\x83\xf8\xfc")
+        branchTo(a,"\x0f\x84","more")
+    }
+    raw(a,"\x48\x85\xc0")
+    branchTo(a,"\x0f\x8e","fail")
+    raw(a,"\x49\x01\xc4\x49\x29\xc5")
+    branchTo(a,"\xe9","more")
+}
+fn dynamicImage(plan) {
+    a=vec()
+    put(a,""); put(a,vec()); put(a,vec()); put(a,vec())
+    // Fixed workspace below one stack page. r15 addresses descriptor slots.
+    // Callees reserve ABI shadow space and four stack arguments at r15-96.
+    if target==1 { raw(a,"\x48\x81\xec"+word(3080)) }
+    else { raw(a,"\x48\x81\xec"+word(3072)) }
+    raw(a,"\x4c\x8d\x7c\x24\x10\x31\xc0\x49\x89\x47\x60")
+    if target==1 {
+        winAPI(a,2)
+        raw(a,"\x41\x89\x47\x40\xb9"+word(65001))
+        winAPI(a,3)
+        raw(a,"\xb9"+word(-11))
+        winAPI(a,0)
+        raw(a,"\x49\x89\x47\x58\xb9"+word(-10))
+        winAPI(a,0)
+        raw(a,"\x49\x89\x47\x50\x48\x89\xc1\x49\x8d\x57\x44")
+        winAPI(a,10)
+        raw(a,"\x41\x89\x47\x48")
+    }
+    last=vec()
+    repeat 48 { put(last,-1) }
+    i=0
+    repeat size(plan) {
+        part=get(plan,i)
+        if __io("type",part)==1 and part>=0 { set(last,part,i) }
+        i=i+1
+    }
+    payload=chr(0)
+    i=0
+    repeat size(plan) {
+        part=get(plan,i)
+        if __io("type",part)==3 {
+            start=8192
+            if target==0 { start=4096 }
+            raw(a,"\x4c\x8d\x25"+word(start+size(payload)-size(get(a,0))-7)+"\x41\xbd"+word(size(part)))
+            payload=payload+part
+            branchTo(a,"\xe8","write")
+        } else {
+            if part<0 {
+                id=-1-part
+                slot=1664+24*id
+                branchTo(a,"\xe8","read")
+                raw(a,"\x4d\x89\xa7"+word(slot)+"\x4d\x89\xaf"+word(slot+8)+"\x4d\x89\xb7"+word(slot+16))
+                if get(last,id)<0 { nativeFree(a) }
+            } else {
+                slot=1664+24*part
+                raw(a,"\x4d\x8b\xa7"+word(slot)+"\x4d\x8b\xaf"+word(slot+8))
+                branchTo(a,"\xe8","write")
+                if get(last,part)==i {
+                    raw(a,"\x4d\x8b\xa7"+word(slot)+"\x4d\x8b\xb7"+word(slot+16))
+                    nativeFree(a)
+                }
+            }
+        }
+        if size(payload)>1048576 or size(get(a,0))>4096 { return false }
+        i=i+1
+    }
+    raw(a,"\x31\xdb")
+    branchTo(a,"\xe9","exit")
+    label(a,"fail")
+    raw(a,"\xbb"+word(1))
+    label(a,"exit")
+    if target==1 {
+        raw(a,"\x41\x8b\x4f\x40")
+        winAPI(a,3)
+        raw(a,"\x89\xd9")
+        winAPI(a,4)
+    } else { raw(a,"\x89\xdf\xb8"+word(60)+"\x0f\x05") }
+    readRoutine(a)
+    writeRoutine(a)
+    if size(get(a,0))>4096 { return false }
+    code=resolveCode(a)
+    if target==1 { return peImage(payload,code,true) }
+    return elfImage(payload,padded(code,4096),62)
+}
 fn standalone() {
     if get(state,4)!=0 or __io("emitting") { return false }
+    if target!=1 and cut(__io("templates"),12,16)!="\x7fELF" { return false }
     output=fixedOutput()
-    if output==false { return false }
-    if target==1 { image=peConsole(output) }
-    else {
-        if cut(__io("templates"),12,16)!="\x7fELF" { return false }
-        image=elfConsole(output,target==2)
+    if output==false {
+        if target==2 { return false }
+        plan=textPlan()
+        if plan==false { return false }
+        image=dynamicImage(plan)
+        if image==false { return false }
+    } else {
+        if target==1 { image=peConsole(output) }
+        else { image=elfConsole(output,target==2) }
     }
     __io("beginFile",image,"",0)
     __io("finishFile","","")

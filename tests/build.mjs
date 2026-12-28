@@ -49,6 +49,35 @@ try {
       assert.equal(image.readUInt32LE(64),1);
     }
   }
+  if(process.arch==='x64' && ['linux','win32'].includes(process.platform)){
+    const lines=join(cwd,process.platform==='win32'?'lines.exe':'lines');
+    writeFileSync(join(cwd,'lines.mtq'),'a=input("Name: ") alias=a a=input() print alias+"!",a,alias');
+    run(exe,['build','lines.mtq','-o',lines]);
+    const image=readFileSync(lines);
+    assert.ok(!image.includes(Buffer.from('MITQ-AOT')));
+    if(process.platform==='win32'){
+      for(const name of ['VirtualAlloc','VirtualFree','ReadFile','WriteFile'])
+        assert.ok(image.includes(Buffer.from(name)));
+      assert.ok(!/msvcrt|ucrtbase/i.test(image.toString('latin1')));
+    } else {
+      assert.equal(image.readUInt16LE(56),1);
+      assert.equal(image.readUInt32LE(64),1);
+    }
+    function verify(input,a,b){
+      const r=spawnSync(lines,[],{cwd,input,encoding:'utf8',env:{...process.env,PATH:''},timeout:10000});
+      assert.ifError(r.error);
+      assert.equal(r.status,0,r.stderr);
+      assert.equal(r.stdout,'Name: '+a+'! '+b+' '+a+'\n');
+    }
+    verify('','','');
+    verify('\n\n','','');
+    verify('Միտք\r\nмир','Միտք','мир');
+    for(const n of [1023,1024,4095,4096,4097,65536,256000]){
+      const a='x'.repeat(n), b='յ'.repeat(4097);
+      verify(a+'\r\n'+b+'\n',a,b);
+    }
+    console.log('Native line allocation, growth, aliases, UTF-8 and EOF passed');
+  }
   for(const token of ['PRIVATE_MAIN_COMMENT','PRIVATE_PACKAGE_COMMENT','main.mtq','mitq install','maths.mtq'])
     assert.ok(!bytes.includes(Buffer.from(token)),token);
   run(exe,['build',src],false);

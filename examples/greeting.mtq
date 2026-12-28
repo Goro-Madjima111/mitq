@@ -1,0 +1,5 @@
+name = input("Name: ")
+city = input("City: ")
+message = "Hello, " + name + "!"
+print message
+print name + " lives in " + city + "."
