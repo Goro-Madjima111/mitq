@@ -269,7 +269,9 @@ fn patch(i) {
 }
 fn literal(kind,value,at) {
     if not running {
-        if kind==2 { put(values,value!=0) } else { put(values,value) }
+        if kind==2 { put(values,value!=0) } else {
+            if kind==5 { put(values,__io("nil")) } else { put(values,value) }
+        }
     }
     if running {
         if kind==2 { value=value!=0 }
@@ -952,75 +954,253 @@ fn fixedOutput() {
     }
     return false
 }
-// Native x64 line storage. A string expression is a list of immutable
-// literal slices and input IDs. Aliases share a single allocation.
+// Specialize calls and array operations while preserving input order.
+// Kinds follow the value ABI. String parts are literals or runtime input IDs.
+// Every uncertain operation returns false and keeps the normal compiler path.
+fn planValue(plan,v) {
+    if size(plan)>512 { return false }
+    kind=v[0]
+    x=v[1]
+    if kind==1 {
+        if not (x>-1000000 and x<1000000) or x!=__io("floor",x) { return false }
+        put(plan,decimalText(x))
+    }
+    if kind==2 {
+        if x { put(plan,"true") } else { put(plan,"false") }
+    }
+    if kind==3 {
+        i=0
+        repeat len(x) { put(plan,x[i]); i=i+1 }
+    }
+    if kind==4 {
+        put(plan,"[")
+        i=0
+        repeat len(x) {
+            if i>0 { put(plan,", ") }
+            if not planValue(plan,x[i]) { return false }
+            i=i+1
+        }
+        put(plan,"]")
+    }
+    if kind==5 { put(plan,"nil") }
+    if kind==6 { put(plan,"<fn "+get(symbols,x)+">") }
+    return true
+}
+fn planArray(items) {
+    height=1
+    i=0
+    repeat len(items) {
+        v=items[i]
+        if v[0]==4 and v[2]>=height { height=v[2]+1 }
+        i=i+1
+    }
+    if height>48 { return false }
+    return [4,items,height]
+}
+fn validIndex(v,key) {
+    if v[0]!=4 or key[0]!=1 { return false }
+    x=key[1]
+    return x>=0 and x<len(v[1]) and x==__io("floor",x)
+}
+fn replacePart(v,stack,pos,count,value) {
+    if count==0 { return value }
+    key=get(stack,pos)
+    if not validIndex(v,key) { return false }
+    items=v[1]
+    child=replacePart(items[key[1]],stack,pos+1,count-1,value)
+    if child==false { return false }
+    items[key[1]]=child
+    return planArray(items)
+}
+fn planBinary(op,a,b) {
+    if op==16 and a[0]==3 and b[0]==3 {
+        parts=a[1]
+        if len(parts)+len(b[1])>80 { return false }
+        i=0
+        repeat len(b[1]) { parts=append(parts,b[1][i]); i=i+1 }
+        return [3,parts]
+    }
+    if a[0]!=1 or b[0]!=1 or (op==19 and b[1]==0) { return false }
+    result=__io("binary",op,a[1],b[1],0)
+    return [__io("type",result),result]
+}
 fn textPlan() {
-    vars=vec()
+    if size(symbols)>256 or size(ir)>8192 { return false }
+    globals=vec()
+    starts=vec()
     stack=vec()
+    frames=vec()
+    loops=vec()
     plan=vec()
-    repeat size(symbols) { put(vars,false) }
-    sp=0
-    lines=0
+    repeat size(symbols) { put(globals,false); put(starts,0) }
+    vars=globals
     pc=0
     repeat size(ir) {
         row=get(ir,pc)
         pc=pc+1
+        if row[0]=="begin" { set(starts,row[2],pc) }
+    }
+    sp=0
+    depth=0
+    level=0
+    lines=0
+    pc=0
+    budget=65536
+    repeat 8192 {
+        if budget<0 or size(plan)>512 { return false }
+        if pc==size(ir) {
+            if depth!=0 or size(plan)==0 { return false }
+            return [plan,lines]
+        }
+        row=get(ir,pc)
+        pc=pc+1
         op=row[0]
         n=row[1]
-        if op!=0 and op!=1 and op!=2 and op!=3 and op!=6 and op!=11 and op!=16 and op!=26 { return false }
-        if op==0 or op==1 or op==2 {
-            if op==0 {
-                value=get(values,n)
-                if __io("type",value)!=3 { return false }
-                value=[value]
+        if op=="jump" { pc=n; op=26 }
+        if __io("type",op)!=1 { return false }
+        if op==0 {
+            v=get(values,n)
+            kind=__io("type",v)
+            if kind==3 { v=[v] }
+            __io("slot",stack,sp,[kind,v])
+            sp=sp+1
+        }
+        if op==1 or op==2 {
+            v=get(vars,n)
+            if v==false { v=get(globals,n) }
+            if v==false {
+                if get(parameters,n)==false and not builtinName(get(symbols,n)) { return false }
+                v=[6,n]
             }
-            if op==1 {
-                value=get(vars,n)
-                if value==false { return false }
-            }
-            if op==2 {
-                if get(symbols,n)!="input" or get(vars,n)!=false { return false }
-                value=false
-            }
-            __io("slot",stack,sp,value)
+            __io("slot",stack,sp,v)
             sp=sp+1
         }
         if op==3 {
-            if n!=0 { return false }
-            sp=sp-1
-            set(vars,row[2],get(stack,sp))
+            id=row[2]
+            sp=sp-n-1
+            v=get(stack,sp+n)
+            if n>0 {
+                base=get(vars,id)
+                if base==false { base=get(globals,id) }
+                if base==false or n>48 { return false }
+                budget=budget-n*128
+                v=replacePart(base,stack,sp,n,v)
+                if v==false { return false }
+            }
+            set(vars,id,v)
         }
-        if op==16 {
-            sp=sp-1
-            left=get(stack,sp-1)
-            right=get(stack,sp)
-            if len(left)+len(right)>80 { return false }
-            i=0
-            repeat len(right) { left=append(left,right[i]); i=i+1 }
-            set(stack,sp-1,left)
+        if op==4 {
+            if n>128 { return false }
+            sp=sp-n
+            v=planArray(__io("items",stack,sp,n,row[3]))
+            if v==false { return false }
+            __io("slot",stack,sp,v)
+            sp=sp+1
         }
-        if op==6 or op==11 {
-            if op==6 and (n>1 or lines>=48) { return false }
+        if op==5 {
+            sp=sp-1
+            v=get(stack,sp-1)
+            key=get(stack,sp)
+            if not validIndex(v,key) { return false }
+            set(stack,sp-1,v[1][key[1]])
+        }
+        if op==6 {
+            sp=sp-n-1
+            callee=get(stack,sp)
+            if callee[0]!=6 { return false }
+            id=callee[1]
+            params=get(parameters,id)
+            if params!=false {
+                if n!=len(params) or depth>=32 { return false }
+                budget=budget-size(symbols)
+                __io("slot",frames,depth,[pc,vars,sp,level])
+                depth=depth+1
+                vars=vec()
+                repeat size(symbols) { put(vars,false) }
+                i=0
+                repeat n { set(vars,params[i],get(stack,sp+1+i)); i=i+1 }
+                pc=get(starts,id)
+            } else {
+                name=get(symbols,id)
+                if name=="input" {
+                    if lines>=48 or n>1 { return false }
+                    if n==1 and not planValue(plan,get(stack,sp+1)) { return false }
+                    put(plan,-1-lines)
+                    v=[3,[lines]]
+                    lines=lines+1
+                } else {
+                    if name!="append" and name!="len" { return false }
+                    if (name=="append" and n!=2) or (name=="len" and n!=1) { return false }
+                    items=get(stack,sp+1)
+                    if items[0]!=4 { return false }
+                    if name=="len" { v=[1,len(items[1])] }
+                    else {
+                        if len(items[1])>=128 { return false }
+                        budget=budget-len(items[1])
+                        v=planArray(append(items[1],get(stack,sp+2)))
+                        if v==false { return false }
+                    }
+                }
+                set(stack,sp,v)
+                sp=sp+1
+            }
+        }
+        if op==7 {
+            if depth==0 { return false }
+            depth=depth-1
+            frame=get(frames,depth)
+            pc=frame[0]
+            vars=frame[1]
+            level=frame[3]
+            if sp!=frame[2]+1 { return false }
+        }
+        if op==8 { sp=sp-1 }
+        if op==9 or op==10 {
+            v=get(stack,sp-1)
+            if v[0]!=2 { return false }
+            if op==10 { set(stack,sp-1,[2,not v[1]]) }
+        }
+        if op==11 {
             sp=sp-n
             i=0
             repeat n {
                 if i>0 { put(plan," ") }
-                parts=get(stack,sp+i)
-                k=0
-                repeat len(parts) { put(plan,parts[k]); k=k+1 }
+                if not planValue(plan,get(stack,sp+i)) { return false }
                 i=i+1
-                if size(plan)>120 { return false }
             }
-            if op==11 { put(plan,"\n") }
-            else {
-                put(plan,-1-lines)
-                set(stack,sp-1,[lines])
-                lines=lines+1
-            }
+            put(plan,"\n")
+        }
+        if op==12 {
+            sp=sp-1
+            v=get(stack,sp)
+            if v[0]!=2 { return false }
+            if not v[1] { pc=n }
+        }
+        if op==13 {
+            sp=sp-1
+            v=get(stack,sp)
+            if v[0]!=1 or not (v[1]>=0 and v[1]<=8192) or v[1]!=__io("floor",v[1]) { return false }
+            if v[1]==0 { pc=n }
+            else { __io("slot",loops,level,v[1]); level=level+1 }
+        }
+        if op==14 {
+            left=get(loops,level-1)-1
+            if left==0 { level=level-1 }
+            else { set(loops,level-1,left); pc=n }
+        }
+        if op==15 {
+            v=get(stack,sp-1)
+            if v[0]!=1 { return false }
+            set(stack,sp-1,[1,-v[1]])
+        }
+        if op>=16 and op<=25 {
+            sp=sp-1
+            v=planBinary(op,get(stack,sp-1),get(stack,sp))
+            if v==false { return false }
+            set(stack,sp-1,v)
         }
     }
-    if lines==0 { return false }
-    return plan
+    return false
 }
 
 // Branch references are resolved after the three runtime routines are placed.
@@ -1165,6 +1345,139 @@ fn writeRoutine(a) {
     raw(a,"\x49\x01\xc4\x49\x29\xc5")
     branchTo(a,"\xe9","more")
 }
+// Linux AArch64. Branch offsets are measured in four-byte instructions.
+fn armJump(a,opcode,name) {
+    put(get(a,3),[size(get(a,0)),name,opcode])
+    raw(a,word(0))
+}
+fn armResolve(a) {
+    code=get(a,0)
+    i=0
+    repeat size(get(a,3)) {
+        fix=get(get(a,3),i)
+        id=__io("find",get(a,1),fix[1])
+        if id<0 { error(0,"Missing ARM label") }
+        delta=(get(get(a,2),id)-fix[0])/4
+        op=fix[2]
+        if op<16 { op=0x54000000p0+op+32*mod(delta,524288) }
+        else { op=op+mod(delta,67108864) }
+        code=patchBytes(code,fix[0],word(op))
+        i=i+1
+    }
+    return code
+}
+fn armSys(a,number) {
+    raw(a,armImmediate(8,number,0)+word(0xd4000001p0))
+}
+fn armMemory(a) {
+    // x19 pointer, x20 length, x21 capacity. x22/x23 track buffered stdin.
+    label(a,"read")
+    raw(a,armImmediate(0,0,0)+armImmediate(1,4096,0)+armImmediate(2,3,0))
+    raw(a,armImmediate(3,34,0)+word(0x92800004p0)+armImmediate(5,0,0))
+    armSys(a,222)
+    raw(a,armImmediate(20,0,0)+armImmediate(21,4096,0))
+    label(a,"mapped")
+    raw(a,word(0xf100001fp0))
+    armJump(a,11,"fail")
+    raw(a,word(0xaa0003f3p0))
+    label(a,"next")
+    raw(a,word(0xeb1702dfp0))
+    armJump(a,3,"byte")
+    raw(a,armImmediate(0,0,0)+word(0x910003e1p0)+armImmediate(2,1024,0))
+    armSys(a,63)
+    raw(a,word(0xb100101fp0))
+    armJump(a,0,"next")
+    raw(a,word(0xf100001fp0))
+    armJump(a,11,"fail")
+    armJump(a,0,"end")
+    raw(a,word(0xaa0003f7p0)+armImmediate(22,0,0))
+    label(a,"byte")
+    // ldrb w9,[sp,x22] / add x22,x22,#1 / cmp w9,#10
+    raw(a,word(0x38766be9p0)+word(0x910006d6p0)+word(0x7100293fp0))
+    armJump(a,0,"end")
+    raw(a,word(0x38346a69p0)+word(0x91000694p0)+word(0xeb15029fp0))
+    armJump(a,3,"next")
+    // mremap(old, capacity, capacity * 2, MREMAP_MAYMOVE)
+    raw(a,word(0xaa1303e0p0)+word(0xaa1503e1p0)+word(0xab1502b5p0))
+    armJump(a,2,"fail")
+    raw(a,word(0xaa1503e2p0)+armImmediate(3,1,0))
+    armSys(a,216)
+    armJump(a,0x14000000p0,"mapped")
+    label(a,"end")
+    raw(a,word(0xf100029fp0))
+    armJump(a,0,"return")
+    raw(a,word(0x8b140269p0)+word(0x385ff129p0)+word(0x7100353fp0))
+    armJump(a,1,"return")
+    raw(a,word(0xd1000694p0))
+    label(a,"return")
+    raw(a,word(0xd65f03c0p0))
+    label(a,"write")
+    raw(a,word(0xf100029fp0))
+    armJump(a,0,"return")
+    raw(a,armImmediate(0,1,0)+word(0xaa1303e1p0)+word(0xaa1403e2p0))
+    armSys(a,64)
+    raw(a,word(0xb100101fp0))
+    armJump(a,0,"write")
+    raw(a,word(0xf100001fp0))
+    armJump(a,13,"fail")
+    raw(a,word(0x8b000273p0)+word(0xcb000294p0))
+    armJump(a,0x14000000p0,"write")
+    label(a,"free")
+    raw(a,word(0xaa1303e0p0)+word(0xaa1503e1p0))
+    armSys(a,215)
+    raw(a,word(0xf100001fp0))
+    armJump(a,0,"return")
+    label(a,"fail")
+    raw(a,armImmediate(0,1,0))
+    armSys(a,93)
+}
+fn armLineSlot(a,id,load) {
+    op=0xf9000000p0
+    if load { op=0xf9400000p0 }
+    i=0
+    repeat 3 {
+        raw(a,word(op+(128+3*id+i)*1024+31*32+19+i))
+        i=i+1
+    }
+}
+fn armDynamic(plan,last) {
+    a=vec()
+    put(a,""); put(a,vec()); put(a,vec()); put(a,vec())
+    raw(a,word(0xd13003ffp0)+armImmediate(22,0,0)+armImmediate(23,0,0))
+    payload=""
+    i=0
+    repeat size(plan) {
+        part=get(plan,i)
+        if __io("type",part)==3 {
+            // x19 = entry + 4096 + payload offset
+            raw(a,word(0x10000013p0)+armImmediate(9,4096+size(payload)-size(get(a,0)),0))
+            raw(a,word(0x8b090273p0)+armImmediate(20,size(part),0))
+            payload=payload+part
+            armJump(a,0x94000000p0,"write")
+        } else {
+            if part<0 {
+                id=-1-part
+                armJump(a,0x94000000p0,"read")
+                armLineSlot(a,id,false)
+                if get(last,id)<0 { armJump(a,0x94000000p0,"free") }
+            } else {
+                armLineSlot(a,part,true)
+                armJump(a,0x94000000p0,"write")
+                if get(last,part)==i {
+                    armLineSlot(a,part,true)
+                    armJump(a,0x94000000p0,"free")
+                }
+            }
+        }
+        if size(payload)>1048576 or size(get(a,0))>4096 { return false }
+        i=i+1
+    }
+    raw(a,armImmediate(0,0,0))
+    armSys(a,93)
+    armMemory(a)
+    if size(get(a,0))>4096 { return false }
+    return elfImage(payload,padded(armResolve(a),4096),183)
+}
 fn dynamicImage(plan) {
     a=vec()
     put(a,""); put(a,vec()); put(a,vec()); put(a,vec())
@@ -1193,6 +1506,7 @@ fn dynamicImage(plan) {
         if __io("type",part)==1 and part>=0 { set(last,part,i) }
         i=i+1
     }
+    if target==2 { return armDynamic(plan,last) }
     payload=chr(0)
     i=0
     repeat size(plan) {
@@ -1246,12 +1560,21 @@ fn standalone() {
     if target!=1 and cut(__io("templates"),12,16)!="\x7fELF" { return false }
     output=fixedOutput()
     if output==false {
-        if target==2 { return false }
-        plan=textPlan()
-        if plan==false { return false }
-        image=dynamicImage(plan)
-        if image==false { return false }
-    } else {
+        info=textPlan()
+        if info==false { return false }
+        plan=info[0]
+        if info[1]==0 {
+            total=0
+            i=0
+            repeat size(plan) { total=total+size(get(plan,i)); i=i+1 }
+            if total>1048576 { return false }
+            output=join(plan)
+        } else {
+            image=dynamicImage(plan)
+            if image==false { return false }
+        }
+    }
+    if output!=false {
         if target==1 { image=peConsole(output) }
         else { image=elfConsole(output,target==2) }
     }
@@ -1451,6 +1774,12 @@ fn interpret() {
 }
 source=__io("source")
 if size(source)>=3 and cut(source,0,3)=="\xef\xbb\xbf" { source=cut(source,3,size(source)) }
+strictMarker="// @mitq-standalone"
+strictBuild=false
+if size(source)>=size(strictMarker) and cut(source,0,size(strictMarker))==strictMarker {
+    endMarker=byte(source,size(strictMarker))
+    strictBuild=endMarker==10 or endMarker==13 or endMarker<0
+}
 marker="// @mitq-compiler"
 installName=__io("install")
 if installName=="" and not running and size(source)>=size(marker) and cut(source,0,size(marker))==marker {
@@ -1468,6 +1797,7 @@ if installName=="" {
         interpret()
     } else {
         if not standalone() {
+            if strictBuild { error(1,"Эта программа или платформа требует системную библиотеку MITQ") }
             machine=lower()
             publish(machine,metadata(size(machine)),get(state,4),get(state,4)==1 and not get(state,5))
         }

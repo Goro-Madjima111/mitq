@@ -49,7 +49,30 @@ try {
       assert.equal(image.readUInt32LE(64),1);
     }
   }
-  if(process.arch==='x64' && ['linux','win32'].includes(process.platform)){
+  const strict='// @mitq-standalone\n';
+  const rejected=join(cwd,process.platform==='win32'?'rejected.exe':'rejected');
+  writeFileSync(join(cwd,'strict.mtq'),strict+'print num(input())');
+  run(exe,['build','strict.mtq','-o',rejected],false);
+  assert.ok(!existsSync(rejected));
+  if(['linux','win32'].includes(process.platform)){
+    const contacts=join(cwd,process.platform==='win32'?'contacts.exe':'contacts');
+    const sample=readFileSync(new URL('../examples/contacts.mtq',import.meta.url),'utf8');
+    writeFileSync(join(cwd,'contacts.mtq'),strict+sample);
+    run(exe,['build','contacts.mtq','-o',contacts]);
+    const binary=readFileSync(contacts);
+    assert.ok(!binary.includes(Buffer.from('MITQ-AOT')));
+    for(const name of ['Anna','Արամ','x'.repeat(65536)]){
+      const input=name+'\r\nParis\nAnn\nLondon';
+      const r=spawnSync(contacts,[],{input,encoding:'utf8',timeout:10000});
+      assert.ifError(r.error);
+      assert.equal(r.status,0,r.stderr);
+      assert.equal(r.stdout,'Name: City: Name: City: 2 '+name+' / Yerevan\n[['+name+', Paris], [Ann, London]]\n');
+    }
+    const funcs=join(cwd,process.platform==='win32'?'functions.exe':'functions');
+    writeFileSync(join(cwd,'functions.mtq'),strict+readFileSync(new URL('../examples/functions.mtq',import.meta.url),'utf8'));
+    run(exe,['build','functions.mtq','-o',funcs]);
+    assert.equal(run(funcs,[]),'25\n36\n14\n64\n18\n');
+    console.log('Strict standalone builds, higher-order calls and nested array copies passed');
     const lines=join(cwd,process.platform==='win32'?'lines.exe':'lines');
     writeFileSync(join(cwd,'lines.mtq'),'a=input("Name: ") alias=a a=input() print alias+"!",a,alias');
     run(exe,['build','lines.mtq','-o',lines]);

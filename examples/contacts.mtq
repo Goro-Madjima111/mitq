@@ -1,0 +1,16 @@
+fn contact(name, city) {
+    return [name, city]
+}
+
+fn describe(person) {
+    return person[0] + " / " + person[1]
+}
+
+people = []
+repeat 2 {
+    people = append(people, contact(input("Name: "), input("City: ")))
+}
+original = people
+people[0][1] = "Yerevan"
+print len(people), describe(people[0])
+print original
