@@ -1,0 +1,389 @@
+// x86-64 emitter. The evaluation stack grows downwards, arguments are
+// addressed backwards from RDI. R15 holds the process state, R14 the initial SP.
+fn q(x) { return word(x)+word(0) }
+fn zeros(n) { return __io("zeros",n) }
+fn pad(s,n) { return s+zeros(n-size(s)) }
+fn align(n,k) { return div(n+k-1,k)*k }
+fn elf(code) {
+    n=120+size(code)
+    arch=62
+    if os==2 { arch=183 }
+    h="\x7fELF\x02\x01\x01"+zeros(9)+word(2+arch*65536)+word(1)
+    h=h+q(4194424)+q(64)+zeros(12)+word(64+56*65536)+word(1)+word(0)
+    return h+word(1)+word(5)+q(0)+q(4194304)+q(4194304)+q(n)+q(n)+q(4096)+code
+}
+apis=["GetStdHandle","WriteFile","ReadFile","VirtualAlloc","ExitProcess","GetCommandLineW","CreateFileW","CloseHandle","GetConsoleOutputCP","SetConsoleOutputCP","GetLastError","GetConsoleMode","ReadConsoleW","WideCharToMultiByte","GetEnvironmentVariableW"]
+fn section(name,addr,n,off,flags) {
+    return pad(name,8)+word(n)+word(addr)+word(align(n,512))+word(off)+zeros(12)+word(flags)
+}
+fn pe(code) {
+    names=""
+    table=""
+    i=0
+    repeat len(apis) {
+        table=table+q(4480+size(names))
+        names=names+zeros(2)+apis[i]+chr(0)
+        names=pad(names,align(size(names),2))
+        i=i+1
+    }
+    dll=word(4160)+zeros(8)+word(4448)+word(4288)
+    data=pad(dll,64)+pad(table,128)+pad(table,128)+zeros(32)+pad("KERNEL32.dll",32)+names
+    header="MZ"+zeros(58)+word(64)+"PE"+zeros(2)+word(0x28664p0)+zeros(12)+word(0x2200f0p0)
+    opt=word(523)+word(align(size(code),512))+word(1024)+word(0)+word(8192)+word(8192)
+    opt=opt+word(1073741824)+word(1)+word(4096)+word(512)
+    opt=opt+word(6)+word(0)+word(6)+word(0)+word(8192+align(size(code),4096))+word(512)+word(0)+word(0x81600003p0)
+    opt=opt+q(8388608)+q(4096)+q(1048576)+q(4096)+word(0)+word(16)
+    opt=opt+zeros(8)+word(4096)+word(40)+zeros(80)+word(4288)+word(128)+zeros(24)
+    sections=section(".idata",4096,size(data),512,0xc0000040p0)+section(".text",8192,size(code),1536,0x60000020p0)
+    return pad(header+opt+sections,512)+pad(data,1024)+pad(code,align(size(code),512))
+}
+
+pieces=vec()
+labels=vec()
+fixes=vec()
+pos=vec()
+put(pos,0)
+fn here() { return get(pos,0) }
+fn emitBytes(s) { put(pieces,s); set(pos,0,here()+size(s)) }
+fn mark(i) { set(labels,i,here()) }
+fn rel(prefix,id) {
+    emitBytes(prefix)
+    put(fixes,[size(pieces),id,here()+4])
+    emitBytes("")
+    set(pos,0,here()+4)
+}
+fn finish() {
+    i=0
+    repeat size(fixes) {
+        r=get(fixes,i)
+        dest=get(labels,r[1])
+        if dest<0 { error(0,"Missing native label") }
+        if len(r)==4 { set(pieces,r[0],armPatch(r[3],dest-r[2])) }
+        else { set(pieces,r[0],word(dest-r[2])) }
+        i=i+1
+    }
+    return join(pieces)
+}
+fn osCalls() {
+    i=0
+    repeat len(apis) {
+        id=__io("find",symbols,"@"+apis[i])
+        if id>=0 {
+            mark(fnBase+id)
+            // (arg1,...,arg8), Windows shadow space and alignment.
+            emitBytes("\x55\x48\x89\xe5\x48\x83\xe4\xf0\x48\x83\xec\x40")
+            emitBytes("\x48\x8b\x4f\x38\x48\x8b\x57\x30\x4c\x8b\x47\x28\x4c\x8b\x4f\x20")
+            k=0
+            repeat 4 {
+                emitBytes("\x48\x8b\x47"+chr(24-8*k)+"\x48\x89\x44\x24"+chr(32+8*k))
+                k=k+1
+            }
+            emitBytes("\xff\x15"+word(4288+8*i-8192-here()-6)+"\xc9\xc3")
+        }
+        i=i+1
+    }
+}
+fn prim(name,body) {
+    id=__io("find",symbols,"@"+name)
+    if id>=0 { mark(fnBase+id); emitBytes(body+"\xc3") }
+}
+fn primitives() {
+    osCalls()
+    x="\x48\x8b\x07"
+    pair="\x48\x8b\x47\x08\x48\x8b\x0f"
+    prim("base","\x4c\x89\xf8")
+    prim("setBase","\x4c\x8b\x3f")
+    prim("initial","\x4c\x89\xf0")
+    prim("platform","\xb8"+word(os))
+    prim("load",x+"\x48\x8b\x00")
+    prim("load8",x+"\x0f\xb6\x00")
+    prim("store",pair+"\x48\x89\x08")
+    prim("store8",pair+"\x88\x08")
+    prim("store32",pair+"\x89\x08")
+    prim("copy","\x48\x8b\x0f\x48\x8b\x77\x08\x48\x8b\x7f\x10\xf3\xa4")
+    prim("equalBytes","\x48\x8b\x0f\x48\x8b\x77\x08\x48\x8b\x7f\x10\x31\xc0\xf3\xa6\x0f\x94\xc0")
+    prim("indirect",pair+"\x48\x89\xcf\xff\xe0")
+    prim("asFloat","\xf2\x48\x0f\x2a\x07\x66\x48\x0f\x7e\xc0")
+    prim("asInt","\xf2\x48\x0f\x2c\x07")
+    fp="\xf2\x0f\x10\x47\x08\xf2\x0f"
+    end="\x07\x66\x48\x0f\x7e\xc0"
+    prim("fpAdd",fp+"\x58"+end)
+    prim("fpSub",fp+"\x5c"+end)
+    prim("fpMul",fp+"\x59"+end)
+    prim("fpDiv",fp+"\x5e"+end)
+    prim("fpLt","\xf2\x0f\x10\x47\x08\x31\xc0\x66\x0f\x2e\x07\x0f\x92\xc0")
+    prim("fpEq","\xf2\x0f\x10\x47\x08\x31\xc0\x66\x0f\x2e\x07\x0f\x94\xc0")
+    prim("sys","\x48\x8b\x47\x30\x48\x8b\x77\x20\x48\x8b\x57\x18\x4c\x8b\x57\x10\x4c\x8b\x47\x08\x4c\x8b\x0f\x48\x8b\x7f\x28\x0f\x05")
+}
+
+fn pushInt(n) { emitBytes("\x68"+word(n)) }
+fn helper(id,n) {
+    emitBytes("\x48\x89\xe7")
+    rel("\xe8",fnBase+id)
+    if n>0 { emitBytes("\x48\x81\xc4"+word(8*n)) }
+}
+fn kernelId(name) {
+    id=__io("find",symbols,"@"+name)
+    if id<0 { error(0,"Missing kernel routine "+name) }
+    return id
+}
+fn localSlot(locals,id) {
+    if locals==false { return 0 }
+    return get(locals,id)
+}
+fn readVar(locals,id) {
+    slot=localSlot(locals,id)
+    if slot!=0 { emitBytes("\x48\x8b\x85"+word(-8*slot)) }
+    emitBytes("\x49\x8b\x8f"+word(4096+8*id))
+    if slot==0 { emitBytes("\x48\x89\xc8") }
+    else { emitBytes("\x48\x85\xc0\x48\x0f\x44\xc1") }
+}
+fn writeVar(locals,id) {
+    slot=localSlot(locals,id)
+    if slot==0 { emitBytes("\x49\x89\x87"+word(4096+8*id)) }
+    else { emitBytes("\x48\x89\x85"+word(-8*slot)) }
+}
+fn enterFrame(id,pc) {
+    args=get(parameters,id)
+    locals=vec()
+    repeat size(symbols) { put(locals,0) }
+    k=0
+    repeat len(args) {
+        set(locals,args[k],k+1)
+        k=k+1
+    }
+    total=k
+    scanning=true
+    repeat size(ir)-pc {
+        if scanning {
+            item=get(ir,pc)
+            if item[0]=="end" { scanning=false }
+            if item[0]==3 and get(locals,item[2])==0 {
+                total=total+1
+                set(locals,item[2],total)
+            }
+            pc=pc+1
+        }
+        if not scanning {
+            if total>384 { error(0,"Too many locals") }
+            if os==2 { armFrame(k,total); return locals }
+            emitBytes("\x55\x48\x89\xe5")
+            j=0
+            repeat k {
+                emitBytes("\xff\xb7"+word((k-j-1)*8))
+                j=j+1
+            }
+            repeat total-k { emitBytes("\x6a\x00") }
+            return locals
+        }
+    }
+}
+fn nativeBuiltin(name) {
+    if name=="len" { return 1 }
+    if name=="append" { return 2 }
+    if name=="input" { return 3 }
+    if name=="num" { return 4 }
+    if name=="__io" and tool { return 5 }
+    return 0
+}
+fn rawBinary(op) {
+    emitBytes("\x59\x58")
+    if op==16 { emitBytes("\x48\x01\xc8") }
+    if op==17 { emitBytes("\x48\x29\xc8") }
+    if op==18 { emitBytes("\x48\x0f\xaf\xc1") }
+    if op==19 { emitBytes("\x48\x99\x48\xf7\xf9") }
+    if op>=20 {
+        conditions=[148,149,156,158,159,157]
+        emitBytes("\x48\x39\xc8\x0f"+chr(conditions[op-20])+"\xc0\x48\x0f\xb6\xc0")
+    }
+    emitBytes("\x50")
+}
+fn generate() {
+    if size(symbols)>30000 { error(0,"Too many symbols") }
+    repeat objBase+size(symbols)+1 { put(labels,-1) }
+    if os==2 { armEntry(); armPrimitives() } else {
+    emitBytes("\x49\x89\xe6\x31\xed\x45\x31\xff")
+    helper(kernelId("init"),0)
+    rel("\xe9",boundary)
+    primitives()
+    }
+    locals=false
+    pc=0
+    call=kernelId("invoke")
+    binary=kernelId("binary")
+    condition=kernelId("boolean")
+    check=kernelId("check")
+    repeat size(ir) {
+        mark(pc)
+        row=get(ir,pc)
+        raw=pc<boundary
+        pc=pc+1
+        op=row[0]
+        n=row[1]
+        id=row[2]
+        if op=="begin" {
+            mark(fnBase+id)
+            locals=enterFrame(id,pc)
+        }
+        if op=="end" { locals=false }
+        if os==2 { armRow(row,locals,raw) } else {
+        if op=="jump" { rel("\xe9",n) }
+        if op==0 {
+            v=get(values,n)
+            if raw and __io("type",v)!=3 {
+                if __io("type",v)==1 { pushInt(v) }
+                else { if v==true { pushInt(1) } else { pushInt(0) } }
+            } else {
+                rel("\x48\x8d\x05",litBase+n)
+                emitBytes("\x50")
+            }
+        }
+        if op==1 or op==2 {
+            if raw {
+                if op==2 { rel("\x48\x8d\x05",fnBase+n) }
+                else {
+                    index=localSlot(locals,n)
+                    if index==0 { error(row[3],"Unknown kernel local "+get(symbols,n)) }
+                    emitBytes("\x48\x8b\x85"+word(-8*index))
+                }
+            } else {
+                readVar(locals,n)
+                if get(parameters,n)!=false or nativeBuiltin(get(symbols,n))!=0 {
+                    rel("\x48\x8d\x0d",objBase+n)
+                    emitBytes("\x48\x85\xc0\x48\x0f\x44\xc1")
+                } else {
+                    emitBytes("\x50")
+                    if op==2 { helper(kernelId("callable"),1) } else { helper(check,1) }
+                }
+            }
+            emitBytes("\x50")
+        }
+        if op==3 {
+            if n==0 { emitBytes("\x58") }
+            else {
+                readVar(locals,id)
+                emitBytes("\x48\x89\xe1\x50\x51")
+                pushInt(n)
+                helper(kernelId("change"),3)
+                emitBytes("\x48\x81\xc4"+word(8*(n+1)))
+            }
+            writeVar(locals,id)
+        }
+        if op==4 or op==11 {
+            emitBytes("\x54")
+            pushInt(n)
+            if op==4 { helper(kernelId("arrayOf"),2) }
+            else { helper(kernelId("printLine"),2) }
+            emitBytes("\x48\x81\xc4"+word(8*n))
+            if op==4 { emitBytes("\x50") }
+        }
+        if op==5 { helper(kernelId("indexAt"),2); emitBytes("\x50") }
+        if op==6 {
+            if raw {
+                emitBytes("\x48\x89\xe7\xff\x94\x24"+word(n*8))
+            } else {
+                emitBytes("\x48\x89\xe1\xff\xb4\x24"+word(n*8)+"\x51")
+                pushInt(n)
+                helper(call,3)
+            }
+            emitBytes("\x48\x81\xc4"+word(8*(n+1))+"\x50")
+        }
+        if op==7 { emitBytes("\x58\xc9\xc3") }
+        if op==8 { emitBytes("\x58") }
+        if op=="and" or op=="or" or op==9 or op==12 {
+            if raw { emitBytes("\x48\x8b\x04\x24") }
+            else { if op==12 { helper(kernelId("branch"),0) } else { helper(condition,0) } }
+            if op==12 { emitBytes("\x59") }
+            emitBytes("\x48\x85\xc0")
+            if op==12 or op=="and" { rel("\x0f\x84",n) }
+            if op=="or" { rel("\x0f\x85",n) }
+            if op=="and" or op=="or" { emitBytes("\x59") }
+        }
+        if op==10 or op==15 {
+            if raw {
+                emitBytes("\x58")
+                if op==10 { emitBytes("\x48\x83\xf0\x01") }
+                else { emitBytes("\x48\xf7\xd8") }
+            } else {
+                pushInt(op)
+                helper(kernelId("unary"),2)
+            }
+            emitBytes("\x50")
+        }
+        if op==13 {
+            if not raw { helper(kernelId("repeatCount"),1); emitBytes("\x50") }
+            emitBytes("\x58\x48\x85\xc0")
+            rel("\x0f\x8e",n)
+            emitBytes("\x50")
+        }
+        if op==14 {
+            emitBytes("\x48\xff\x0c\x24")
+            rel("\x0f\x85",n)
+            emitBytes("\x58")
+        }
+        if __io("type",op)==1 and op>=16 and op<=25 {
+            if raw { rawBinary(op) }
+            else { pushInt(op); pushInt(row[3]); helper(binary,4); emitBytes("\x50") }
+        }
+        }
+    }
+    mark(pc)
+    if os==2 { armConst(0); armCall(kernelId("quit"),1) }
+    else { pushInt(0); helper(kernelId("quit"),1) }
+    i=0
+    repeat size(values) {
+        mark(litBase+i)
+        v=get(values,i)
+        kind=__io("type",v)
+        if kind==3 { emitBytes(q(3)+q(size(v))+v+chr(0)) }
+        else {
+            if kind==1 { emitBytes(q(1)+__io("f64",v)) }
+            else { if v==true { emitBytes(q(kind)+q(1)) } else { emitBytes(q(kind)+q(0)) } }
+        }
+        i=i+1
+    }
+    i=kernelNames
+    repeat size(symbols)-kernelNames {
+        name=get(symbols,i)
+        builtin=nativeBuiltin(name)
+        args=get(parameters,i)
+        if args!=false or builtin!=0 {
+            mark(objBase+i)
+            if builtin!=0 { emitBytes(q(6)+q(65536+builtin)+q(0)) }
+            else {
+                emitBytes(q(6)+q(len(args)))
+                rel("",fnBase+i)
+                emitBytes(word(-1))
+            }
+            emitBytes(q(size(name))+name)
+        }
+        i=i+1
+    }
+    return finish()
+}
+
+if not running {
+    set(state,0,scan(join(kernel)))
+    program(0)
+    boundary=size(ir)
+    kernelNames=size(symbols)
+    i=0
+    repeat kernelNames {
+        set(symbols,i,"@"+get(symbols,i))
+        i=i+1
+    }
+}
+if tool { set(state,4,2) }
+set(state,0,scan(source))
+set(state,1,0)
+program(0)
+if get(state,4)==1 { error(0,"Use the platform build for WebView") }
+if running { interpret() } else {
+    fnBase=size(ir)+1
+    litBase=fnBase+size(symbols)
+    objBase=litBase+size(values)
+    code=generate()
+    if os==1 { image=pe(code) } else { image=elf(code) }
+    __io("beginFile",image,"",0)
+    __io("finishFile","","")
+}

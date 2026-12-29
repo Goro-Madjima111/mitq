@@ -1,0 +1,214 @@
+// Linux AArch64: x26 is the MITQ value stack, x27 the original process SP,
+// x28 the global state and x29 the frame pointer. x9 addresses arguments.
+fn armLink(mode,id) {
+    put(fixes,[size(pieces),id,here(),mode])
+    emitBytes(word(0))
+}
+fn armPatch(mode,delta) {
+    if mode>=2 {
+        if delta< -1048576 or delta>=1048576 { error(0,"ARM64 ADR range exceeded") }
+        return word(0x10000000p0+mod(delta,4)*536870912+mod(div(delta,4),524288)*32+mode-2)
+    }
+    return word(0x14000000p0+mode*2147483648+mod(delta/4,67108864))
+}
+fn armDrop(count) {
+    repeat div(count,511) { emitBytes(/* add x26,x26,#4088 */ (word(0x913fe35ap0))) }
+    if mod(count,511)>0 { emitBytes(word(0x9100035ap0+mod(count,511)*8192)) }
+}
+fn armPush() { emitBytes(/* str x0,[x26,#-8]! */ (word(0xf81f8f40p0))) }
+fn armPop() { emitBytes(/* ldr x0,[x26],#8 */ (word(0xf8408740p0))) }
+fn armConst(n) {
+    emitBytes(word(0xd2800000p0+mod(n,65536)*32))
+    if n>=65536 { emitBytes(word(0xf2a00000p0+div(n,65536)*32)) }
+    armPush()
+}
+fn armCall(id,n) {
+    emitBytes(/* mov x9,x26 */ (word(0xaa1a03e9p0)))
+    armLink(1,fnBase+id)
+    armDrop(n)
+}
+fn armEntry() {
+    // Reserve a separate virtual stack. The lower page is left inaccessible.
+    emitBytes(/* mov x27,sp; mov x0,#0; mov x1,#0x1000000; mov x2,#3; mov x3,#34; mov x4,#-1; mov x5,#0; mov x8,#222; svc #0 */ (word(0x910003fbp0)+word(0xd2800000p0)+word(0xd2a02001p0)+word(0xd2800062p0)+word(0xd2800443p0)+word(0x92800004p0)+word(0xd2800005p0)+word(0xd2801bc8p0)+word(0xd4000001p0)))
+    emitBytes(/* cmp x0,#0; b.ge #16; mov x0,#2; mov x8,#93; svc #0 */ (word(0xf100001fp0)+word(0x5400008ap0)+word(0xd2800040p0)+word(0xd2800ba8p0)+word(0xd4000001p0)))
+    emitBytes(/* mov x1,#0x1000000; add x26,x0,x1; mov x28,#0; mov x1,#0x10000; mov x2,#0; mov x8,#226; svc #0 */ (word(0xd2a02001p0)+word(0x8b01001ap0)+word(0xd280001cp0)+word(0xd2a00021p0)+word(0xd2800002p0)+word(0xd2801c48p0)+word(0xd4000001p0)))
+    armCall(kernelId("init"),0)
+    armLink(0,boundary)
+}
+fn armPrim(name,body) {
+    id=__io("find",symbols,"@"+name)
+    if id>=0 { mark(fnBase+id); emitBytes(body+/* ret */ (word(0xd65f03c0p0))) }
+}
+fn armPrimitives() {
+    i=0
+    repeat len(apis) { armPrim(apis[i],/* mov x0,#0 */ (word(0xd2800000p0))); i=i+1 }
+    armPrim("base",/* mov x0,x28 */ (word(0xaa1c03e0p0)))
+    armPrim("setBase",/* ldr x28,[x9] */ (word(0xf940013cp0)))
+    armPrim("initial",/* mov x0,x27 */ (word(0xaa1b03e0p0)))
+    armPrim("platform",/* mov x0,#0 */ (word(0xd2800000p0)))
+    armPrim("load",/* ldr x0,[x9]; ldr x0,[x0] */ (word(0xf9400120p0)+word(0xf9400000p0)))
+    armPrim("load8",/* ldr x0,[x9]; ldrb w0,[x0] */ (word(0xf9400120p0)+word(0x39400000p0)))
+    armPrim("store",/* ldp x1,x0,[x9]; str x1,[x0] */ (word(0xa9400121p0)+word(0xf9000001p0)))
+    armPrim("store8",/* ldp x1,x0,[x9]; strb w1,[x0] */ (word(0xa9400121p0)+word(0x39000001p0)))
+    armPrim("store32",/* ldp x1,x0,[x9]; str w1,[x0] */ (word(0xa9400121p0)+word(0xb9000001p0)))
+    armPrim("copy",/* ldp x2,x1,[x9]; ldr x0,[x9,#16]; cbz x2,done; again: ldrb w3,[x1],#1; strb w3,[x0],#1; subs x2,x2,#1; b.ne again; done: */ (word(0xa9400522p0)+word(0xf9400920p0)+word(0xb40000a2p0)+word(0x38401423p0)+word(0x38001403p0)+word(0xf1000442p0)+word(0x54ffffa1p0)))
+    armPrim("equalBytes",/* ldp x2,x1,[x9]; ldr x4,[x9,#16]; mov x0,#1; cbz x2,done; again: ldrb w3,[x1],#1; ldrb w5,[x4],#1; cmp w3,w5; cset x0,eq; b.ne done; subs x2,x2,#1; b.ne again; done: */ (word(0xa9400522p0)+word(0xf9400924p0)+word(0xd2800020p0)+word(0xb4000102p0)+word(0x38401423p0)+word(0x38401485p0)+word(0x6b05007fp0)+word(0x9a9f17e0p0)+word(0x54000061p0)+word(0xf1000442p0)+word(0x54ffff41p0)))
+    armPrim("indirect",/* ldr x1,[x9,#8]; ldr x9,[x9]; br x1 */ (word(0xf9400521p0)+word(0xf9400129p0)+word(0xd61f0020p0)))
+    armPrim("asFloat",/* ldr x0,[x9]; scvtf d0,x0; fmov x0,d0 */ (word(0xf9400120p0)+word(0x9e620000p0)+word(0x9e660000p0)))
+    armPrim("asInt",/* ldr d0,[x9]; fcvtzs x0,d0 */ (word(0xfd400120p0)+word(0x9e780000p0)))
+    armPrim("fpAdd",/* ldp d1,d0,[x9]; fadd d0,d0,d1; fmov x0,d0 */ (word(0x6d400121p0)+word(0x1e612800p0)+word(0x9e660000p0)))
+    armPrim("fpSub",/* ldp d1,d0,[x9]; fsub d0,d0,d1; fmov x0,d0 */ (word(0x6d400121p0)+word(0x1e613800p0)+word(0x9e660000p0)))
+    armPrim("fpMul",/* ldp d1,d0,[x9]; fmul d0,d0,d1; fmov x0,d0 */ (word(0x6d400121p0)+word(0x1e610800p0)+word(0x9e660000p0)))
+    armPrim("fpDiv",/* ldp d1,d0,[x9]; fdiv d0,d0,d1; fmov x0,d0 */ (word(0x6d400121p0)+word(0x1e611800p0)+word(0x9e660000p0)))
+    armPrim("fpLt",/* ldp d1,d0,[x9]; fcmp d0,d1; cset x0,mi */ (word(0x6d400121p0)+word(0x1e612000p0)+word(0x9a9f57e0p0)))
+    armPrim("fpEq",/* ldp d1,d0,[x9]; fcmp d0,d1; cset x0,eq */ (word(0x6d400121p0)+word(0x1e612000p0)+word(0x9a9f17e0p0)))
+    // Translate the kernel's operation numbers, including open -> openat.
+    args=/* ldp x5,x4,[x9]; ldp x3,x2,[x9,#16]; ldp x1,x0,[x9,#32]; ldr x10,[x9,#48] */ (word(0xa9401125p0)+word(0xa9410923p0)+word(0xa9420121p0)+word(0xf940192ap0))
+    map=/* cmp x10,#2; b.ne other; mov x3,x2; mov x2,x1; mov x1,x0; mov x0,#-100; mov x8,#56; svc #0; ret; other: */ (word(0xf100095fp0)+word(0x54000101p0)+word(0xaa0203e3p0)+word(0xaa0103e2p0)+word(0xaa0003e1p0)+word(0x92800c60p0)+word(0xd2800708p0)+word(0xd4000001p0)+word(0xd65f03c0p0))
+    map=map+/* mov x8,#93; mov x11,#63; cmp x10,#0; csel x8,x11,x8,eq; mov x11,#64; cmp x10,#1; csel x8,x11,x8,eq */ (word(0xd2800ba8p0)+word(0xd28007ebp0)+word(0xf100015fp0)+word(0x9a880168p0)+word(0xd280080bp0)+word(0xf100055fp0)+word(0x9a880168p0))
+    map=map+/* mov x11,#57; cmp x10,#3; csel x8,x11,x8,eq; mov x11,#222; cmp x10,#9; csel x8,x11,x8,eq; svc #0 */ (word(0xd280072bp0)+word(0xf1000d5fp0)+word(0x9a880168p0)+word(0xd2801bcbp0)+word(0xf100255fp0)+word(0x9a880168p0)+word(0xd4000001p0))
+    armPrim("sys",args+map)
+}
+fn armFrame(k,total) {
+    emitBytes(/* stp x29,x30,[x26,#-16]!; mov x29,x26 */ (word(0xa9bf7b5dp0)+word(0xaa1a03fdp0)))
+    j=0
+    repeat k {
+        emitBytes(word(0xf9400120p0+(k-j-1)*1024))
+        armPush()
+        j=j+1
+    }
+    repeat total-k { emitBytes(/* str xzr,[x26,#-8]! */ (word(0xf81f8f5fp0))) }
+}
+fn armSlot(slot) { emitBytes(word(0xd10003a2p0+slot*8192)) }
+fn armGlobal(id) {
+    offset=4096+id*8
+    emitBytes(word(0xd2800003p0+mod(offset,65536)*32))
+    if offset>=65536 { emitBytes(word(0xf2a00003p0+div(offset,65536)*32)) }
+}
+fn armRead(locals,id) {
+    slot=localSlot(locals,id)
+    armGlobal(id)
+    emitBytes(/* ldr x0,[x28,x3] */ (word(0xf8636b80p0)))
+    if slot!=0 {
+        armSlot(slot)
+        emitBytes(/* ldr x1,[x2]; cmp x1,#0; csel x0,x0,x1,eq */ (word(0xf9400041p0)+word(0xf100003fp0)+word(0x9a810000p0)))
+    }
+}
+fn armBinary(op) {
+    emitBytes(/* ldp x1,x0,[x26],#16 */ (word(0xa8c10341p0)))
+    if op==16 { emitBytes(/* add x0,x0,x1 */ (word(0x8b010000p0))) }
+    if op==17 { emitBytes(/* sub x0,x0,x1 */ (word(0xcb010000p0))) }
+    if op==18 { emitBytes(/* mul x0,x0,x1 */ (word(0x9b017c00p0))) }
+    if op==19 { emitBytes(/* sdiv x0,x0,x1 */ (word(0x9ac10c00p0))) }
+    if op>=20 {
+        ops=[/* cset x0,eq */ (word(0x9a9f17e0p0)),/* cset x0,ne */ (word(0x9a9f07e0p0)),/* cset x0,lt */ (word(0x9a9fa7e0p0)),/* cset x0,le */ (word(0x9a9fc7e0p0)),/* cset x0,gt */ (word(0x9a9fd7e0p0)),/* cset x0,ge */ (word(0x9a9fb7e0p0))]
+        emitBytes(/* cmp x0,x1 */ (word(0xeb01001fp0))+ops[op-20])
+    }
+    armPush()
+}
+fn armRow(row,locals,raw) {
+    op=row[0]
+    n=row[1]
+    id=row[2]
+    if op=="jump" { armLink(0,n) }
+    if op==0 {
+        v=get(values,n)
+        if raw and __io("type",v)!=3 {
+            if __io("type",v)==1 { armConst(v) }
+            else { if v==true { armConst(1) } else { armConst(0) } }
+        } else { armLink(2,litBase+n); armPush() }
+    }
+    if op==1 or op==2 {
+        if raw {
+            if op==2 { armLink(2,fnBase+n) }
+            else {
+                index=localSlot(locals,n)
+                if index==0 { error(row[3],"Unknown kernel local") }
+                armSlot(index)
+                emitBytes(/* ldr x0,[x2] */ (word(0xf9400040p0)))
+            }
+        } else {
+            armRead(locals,n)
+            if get(parameters,n)!=false or nativeBuiltin(get(symbols,n))!=0 {
+                armLink(3,objBase+n)
+                emitBytes(/* cmp x0,#0; csel x0,x1,x0,eq */ (word(0xf100001fp0)+word(0x9a800020p0)))
+            } else {
+                armPush()
+                if op==2 { armCall(kernelId("callable"),1) } else { armCall(kernelId("check"),1) }
+            }
+        }
+        armPush()
+    }
+    if op==3 {
+        if n==0 { armPop() }
+        else {
+            armRead(locals,id)
+            emitBytes(/* mov x1,x26; stp x1,x0,[x26,#-16]! */ (word(0xaa1a03e1p0)+word(0xa9bf0341p0)))
+            armConst(n)
+            armCall(kernelId("change"),3)
+            armDrop(n+1)
+        }
+        slot=localSlot(locals,id)
+        if slot==0 { armGlobal(id); emitBytes(/* str x0,[x28,x3] */ (word(0xf8236b80p0))) }
+        else { armSlot(slot); emitBytes(/* str x0,[x2] */ (word(0xf9000040p0))) }
+    }
+    if op==4 or op==11 {
+        emitBytes(/* mov x0,x26 */ (word(0xaa1a03e0p0)))
+        armPush()
+        armConst(n)
+        if op==4 { armCall(kernelId("arrayOf"),2) }
+        else { armCall(kernelId("printLine"),2) }
+        armDrop(n)
+        if op==4 { armPush() }
+    }
+    if op==5 { armCall(kernelId("indexAt"),2); armPush() }
+    if op==6 {
+        if n>=4096 { error(row[3],"Too many call arguments") }
+        emitBytes(/* mov x9,x26 */ (word(0xaa1a03e9p0))+word(0xf9400340p0+n*1024))
+        if raw { emitBytes(/* blr x0 */ (word(0xd63f0000p0))) }
+        else {
+            emitBytes(/* stp x9,x0,[x26,#-16]! */ (word(0xa9bf0349p0)))
+            armConst(n)
+            armCall(kernelId("invoke"),3)
+        }
+        armDrop(n+1)
+        armPush()
+    }
+    if op==7 { emitBytes(/* ldr x0,[x26]; mov x26,x29; ldp x29,x30,[x26],#16; ret */ (word(0xf9400340p0)+word(0xaa1d03fap0)+word(0xa8c17b5dp0)+word(0xd65f03c0p0))) }
+    if op==8 { armDrop(1) }
+    if op=="and" or op=="or" or op==9 or op==12 {
+        if raw { emitBytes(/* ldr x0,[x26] */ (word(0xf9400340p0))) }
+        else {
+            if op==12 { armCall(kernelId("branch"),0) }
+            else { armCall(kernelId("boolean"),0) }
+        }
+        if op==12 { armDrop(1) }
+        if op==12 or op=="and" { emitBytes(/* cbnz x0,#8 */ (word(0xb5000040p0))); armLink(0,n) }
+        if op=="or" { emitBytes(/* cbz x0,#8 */ (word(0xb4000040p0))); armLink(0,n) }
+        if op=="and" or op=="or" { armDrop(1) }
+    }
+    if op==10 or op==15 {
+        if raw {
+            armPop()
+            if op==10 { emitBytes(/* eor x0,x0,#1 */ (word(0xd2400000p0))) } else { emitBytes(/* neg x0,x0 */ (word(0xcb0003e0p0))) }
+        } else { armConst(op); armCall(kernelId("unary"),2) }
+        armPush()
+    }
+    if op==13 {
+        if raw { armPop() }
+        else { armCall(kernelId("repeatCount"),1) }
+        emitBytes(/* cmp x0,#0; b.gt #8 */ (word(0xf100001fp0)+word(0x5400004cp0)))
+        armLink(0,n)
+        armPush()
+    }
+    if op==14 {
+        emitBytes(/* ldr x0,[x26]; subs x0,x0,#1; str x0,[x26]; b.eq #8 */ (word(0xf9400340p0)+word(0xf1000400p0)+word(0xf9000340p0)+word(0x54000040p0)))
+        armLink(0,n)
+        armDrop(1)
+    }
+    if __io("type",op)==1 and op>=16 and op<=25 {
+        if raw { armBinary(op) }
+        else { armConst(op); armConst(row[3]); armCall(kernelId("binary"),4); armPush() }
+    }
+}
+

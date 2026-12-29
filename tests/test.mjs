@@ -6,8 +6,9 @@ import {fileURLToPath} from 'node:url';
 import assert from 'node:assert/strict';
 
 const root = fileURLToPath(new URL('../',import.meta.url));
+const consoleOnly = process.argv.includes('--console-only');
 const native = process.argv.includes('--native');
-const executables = process.argv.slice(2).filter(x=>x!=='--native').map(x=>resolve(x));
+const executables = process.argv.slice(2).filter(x=>x!=='--native' && x!=='--console-only').map(x=>resolve(x));
 if (!executables.length) executables.push(join(root,'dist',process.platform==='win32'?'mitq.exe':'mitq'));
 const cases = [
   ["print 2+3*4, (2+3)*4, 12/3/2", "14 20 2\n", ""],
@@ -133,6 +134,10 @@ for (const exe of executables) {
     run([file],'x'.repeat(5000)+'\n','x'.repeat(5000)+' \n');
     run([example('scores')],'Alex\n90\n60\n75\n','Имя: '+'Баллы от 0 до 100: '.repeat(3)+'Alex [90, 60, 75]\nСредний балл 75\n');
     run([example('functions')],'','25\n36\n14\n64\n18\n');
+    if(consoleOnly){
+      console.log(count,'console checks passed');
+      continue;
+    }
     const pkg=example('packages/geometry');
     run(['list'],'','');
     source('import geometry','','не установлен');

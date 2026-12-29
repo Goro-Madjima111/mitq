@@ -1,0 +1,20 @@
+fn doubleValue(x) {
+    return x * 2
+}
+
+fn square(x) {
+    return x * x
+}
+
+operations = [doubleValue, square]
+choice = num(input("Operation (0 = double, 1 = square): "))
+if choice == 0 or choice == 1 {
+    results = []
+    repeat num(input("Count: ")) {
+        x = num(input("Value: "))
+        results = append(results, operations[choice](x))
+    }
+    print results
+} else {
+    print "Unknown operation"
+}

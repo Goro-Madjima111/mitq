@@ -14,13 +14,13 @@ try {
         if ($name -match '/\.git(/|$)|^MITQ/examples/check/|^MITQ/dist/testview(-compiler)?\.(exe|rt)$'){continue}
         if ($name -match '__pycache__|\.pyc?$'){throw "Unexpected source $name"}
         $part=[IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive,$file.FullName,$name)
-        if ($name -match '^MITQ/dist/mitq-(linux|darwin)-') { $part.ExternalAttributes=493 -shl 16 }
+        if ($name -match '^MITQ/dist/mitq-((linux|darwin)-|native-linux-(amd64|arm64)$)') { $part.ExternalAttributes=493 -shl 16 }
     }
  }
 } finally {$archive.Dispose()}
 $check=[IO.Compression.ZipFile]::OpenRead($temp)
 try {
- foreach ($item in 'src/abi.h','src/runner.c','compiler/compiler.mtq','src/host.h','src/package_io.h','src/templates.h','src/module_name.h','dist/mitqc.exe','tests/selfhost.mjs','src/webview/windows.h','src/webview/macos.h','src/webview/linux.h','dist/WebView2Loader.dll','dist/WebView2-LICENSE.txt','dist/WebView2-NOTICE.txt','vendor/webview2/WebView2.h','dist/mitq.exe','dist/mitq-linux-amd64','dist/mitq-linux-arm64','dist/mitq-darwin-amd64','dist/mitq-darwin-arm64','editor/mitq.vsix'){
+ foreach ($item in 'compiler/native/kernel.mtq','compiler/native/backend.mtq','compiler/native/arm64.mtq','tests/freestanding.mjs','src/abi.h','src/runner.c','compiler/compiler.mtq','src/host.h','src/package_io.h','src/templates.h','src/module_name.h','dist/mitqc.exe','tests/selfhost.mjs','src/webview/windows.h','src/webview/macos.h','src/webview/linux.h','dist/WebView2Loader.dll','dist/WebView2-LICENSE.txt','dist/WebView2-NOTICE.txt','vendor/webview2/WebView2.h','dist/mitq.exe','dist/mitq-linux-amd64','dist/mitq-linux-arm64','dist/mitq-darwin-amd64','dist/mitq-darwin-arm64','editor/mitq.vsix'){
     if(!$check.GetEntry("MITQ/$item")){throw "Missing $item"}
  }
  Write-Host "MITQ.zip:" $check.Entries.Count "files"

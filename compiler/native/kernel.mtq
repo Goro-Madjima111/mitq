@@ -1,0 +1,1004 @@
+// Internal word-sized MITQ routines. Never addressable from a user module.
+// Process state (R15) is separate from the user globals starting at byte 4096.
+fn pages(n) {
+    if platform()==1 { return VirtualAlloc(0,n,12288,4,0,0,0,0) }
+    p=sys(9,0,n,3,34,-1,0)
+    if p<0 { return 0 }
+    return p
+}
+fn quit(status) {
+    if platform()==1 {
+        if base()!=0 and load(base()+40)!=0 { SetConsoleOutputCP(load(base()+40),0,0,0,0,0,0,0) }
+        ExitProcess(status,0,0,0,0,0,0,0)
+    }
+    sys(60,status,0,0,0,0,0)
+}
+fn init() {
+    setBase(pages(1048576))
+    if base()==0 { quit(2) }
+    if platform()==1 {
+        store(base()+16,GetStdHandle(-11,0,0,0,0,0,0,0))
+        store(base()+24,GetStdHandle(-10,0,0,0,0,0,0,0))
+        store(base()+32,GetStdHandle(-12,0,0,0,0,0,0,0))
+        store(base()+40,GetConsoleOutputCP(0,0,0,0,0,0,0,0))
+        SetConsoleOutputCP(65001,0,0,0,0,0,0,0)
+    } else {
+        store(base()+16,1)
+        store(base()+32,2)
+    }
+}
+fn alloc(n) {
+    if n<0 or n>1073741824 { quit(2) }
+    n=(n+7)/8*8
+    p=load(base())
+    if p==0 or p+n>load(base()+8) {
+        chunk=4194304
+        if n>chunk { chunk=n }
+        p=pages(chunk)
+        if p==0 { quit(2) }
+        store(base()+8,p+chunk)
+    }
+    store(base(),p+n)
+    return p
+}
+fn writeAll(h,s,n) {
+    repeat n {
+        if n==0 { return 0 }
+        if platform()==1 {
+            if WriteFile(h,s,n,base()+48,0,0,0,0)==0 { quit(3) }
+            count=load(base()+48)
+        } else { count=sys(1,h,s,n,0,0,0) }
+        if count<=0 { quit(3) }
+        s=s+count
+        n=n-count
+    }
+    return 0
+}
+fn fail(msg) {
+    writeAll(load(base()+32),msg+16,load(msg+8))
+    writeAll(load(base()+32),"\n"+16,1)
+    quit(1)
+}
+fn check(v) {
+    if v==0 { fail("Неизвестная переменная") }
+    return v
+}
+fn expect(v,kind) {
+    if load(check(v))!=kind {
+        if kind==1 { fail("Ожидалось число") }
+        if kind==2 { fail("Ожидалось true или false") }
+        if kind==4 { fail("Ожидался массив") }
+        if kind==6 { fail("Значение нельзя вызвать как функцию") }
+        fail("Unexpected value type")
+    }
+    return load(v+8)
+}
+fn box(kind,x) {
+    v=alloc(16)
+    store(v,kind)
+    store(v+8,x)
+    return v
+}
+fn number(x) {
+    i=asInt(x)
+    if i>=0 and i<32768 and x==asFloat(i) {
+        addr=base()+524288+i*8
+        if load(addr)==0 { store(addr,box(1,x)) }
+        return load(addr)
+    }
+    return box(1,x)
+}
+fn integer(x) { return number(asFloat(x)) }
+fn value(x) { return asInt(expect(x,1)) }
+fn truth(x) {
+    addr=base()+64+x*8
+    if load(addr)==0 { store(addr,box(2,x)) }
+    return load(addr)
+}
+fn callable(v) {
+    if v==0 { fail("Неизвестная функция") }
+    return v
+}
+fn branch(v) {
+    if load(v)!=2 { fail("Условие должно давать true или false") }
+    return load(v+8)
+}
+fn boolean(v) { return expect(v,2) }
+fn unary(v,op) {
+    if op==10 { return truth(1-boolean(v)) }
+    return number(fpMul(expect(v,1),asFloat(-1)))
+}
+fn repeatCount(v) {
+    n=value(v)
+    if n<0 or not fpEq(asFloat(n),load(v+8)) { fail("Для repeat нужно целое неотрицательное число") }
+    return n
+}
+fn text(n) {
+    s=alloc(n+17)
+    store(s,3)
+    store(s+8,n)
+    return s
+}
+fn slice(s,i,j) {
+    if i<0 or j<i or j>expect(s,3) { fail("Invalid string range") }
+    v=text(j-i)
+    copy(v+16,s+16+i,j-i)
+    return v
+}
+fn same(a,b) {
+    if load(a+8)!=load(b+8) { return 0 }
+    return equalBytes(a+16,b+16,load(a+8))
+}
+fn eq(a,b) {
+    if a==b { return 1 }
+    if load(a)!=load(b) { return 0 }
+    if load(a)==3 { return same(a,b) }
+    if load(a)==1 { return fpEq(load(a+8),load(b+8)) }
+    if load(a)==2 or load(a)==5 { return load(a+8)==load(b+8) }
+    return 0
+}
+fn binary(a,b,op,line) {
+    if op==20 { return truth(eq(a,b)) }
+    if op==21 { return truth(1-eq(a,b)) }
+    if op==16 and load(a)==3 and load(b)==3 {
+        n=load(a+8)
+        m=load(b+8)
+        out=text(n+m)
+        copy(out+16,a+16,n)
+        copy(out+16+n,b+16,m)
+        return out
+    }
+    x=expect(a,1)
+    y=expect(b,1)
+    if op==16 { return number(fpAdd(x,y)) }
+    if op==17 { return number(fpSub(x,y)) }
+    if op==18 { return number(fpMul(x,y)) }
+    if op==19 {
+        if fpEq(y,0) {
+            store(base()+16,load(base()+32))
+            say("Строка ")
+            digits(line)
+            fail(". Деление на ноль")
+        }
+        return number(fpDiv(x,y))
+    }
+    if op==22 { return truth(fpLt(x,y)) }
+    if op==23 { return truth(1-fpLt(y,x)) }
+    if op==24 { return truth(fpLt(y,x)) }
+    return truth(1-fpLt(x,y))
+}
+fn array(n) {
+    a=alloc(16+8*n)
+    store(a,4)
+    store(a+8,n)
+    return a
+}
+fn arg(args,n,i) {
+    if i<0 or i>=n { fail("Неверное число аргументов") }
+    return load(args+8*(n-1-i))
+}
+fn arrayOf(args,n) {
+    out=array(n)
+    i=0
+    repeat n {
+        store(out+16+8*i,arg(args,n,i))
+        i=i+1
+    }
+    return out
+}
+fn index(v,k) {
+    n=expect(v,4)
+    i=value(k)
+    if i<0 or i>=n or not fpEq(load(k+8),asFloat(i)) { fail("Индекс вне массива") }
+    return 16+8*i
+}
+fn indexAt(v,k) { return load(v+index(v,k)) }
+fn change(v,args,n) {
+    if n==0 { return load(args) }
+    pos=index(v,load(args+8*n))
+    out=array(load(v+8))
+    copy(out+16,v+16,8*load(v+8))
+    store(out+pos,change(load(v+pos),args,n-1))
+    return out
+}
+fn extend(v,x) {
+    n=expect(v,4)
+    out=array(n+1)
+    copy(out+16,v+16,n*8)
+    store(out+16+n*8,x)
+    return out
+}
+fn say(s) { return writeAll(load(base()+16),s+16,load(s+8)) }
+fn digits(n) {
+    if n>=10 { digits(n/10) }
+    store8(base()+56,48+n-n/10*10)
+    writeAll(load(base()+16),base()+56,1)
+}
+// Decimal conversions use a little-endian decimal significand and a signed
+// decimal scale. A binary64 midpoint has fewer than 1100 significant digits.
+fn unit() { return 1048576*1048576*4096 }
+fn decimalDigits(dst,m,e) {
+    p=dst+16
+    n=0
+    repeat 20 {
+        if m>0 {
+            store8(p+n,m-m/10*10)
+            n=n+1
+            m=m/10
+        }
+    }
+    scale=0
+    factor=2
+    if e<0 { scale=e; e=-e; factor=5 }
+    repeat e {
+        k=0
+        carry=0
+        repeat n {
+            v=load8(p+k)*factor+carry
+            carry=v/10
+            store8(p+k,v-carry*10)
+            k=k+1
+        }
+        if carry { store8(p+n,carry); n=n+1 }
+    }
+    store(dst,n)
+    store(dst+8,scale)
+}
+fn compareDecimal(a,b) {
+    i=load(a)
+    j=load(b)
+    delta=i+load(a+8)-j-load(b+8)
+    if delta!=0 { return delta }
+    repeat i+j {
+        x=0
+        y=0
+        if i>0 { i=i-1; x=load8(a+16+i) }
+        if j>0 { j=j-1; y=load8(b+16+j) }
+        if x!=y { return x-y }
+    }
+    return 0
+}
+fn exponent(bits) {
+    e=bits/unit()
+    if e==0 { return -1074 }
+    return e-1075
+}
+fn mantissa(bits) {
+    e=bits/unit()
+    if e==0 { return bits }
+    return bits-(e-1)*unit()
+}
+fn midpoint(dest,bits) {
+    decimalDigits(dest,mantissa(bits)*2+1,exponent(bits)-1)
+}
+fn fractionText(x) {
+    // Round to the first precision whose result lies inside the exact
+    // round-to-nearest-even interval of x.
+    exact=base()+270000
+    low=exact+1200
+    high=low+1200
+    rounded=high+1200
+    decimalDigits(exact,mantissa(x),exponent(x))
+    midpoint(low,x-1)
+    midpoint(high,x)
+    odd=x-x/2*2
+    end=load(exact)
+    n=0
+    repeat 17 {
+        n=n+1
+        offset=end-n
+        if offset<0 { offset=0 }
+        copy(rounded+16,exact+16+offset,n)
+        exp=load(exact+8)+offset
+        carry=0
+        if offset>0 {
+            d=load8(exact+15+offset)
+            if d>5 { carry=1 }
+            if d==5 {
+                last=load8(rounded+16)
+                carry=last-last/2*2
+                k=0
+                repeat offset-1 {
+                    if load8(exact+16+k) { carry=1 }
+                    k=k+1
+                }
+            }
+        }
+        k=0
+        repeat n {
+            v=load8(rounded+16+k)+carry
+            carry=v/10
+            store8(rounded+16+k,v-carry*10)
+            k=k+1
+        }
+        if carry { store8(rounded+15+n,1); exp=exp+1 }
+        store(rounded,n)
+        store(rounded+8,exp)
+        if compareDecimal(rounded,low)>=odd and compareDecimal(high,rounded)>=odd {
+            e=exp+n-1
+            scientific=e>=6 or e< -4
+            point=e+1
+            if scientific { point=1 }
+            if point<=0 {
+                say("0.")
+                repeat -point { say("0") }
+            }
+            k=0
+            repeat n {
+                if point>0 and k==point { say(".") }
+                digits(load8(rounded+15+n-k))
+                k=k+1
+            }
+            if point>n { repeat point-n { say("0") } }
+            if scientific {
+                if e<0 { say("e-"); e=-e } else { say("e+") }
+                if e<10 { say("0") }
+                digits(e)
+            }
+            return 0
+        }
+    }
+    fail("Number conversion failed")
+}
+fn printNumber(x) {
+    if x<0 { say("-"); x=x+unit()*1024*2 }
+    if x>=unit()*2047 {
+        if x==unit()*2047 { say("Inf") } else { say("NaN") }
+        return 0
+    }
+    n=asInt(x)
+    if n>=0 and n<1000000 and asFloat(n)==x { digits(n) }
+    else { fractionText(x) }
+}
+fn display(v,depth) {
+    if depth>256 { fail("Слишком глубокий массив") }
+    kind=load(v)
+    x=load(v+8)
+    if kind==1 { printNumber(x) }
+    if kind==2 { if x { say("true") } else { say("false") } }
+    if kind==3 { say(v) }
+    if kind==4 {
+        say("[")
+        i=0
+        repeat x {
+            if i>0 { say(", ") }
+            display(load(v+16+i*8),depth+1)
+            i=i+1
+        }
+        say("]")
+    }
+    if kind==5 { say("nil") }
+    if kind==6 { say("<fn "); writeAll(load(base()+16),v+32,load(v+24)); say(">") }
+    return 0
+}
+fn printLine(args,n) {
+    i=0
+    repeat n {
+        if i>0 { say(" ") }
+        display(arg(args,n,i),0)
+        i=i+1
+    }
+    say("\n")
+    return 0
+}
+fn whitespace(c) { return c==32 or (c>=9 and c<=13) }
+fn parse(s) {
+    length=expect(s,3)
+    p=s+16
+    end=p+length
+    repeat length {
+        if p<end and whitespace(load8(p)) { p=p+1 }
+        if end>p and whitespace(load8(end-1)) { end=end-1 }
+    }
+    neg=0
+    if load8(p)==45 { neg=1; p=p+1 } else { if load8(p)==43 { p=p+1 } }
+    radix=10
+    if p+2<=end and load8(p)==48 and (load8(p+1)==120 or load8(p+1)==88) { radix=16; p=p+2 }
+    dot=0
+    scale=0
+    seen=0
+    count=0
+    leading=0
+    buffer=base()+280000
+    sticky=0
+    repeat end-p+1 {
+        c=load8(p)
+        d=99
+        if c>=48 and c<=57 { d=c-48 }
+        if c>=65 and c<=70 { d=c-55 }
+        if c>=97 and c<=102 { d=c-87 }
+        if p<end and d<radix {
+            seen=1
+            if count or d {
+                if count<1100 { store8(buffer+count,d) } else { if d { sticky=1 } }
+                if count<15 { leading=leading*radix+d }
+                count=count+1
+            }
+            if dot { scale=scale-1 }
+            p=p+1
+        } else {
+            if p<end and c==46 and not dot { dot=1; p=p+1 }
+            else {
+                if not seen { fail("Некорректное число") }
+                if radix==16 { scale=scale*4 }
+                if p<end and ((radix==16 and (c==112 or c==80)) or (radix==10 and (c==101 or c==69))) {
+                    p=p+1
+                    minus=load8(p)==45
+                    if minus or load8(p)==43 { p=p+1 }
+                    e=0
+                    if p>=end { fail("Некорректное число") }
+                    repeat end-p {
+                        digit=load8(p)-48
+                        if digit<0 or digit>=10 { fail("Некорректное число") }
+                        if e<100000000 { e=e*10+digit }
+                        p=p+1
+                    }
+                    if minus { scale=scale-e } else { scale=scale+e }
+                }
+                if p!=end { fail("Некорректное число") }
+                if count==0 { x=0 } else {
+                    if radix==16 {
+                        if count>15 { scale=scale+4*(count-15) }
+                        x=asFloat(leading)
+                        if scale>1024 { fail("Некорректное число") }
+                        if scale< -1200 { x=0; scale=0 }
+                        if scale>0 { repeat scale { x=fpMul(x,asFloat(2)) } }
+                        else { repeat -scale { x=fpDiv(x,asFloat(2)) } }
+                    } else { x=fromDecimal(buffer,leading,count,scale,sticky) }
+                }
+                if x>=2047*unit() { fail("Некорректное число") }
+                if neg { x=fpMul(x,asFloat(-1)) }
+                return number(x)
+            }
+        }
+    }
+    fail("Некорректное число")
+}
+fn fromDecimal(buffer,leading,count,scale,sticky) {
+    if count+scale>309 { fail("Некорректное число") }
+    if count+scale< -323 { return 0 }
+    power=scale
+    if count>15 { power=power+count-15 }
+    x=asFloat(leading)
+    if power>=-22 and power<=22 {
+        factor=asFloat(1)
+        if power>=0 {
+            repeat power { factor=fpMul(factor,asFloat(10)) }
+            x=fpMul(x,factor)
+        } else {
+            repeat -power { factor=fpMul(factor,asFloat(10)) }
+            x=fpDiv(x,factor)
+        }
+        if count<=15 { return x }
+    } else {
+        if power>0 { repeat power { x=fpMul(x,asFloat(10)) } }
+        else { repeat -power { x=fpDiv(x,asFloat(10)) } }
+    }
+    exact=buffer+1200
+    bound=exact+1200
+    if count>1100 { scale=scale+count-1100; count=1100 }
+    i=0
+    repeat count { store8(exact+16+i,load8(buffer+count-1-i)); i=i+1 }
+    store(exact,count)
+    store(exact+8,scale)
+    if x>=2047*unit() { x=2047*unit()-1 }
+    // The initial approximation uses 15 significant digits. Bisect the
+    // neighboring representable values to avoid double rounding.
+    lo=x-2048
+    hi=x+2048
+    if lo<0 { lo=0 }
+    if hi>2047*unit() { hi=2047*unit() }
+    repeat 14 {
+        if lo==hi { return lo }
+        mid=lo+(hi-lo)/2
+        midpoint(bound,mid)
+        delta=compareDecimal(exact,bound)
+        if delta>0 or (delta==0 and (sticky or mid-mid/2*2==1)) { lo=mid+1 }
+        else { hi=mid }
+    }
+    return lo
+}
+fn readSome(h,p,n) {
+    if platform()==1 {
+        if ReadFile(h,p,n,base()+48,0,0,0,0)==0 {
+            if GetLastError(0,0,0,0,0,0,0,0)==109 { return 0 }
+            fail("Read failed")
+        }
+        return load(base()+48)
+    }
+    count=sys(0,h,p,n,0,0,0)
+    if count<0 { fail("Read failed") }
+    return count
+}
+fn pathChar(path) {
+    if platform()==1 { return load8(path)+256*load8(path+1) }
+    return load8(path)
+}
+fn consoleLine(h) {
+    cap=1024
+    buf=alloc(2*cap)
+    n=0
+    repeat 524288 {
+        if ReadConsoleW(h,buf+2*n,cap-n,base()+48,0,0,0,0)==0 { fail("Ошибка ввода") }
+        got=load(base()+48)
+        n=n+got
+        if got==0 or pathChar(buf+2*n-2)==10 {
+            if n>0 and pathChar(buf+2*n-2)==10 { n=n-1 }
+            if n>0 and pathChar(buf+2*n-2)==13 { n=n-1 }
+            if n==0 { return text(0) }
+            bytes=WideCharToMultiByte(65001,0,buf,n,0,0,0,0)
+            if bytes==0 { fail("Invalid console input") }
+            result=text(bytes)
+            if WideCharToMultiByte(65001,0,buf,n,result+16,bytes,0,0)!=bytes { fail("Invalid console input") }
+            return result
+        }
+        if n==cap {
+            cap=cap*2
+            larger=alloc(2*cap)
+            copy(larger,buf,n*2)
+            buf=larger
+        }
+    }
+    fail("Input too long")
+}
+fn readText(h,line) {
+    if line and platform()==1 and GetConsoleMode(h,base()+56,0,0,0,0,0,0) { return consoleLine(h) }
+    cap=4096
+    out=text(cap)
+    i=0
+    repeat 536870912 {
+        if i==cap {
+            cap=cap*2
+            grown=text(cap)
+            copy(grown+16,out+16,i)
+            out=grown
+        }
+        if line {
+            pos=load(base()+80)
+            if pos==load(base()+88) {
+                count=readSome(h,base()+1024,2048)
+                store(base()+88,count)
+                store(base()+80,0)
+                pos=0
+                if count==0 { store(out+8,i); return out }
+            }
+            c=load8(base()+1024+pos)
+            store(base()+80,pos+1)
+            if c==10 {
+                if i>0 and load8(out+15+i)==13 { i=i-1; store8(out+16+i,0) }
+                store(out+8,i)
+                return out
+            }
+            store8(out+16+i,c)
+            i=i+1
+        } else {
+            count=readSome(h,out+16+i,cap-i)
+            if count==0 { store(out+8,i); return out }
+            i=i+count
+        }
+    }
+    fail("File too large")
+}
+fn pathArg(wanted) {
+    if platform()==0 {
+        if load(initial())<=wanted { return 0 }
+        return load(initial()+8+8*wanted)
+    }
+    p=GetCommandLineW(0,0,0,0,0,0,0,0)
+    current=0
+    inside=0
+    start=0
+    dest=alloc(65536)
+    used=0
+    repeat 32768 {
+        c=load8(p)+256*load8(p+1)
+        if c==0 or (not inside and (c==32 or c==9)) {
+            if start {
+                if current==wanted { return dest }
+                current=current+1
+                start=0
+            }
+            if c==0 { return 0 }
+        } else {
+            start=1
+            if c==34 { inside=1-inside }
+            else {
+                if current==wanted { copy(dest+used,p,2); used=used+2 }
+            }
+        }
+        p=p+2
+    }
+    fail("Path too long")
+}
+fn closeFile(h) {
+    if platform()==1 { CloseHandle(h,0,0,0,0,0,0,0) }
+    else { sys(3,h,0,0,0,0,0) }
+}
+fn pathMatches(path,s) {
+    if path==0 { return 0 }
+    k=0
+    repeat load(s+8) {
+        if pathChar(path)!=load8(s+16+k) { return 0 }
+        path=path+1+platform()
+        k=k+1
+    }
+    return pathChar(path)==0
+}
+fn appendPath(dest,s) {
+    i=0
+    repeat load(s+8) {
+        store8(dest,load8(s+16+i))
+        if platform()==1 { store8(dest+1,0) }
+        dest=dest+1+platform()
+        i=i+1
+    }
+    store8(dest,0)
+    if platform()==1 { store8(dest+1,0) }
+    return dest
+}
+fn configure() {
+    cmd=pathArg(1)
+    if cmd==0 or pathMatches(cmd,"--help") {
+        say("mitq-native file.mtq | mitq-native - | mitq-native build file.mtq [-o output]\n")
+        quit(0)
+    }
+    building=pathMatches(cmd,"build")
+    if building {
+        cmd=pathArg(2)
+        opt=pathArg(3)
+        if cmd==0 or (opt!=0 and not pathMatches(opt,"-o")) or pathArg(5)!=0 { fail("Usage: mitq-native build file.mtq [-o output]") }
+    } else {
+        if pathArg(2)!=0 { fail("Expected a single script path") }
+    }
+    store(base()+104,cmd)
+    stride=platform()+1
+    p=cmd
+    folder=0
+    repeat 32768 {
+        c=pathChar(p)
+        if c==0 {
+            store(base()+112,folder)
+            if building {
+                if p-cmd<5*stride or not pathMatches(p-4*stride,".mtq") { fail("Expected .mtq file") }
+                if opt==0 {
+                    out=alloc(p-cmd+16)
+                    copy(out,cmd,p-cmd-4*stride)
+                    if platform()==1 { appendPath(p-cmd-4*stride+out,".exe") }
+                } else {
+                    out=pathArg(4)
+                    if out==0 or pathChar(out)==0 { fail("Missing output path") }
+                    if platform()==1 {
+                        end=out
+                        repeat 32768 { if pathChar(end)!=0 { end=end+2 } }
+                        if end-out<8 or not (pathMatches(end-8,".exe") or pathMatches(end-8,".EXE")) {
+                            dest=alloc(end-out+16)
+                            copy(dest,out,end-out)
+                            appendPath(dest+end-out,".exe")
+                            out=dest
+                        }
+                    }
+                }
+                store(base()+120,out)
+            }
+            return truth(not building)
+        }
+        p=p+stride
+        if c==47 or (platform()==1 and c==92) { folder=p-cmd }
+    }
+    fail("Path too long")
+}
+fn environment(name) {
+    if platform()==1 {
+        key=alloc(64)
+        appendPath(key,name)
+        path=alloc(65536)
+        n=GetEnvironmentVariableW(key,path,32768,0,0,0,0,0)
+        if n>0 and n<32768 { return path }
+    } else {
+        entry=initial()+16+load(initial())*8
+        n=load(name+8)
+        repeat 65536 {
+            path=load(entry)
+            if path==0 { return 0 }
+            i=0
+            repeat n {
+                if load8(path+i)!=0 and load8(path+i)==load8(name+16+i) { i=i+1 }
+            }
+            if i==n and load8(path+i)==61 and load8(path+i+1)!=0 { return path+i+1 }
+            entry=entry+8
+        }
+    }
+    return 0
+}
+fn moduleHome(name) {
+    path=environment("MITQ_HOME")
+    suffix="/"
+    if path==0 {
+        if platform()==1 { path=environment("USERPROFILE") }
+        else { path=environment("HOME") }
+        suffix="/.mitq/"
+    }
+    if path==0 { fail("Set MITQ_HOME") }
+    dir=alloc(66000)
+    i=0
+    repeat 32768 {
+        if pathChar(path+i)==0 {
+            copy(dir,path,i)
+            appendPath(appendPath(appendPath(dir+i,suffix),name),".mtq")
+            return dir
+        }
+        i=i+platform()+1
+    }
+    fail("Module path too long")
+}
+fn moduleFile(path) {
+    h=openFile(path)
+    if h<0 { return 0 }
+    result=readText(h,0)
+    closeFile(h)
+    if load(result+8)>1048576 { fail("Module exceeds 1 MiB") }
+    return result
+}
+fn readModule(name) {
+    n=expect(name,3)
+    if n==0 or n>64 { fail("Invalid module name") }
+    if same(name,"webview") { fail("WebView requires the platform edition of MITQ") }
+    i=0
+    repeat n {
+        c=load8(name+16+i)
+        if not (c==95 or (c>=97 and c<=122) or (i>0 and c>=48 and c<=57)) { fail("Invalid module name") }
+        i=i+1
+    }
+    length=load(base()+112)
+    path=alloc(length+160)
+    copy(path,load(base()+104),length)
+    appendPath(appendPath(path+length,name),".mtq")
+    result=moduleFile(path)
+    if result!=0 { return result }
+    dest=moduleHome(name)
+    result=moduleFile(dest)
+    if result==0 { fail("Модуль не установлен") }
+    return result
+}
+fn openFile(path) {
+    if platform()==1 {
+        h=CreateFileW(path,-2147483648,1,0,3,128,0,0)
+    } else { h=sys(2,path,0,0,0,0,0) }
+    return h
+}
+fn readFile(path) {
+    h=openFile(path)
+    if h<0 { fail("Cannot open source") }
+    out=readText(h,0)
+    closeFile(h)
+    return out
+}
+fn publishFile(image) {
+    path=load(base()+120)
+    if path==0 { fail("Missing destination") }
+    if platform()==1 {
+        h=CreateFileW(path,1073741824,0,0,1,128,0,0)
+    } else { h=sys(2,path,193,493,0,0,0) }
+    if h<0 { fail("Cannot create output file") }
+    writeAll(h,image+16,expect(image,3))
+    closeFile(h)
+}
+// Growable compiler buffers are distinct from immutable user arrays.
+fn vecAdd(v,x) {
+    n=expect(v,7)
+    if n==load(v+16) {
+        cap=16+n*2
+        p=alloc(cap*8)
+        if n { copy(p,load(v+24),n*8) }
+        store(v+16,cap)
+        store(v+24,p)
+    }
+    store(load(v+24)+n*8,x)
+    store(v+8,n+1)
+    return integer(n)
+}
+// Interpreter frames are vectors, distinct from the native stack frames.
+// The global table holds unbound names as null and callable names as IDs.
+fn symbol(name,user) {
+    n=expect(name,3)
+    addr=base()+128
+    count=load(addr)
+    if count>=16384 { fail("Too many symbols") }
+    if user or same(name,"num") or same(name,"len") or same(name,"input") or same(name,"append") {
+        v=alloc(32+n)
+        store(v,6)
+        store(v+8,-1)
+        store(v+16,count)
+        store(v+24,n)
+        copy(v+32,name+16,n)
+        store(base()+300000+count*8,v)
+    }
+    store(addr,count+1)
+}
+fn varAddress(v,id) {
+    n=expect(v,7)
+    if id<0 or id>=load(base()+128) { fail("Unknown name") }
+    if n==0 { return base()+300000+8*id }
+    if id>=n { fail("Invalid frame") }
+    return load(v+24)+8*id
+}
+fn at(v,id) {
+    if id<0 or id>=expect(v,7) { fail("Invalid buffer index") }
+    return load(v+24)+8*id
+}
+fn vmHost(name,args,n,a,b) {
+    if same(name,"symbol") { symbol(a,boolean(b)); return box(5,0) }
+    if same(name,"reserve") {
+        count=value(b)
+        if count!=load(base()+128) or expect(a,7)!=0 { fail("Invalid local frame") }
+        store(a+8,count)
+        store(a+16,count)
+        store(a+24,alloc(count*8))
+        return box(5,0)
+    }
+    if same(name,"step") { return load(at(a,value(b))) }
+    if same(name,"lookup") {
+        id=value(b)
+        v=load(varAddress(a,id))
+        if v==0 { v=load(base()+300000+8*id) }
+        if boolean(arg(args,n,4)) { return callable(v) }
+        return check(v)
+    }
+    if same(name,"callee") {
+        if expect(a,6)!=-1 { fail("Unknown function") }
+        return integer(load(a+16))
+    }
+    if same(name,"assign") {
+        id=value(b)
+        dest=varAddress(a,id)
+        stack=arg(args,n,3)
+        i=value(arg(args,n,4))
+        count=value(arg(args,n,5))
+        if i<0 or count<0 or count>256 or i+count>=expect(stack,7) { fail("Invalid assignment") }
+        v=load(at(stack,i+count))
+        if count>0 {
+            old=load(dest)
+            if old==0 { old=load(base()+300000+8*id) }
+            keys=alloc((count+1)*8)
+            j=0
+            repeat count+1 {
+                store(keys+8*j,load(at(stack,i+count-j)))
+                j=j+1
+            }
+            v=change(old,keys,count)
+        }
+        store(dest,v)
+        return box(5,0)
+    }
+    if same(name,"items") {
+        i=value(b)
+        count=value(arg(args,n,3))
+        if i<0 or count<0 or i>expect(a,7)-count { fail("Invalid slice") }
+        out=array(count)
+        if count>0 { copy(out+16,at(a,i),count*8) }
+        return out
+    }
+    if same(name,"binary") { return binary(b,arg(args,n,3),value(a),value(arg(args,n,4))) }
+    if same(name,"index") { return indexAt(a,b) }
+    if same(name,"count") { return integer(repeatCount(a)) }
+    if same(name,"numeric") { expect(a,1); return a }
+    if same(name,"append") { return extend(a,b) }
+    if same(name,"number") { if load(a)==1 { return a }; return parse(a) }
+    fail("Unsupported compiler operation")
+}
+fn host(args,n) {
+    name=arg(args,n,0)
+    expect(name,3)
+    if n==1 {
+        if same(name,"source") {
+            path=load(base()+104)
+            if path==0 { fail("Missing source file") }
+            if pathMatches(path,"-") { return readText(load(base()+24),0) }
+            return readFile(path)
+        }
+        if same(name,"callback") { return truth(0) }
+        if same(name,"nil") { return box(5,0) }
+        if same(name,"run") { return configure() }
+        if same(name,"vector") {
+            v=alloc(32)
+            store(v,7)
+            return v
+        }
+        fail("Unsupported compiler operation")
+    }
+    a=arg(args,n,1)
+    if n==2 {
+        if same(name,"release") { return box(5,0) }
+        if same(name,"web") { return box(5,0) }
+        if same(name,"read") { return readText(load(base()+24),1) }
+        if same(name,"write") { display(a,0); return box(5,0) }
+        if same(name,"size") { return integer(load(check(a)+8)) }
+        if same(name,"type") { return integer(load(a)) }
+        if same(name,"floor") {
+            i=value(a)
+            if fpLt(load(a+8),asFloat(i)) { i=i-1 }
+            return integer(i)
+        }
+        if same(name,"chr") { v=text(1); store8(v+16,value(a)); return v }
+        if same(name,"u32") { v=text(4); store32(v+16,value(a)); return v }
+        if same(name,"f64") { v=text(8); store(v+16,expect(a,1)); return v }
+        if same(name,"zeros") { return text(value(a)) }
+        if same(name,"join") {
+            lenA=expect(a,7)
+            p=load(a+24)
+            total=0
+            repeat lenA {
+                total=total+expect(load(p),3)
+                p=p+8
+            }
+            out=text(total)
+            dest=out+16
+            p=load(a+24)
+            repeat lenA {
+                part=load(p)
+                copy(dest,part+16,load(part+8))
+                dest=dest+load(part+8)
+                p=p+8
+            }
+            return out
+        }
+    }
+    b=arg(args,n,2)
+    if same(name,"get") or same(name,"set") or same(name,"slot") {
+        i=value(b)
+        if same(name,"slot") and i==expect(a,7) { return vecAdd(a,arg(args,n,3)) }
+        if i<0 or i>=expect(a,7) { fail("Invalid buffer index") }
+        p=load(a+24)+8*i
+        if n==3 { return load(p) }
+        store(p,arg(args,n,3))
+        return box(5,0)
+    }
+    if same(name,"module") { return readModule(a) }
+    if same(name,"push") { return vecAdd(a,b) }
+    if same(name,"byte") {
+        i=value(b)
+        if i<0 or i>=expect(a,3) { return integer(-1) }
+        return integer(load8(a+16+i))
+    }
+    if same(name,"find") {
+        expect(b,3)
+        i=0
+        p=load(a+24)
+        repeat expect(a,7) {
+            if load(check(load(p)))==3 and same(load(p),b) { return integer(i) }
+            i=i+1
+            p=p+8
+        }
+        return integer(-1)
+    }
+    if same(name,"slice") { return slice(a,value(b),value(arg(args,n,3))) }
+    if same(name,"parse") { return parse(a) }
+    if same(name,"error") { fail(b) }
+    if same(name,"beginFile") { publishFile(a); return integer(load(a+8)) }
+    if same(name,"finishFile") { return box(5,0) }
+    return vmHost(name,args,n,a,b)
+}
+fn invoke(fnValue,args,n) {
+    arity=expect(fnValue,6)
+    if arity==65541 { return host(args,n) }
+    if arity==65539 {
+        if n>1 { fail("Неверное число аргументов") }
+        if n==1 { display(load(args),0) }
+        return readText(load(base()+24),1)
+    }
+    if arity==65537 and n==1 { return integer(expect(load(args),4)) }
+    if arity==65538 and n==2 { return extend(load(args+8),load(args)) }
+    if arity==65540 and n==1 {
+        v=load(args)
+        if load(v)==1 { return v }
+        return parse(v)
+    }
+    if arity>=65536 or arity!=n { fail("Неверное число аргументов") }
+    depth=load(base()+96)
+    if depth>=512 { fail("Превышена глубина вызовов") }
+    store(base()+96,depth+1)
+    out=indirect(fnValue+20+load(fnValue+16),args)
+    store(base()+96,depth)
+    return out
+}
+

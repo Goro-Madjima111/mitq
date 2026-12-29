@@ -8,6 +8,20 @@ MITQ — язык для консольных и оконных приложен
 
 **[Руководство по языку](docs/guide.md)** · [Примеры](examples) · [Расширение для Cursor и VS Code](editor/mitq.vsix)
 
+## Самостоятельная консольная версия
+
+[MITQ Native](docs/native.md) для Windows x64, Linux x64 и Linux ARM64 умеет собирать себя и приложения без C, Zig и готовых нативных шаблонов. В [отдельном архиве](MITQ-native.zip) лежат только консольные сборки, исходники для самосборки, примеры и руководство. Эта версия пока не включает WebView и команды менеджера пакетов. Основная версия с поддержкой macOS и WebView остаётся доступна.
+
+В рабочем каталоге Windows выполните
+
+```powershell
+.\dist\mitq-native.exe examples\dispatch.mtq
+.\dist\mitq-native.exe build examples\dispatch.mtq -o Dispatch
+.\Dispatch.exe
+```
+
+Для редактирования генератора используйте [backend.mtq](compiler/native/backend.mtq), [arm64.mtq](compiler/native/arm64.mtq) и [kernel.mtq](compiler/native/kernel.mtq). Сценарий `.\compiler\native\build.ps1` объединяет их с общим парсером и интерпретатором и запускает предыдущий MITQ Native. Параметр `-Target` выбирает Linux x64 (0), Windows x64 (1) или Linux ARM64 (2). При сборке для текущей платформы скрипт сравнивает два поколения. Команда `node tests/freestanding.mjs` проверяет независимость от основной поставки. Для обновления архива выполните `.\compiler\native\package.ps1`.
+
 ## Запуск по имени
 
 В папке с файлом [main.mtq](main.mtq) выполните `mitq main.mtq`. Из другой папки можно передать путь, например `mitq "C:\My Scripts\main.mtq"`.

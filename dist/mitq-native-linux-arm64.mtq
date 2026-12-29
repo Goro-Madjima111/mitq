@@ -1,0 +1,2328 @@
+// @mitq-compiler
+// MITQ compiler. All string offsets and instruction offsets count bytes.
+// __io provides byte buffers, file access and platform services.
+fn vec() { return __io("vector") }
+fn put(v,x) { return __io("push",v,x) }
+fn get(v,i) { return __io("get",v,i) }
+fn set(v,i,x) { __io("set",v,i,x) }
+fn size(x) { return __io("size",x) }
+fn join(v) { return __io("join",v) }
+fn byte(s,i) { return __io("byte",s,i) }
+fn cut(s,i,j) { return __io("slice",s,i,j) }
+fn chr(n) { return __io("chr",n) }
+fn word(n) { return __io("u32",n) }
+fn div(a,b) { return __io("floor",a/b) }
+fn mod(a,b) { return a-div(a,b)*b }
+fn error(line,message) { __io("error",line,message) }
+
+// Scanner
+fn digit(c) {
+    if c>=48 and c<=57 { return c-48 }
+    if c>=65 and c<=70 { return c-55 }
+    if c>=97 and c<=102 { return c-87 }
+    return 99
+}
+fn letter(c) {
+    return c>=128 or c==95 or (c>=65 and c<=90) or (c>=97 and c<=122)
+}
+fn utf8(n,line) {
+    if n>1114111 or (n>=55296 and n<=57343) { error(line,"Ошибка в строке") }
+    if n<128 { return chr(n) }
+    tail=chr(128+mod(n,64))
+    n=div(n,64)
+    if n<32 { return chr(192+n)+tail }
+    tail=chr(128+mod(n,64))+tail
+    n=div(n,64)
+    if n<16 { return chr(224+n)+tail }
+    return chr(240+div(n,64))+chr(128+mod(n,64))+tail
+}
+fn escape(s,i,line) {
+    c=byte(s,i)
+    keys="abfnrtv\\\""
+    values="\a\b\f\n\r\t\v\\\""
+    k=0
+    repeat 9 {
+        if c==byte(keys,k) { return [cut(values,k,k+1),i+1] }
+        k=k+1
+    }
+    base=8
+    count=3
+    if c==120 or c==117 or c==85 {
+        i=i+1
+        base=16
+        count=2
+        if c==117 { count=4 }
+        if c==85 { count=8 }
+    }
+    n=0
+    repeat count {
+        d=digit(byte(s,i))
+        if d>=base { error(line,"Ошибка в строке") }
+        n=n*base+d
+        i=i+1
+    }
+    if count>=4 { return [utf8(n,line),i] }
+    if n>255 { error(line,"Ошибка в строке") }
+    return [chr(n),i]
+}
+fn quoted(s,i,line) {
+    first=i
+    out=""
+    repeat size(s)+1 {
+        c=byte(s,i)
+        if c==34 { return [out+cut(s,first,i),i+1] }
+        if c<0 or c==10 { error(line,"Незакрытая строка") }
+        if c==92 {
+            part=escape(s,i+1,line)
+            out=out+cut(s,first,i)+part[0]
+            i=part[1]
+            first=i
+        } else { i=i+1 }
+    }
+}
+fn decimal(s,i,line) {
+    start=i
+    c=byte(s,i+1)
+    hex=byte(s,i)==48 and (c==88 or c==120)
+    base=10
+    if hex { i=i+2; base=16 }
+    dot=false
+    exponent=false
+    high=false
+    digits=cut(s,start,i)
+    repeat size(s)+1 {
+        c=byte(s,i)
+        if digit(c)<base {
+            if c==56 or c==57 { high=true }
+            digits=digits+chr(c)
+            i=i+1
+        } else {
+            if c==95 {
+                if i==start or digit(byte(s,i-1))>=base or digit(byte(s,i+1))>=base {
+                    error(line,"Некорректное число")
+                }
+                i=i+1
+            } else {
+                if c==46 and not dot and not exponent {
+                    digits=digits+"."
+                    dot=true
+                    i=i+1
+                } else {
+                    if not exponent and ((hex and (c==80 or c==112)) or (not hex and (c==69 or c==101))) {
+                        exponent=true
+                        base=10
+                        digits=digits+chr(c)
+                        i=i+1
+                        c=byte(s,i)
+                        if c==43 or c==45 { digits=digits+chr(c); i=i+1 }
+                    } else {
+                        if (hex and not exponent) or (not dot and not exponent and high and byte(s,start)==48) {
+                            error(line,"Некорректное число")
+                        }
+                        return [__io("parse",digits,line),i]
+                    }
+                }
+            }
+        }
+    }
+}
+fn skipComment(s,i,line,block) {
+    repeat size(s)+1 {
+        c=byte(s,i)
+        if block {
+            if c<0 { error(line,"Незакрытый комментарий") }
+            if c==42 and byte(s,i+1)==47 { return [i+2,line] }
+            if c==10 { line=line+1 }
+        } else {
+            if c<0 or c==10 { return [i,line] }
+        }
+        i=i+1
+    }
+}
+fn endName(s,i) {
+    repeat size(s)+1 {
+        c=byte(s,i)
+        if not letter(c) and digit(c)>=10 { return i }
+        i=i+1
+    }
+}
+fn scan(s) {
+    tokens=vec()
+    line=1
+    i=0
+    if size(s)>=3 and cut(s,0,3)=="\xef\xbb\xbf" { i=3 }
+    repeat size(s)+1 {
+        c=byte(s,i)
+        if c<0 { put(tokens,["",0,0,line]); return tokens }
+        next=byte(s,i+1)
+        if c==32 or (c>=9 and c<=13) {
+            if c==10 { line=line+1 }
+            i=i+1
+        } else {
+            if c==47 and (next==47 or next==42) {
+                pair=skipComment(s,i+2,line,next==42)
+                i=pair[0]
+                line=pair[1]
+            } else {
+                start=i
+                kind=0
+                value=0
+                if c==34 or digit(c)<10 or (c==46 and digit(next)<10) {
+                    if c==34 { pair=quoted(s,i+1,line); kind=3 }
+                    else { pair=decimal(s,i,line); kind=1 }
+                    value=pair[0]
+                    i=pair[1]
+                    text="#literal"
+                } else {
+                    if letter(c) {
+                        i=endName(s,i+1)
+                        text=cut(s,start,i)
+                        if text!="and" and text!="or" and text!="not" { kind=4 }
+                    } else {
+                        i=i+1
+                        text=chr(c)
+                        if next==61 and (c==33 or c==61 or c==60 or c==62) {
+                            text=text+"="
+                            i=i+1
+                        } else {
+                            if c==33 { text="not" }
+                            if c==38 and next==38 { text="and"; i=i+1 }
+                            if c==124 and next==124 { text="or"; i=i+1 }
+                        }
+                    }
+                }
+                put(tokens,[text,kind,value,line])
+            }
+        }
+    }
+}
+
+// Parser state: token stream, cursor, module, function, output kind, console.
+state=vec()
+put(state,0); put(state,0); put(state,""); put(state,false); put(state,0); put(state,false)
+symbols=vec()
+parameters=vec()
+imports=vec()
+ir=vec()
+literals=vec()
+values=vec()
+running=__io("run")
+fn token() { return get(get(state,0),get(state,1)) }
+fn peek() { return token()[0] }
+fn lineNo() { return token()[3] }
+fn advance() { set(state,1,get(state,1)+1) }
+fn take(t) {
+    if peek()!=t { return false }
+    advance()
+    return true
+}
+fn need(t) {
+    if not take(t) { error(lineNo(),"Ожидалось \""+t+"\"") }
+}
+fn identifier() {
+    t=peek()
+    if token()[1]!=4 or t=="true" or t=="false" or t=="if" or t=="else" or t=="fn" or t=="return" or t=="repeat" or t=="import" or t=="print" {
+        error(lineNo(),"Ожидалось имя")
+    }
+    advance()
+    return t
+}
+fn builtinName(t) {
+    if t=="input" or t=="num" or t=="append" or t=="len" { return true }
+    if get(state,4)==2 and t=="__io" { return true }
+    if get(state,4)!=1 { return false }
+    return t=="webview.file" or t=="webview.url" or t=="webview.html" or t=="webview.bind" or t=="webview.emit"
+}
+fn intern(t) {
+    id=__io("find",symbols,t)
+    if id>=0 { return id }
+    if t=="input" { set(state,5,true) }
+    put(parameters,false)
+    return put(symbols,t)
+}
+fn variable(t) {
+    scope=get(state,2)
+    if scope!="" and not builtinName(t) { return intern(scope+"."+t) }
+    return intern(t)
+}
+fn reference() {
+    name=peek()
+    id=variable(name)
+    advance()
+    if take(".") {
+        name=get(symbols,id)
+        if __io("find",imports,name)<0 { error(lineNo(),"Сначала добавьте import для пакета") }
+        at=lineNo()
+        qualified=name+"."+identifier()
+        id=intern(qualified)
+        if get(parameters,id)==false and not builtinName(qualified) { error(at,"Нет такой функции в пакете") }
+    }
+    return id
+}
+
+// Intermediate records contain operation, operand, symbol and line.
+// Numeric operations use the runtime ABI in src/abi.h.
+fn emit(op,arg,id,at) { return put(ir,[op,arg,id,at]) }
+fn patch(i) {
+    row=get(ir,i)
+    set(ir,i,[row[0],size(ir),row[2],row[3]])
+}
+fn literal(kind,value,at) {
+    if not running {
+        if kind==2 { put(values,value!=0) } else {
+            if kind==5 { put(values,__io("nil")) } else { put(values,value) }
+        }
+    }
+    if running {
+        if kind==2 { value=value!=0 }
+        if kind==5 { value=__io("nil") }
+        emit(0,put(values,value),0,at)
+        return
+    }
+    if kind==3 { data=word(size(value))+value }
+    else { data=__io("f64",value) }
+    emit(0,put(literals,word(kind)+data),0,at)
+}
+fn priority(op) {
+    if op=="or" { return 1 }
+    if op=="and" { return 2 }
+    if op=="==" or op=="!=" { return 3 }
+    if op=="<" or op=="<=" or op==">" or op==">=" { return 4 }
+    if op=="+" or op=="-" { return 5 }
+    if op=="*" or op=="/" { return 6 }
+    return 0
+}
+operators=["+","-","*","/","==","!=","<","<=",">",">="]
+fn binaryOp(op) {
+    i=0
+    repeat len(operators) {
+        if operators[i]==op { return 16+i }
+        i=i+1
+    }
+    error(lineNo(),"Неизвестный оператор")
+}
+fn arguments(end,depth) {
+    if take(end) { return 0 }
+    n=0
+    repeat size(get(state,0)) {
+        expression(1,depth+1)
+        n=n+1
+        if not take(",") { need(end); return n }
+    }
+}
+fn postfix(depth) {
+    repeat size(get(state,0)) {
+        at=lineNo()
+        if take("(") {
+            n=arguments(")",depth)
+            emit(6,n,0,at)
+        } else {
+            if not take("[") { return }
+            expression(1,depth+1)
+            need("]")
+            emit(5,0,0,at)
+        }
+    }
+}
+fn loadName(id,at) {
+    if peek()=="(" { return emit(2,id,0,at) }
+    return emit(1,id,0,at)
+}
+fn expression(minimum,depth) {
+    at=lineNo()
+    if depth>256 { error(at,"Слишком глубокая вложенность") }
+    t=token()
+    op=t[0]
+    if take("(") {
+        expression(1,depth+1)
+        need(")")
+    } else {
+        if take("-") or take("not") {
+            expression(7,depth+1)
+            if op=="-" { emit(15,0,0,at) } else { emit(10,0,0,at) }
+        } else {
+            if take("[") {
+                n=arguments("]",depth)
+                emit(4,n,0,at)
+            } else {
+                if take("#literal") { literal(t[1],t[2],at) }
+                else {
+                    if take("true") { literal(2,1,at) }
+                    else {
+                        if take("false") { literal(2,0,at) }
+                        else {
+                            if t[1]!=4 { error(at,"Ожидалось выражение") }
+                            loadName(reference(),at)
+                        }
+                    }
+                }
+            }
+        }
+    }
+    postfix(depth)
+    repeat size(get(state,0)) {
+        op=peek()
+        prec=priority(op)
+        if prec<minimum { return }
+        at=lineNo()
+        advance()
+        if op=="and" or op=="or" {
+            test=emit(op,0,0,at)
+            expression(prec+1,depth+1)
+            emit(9,0,0,at)
+            patch(test)
+        } else {
+            expression(prec+1,depth+1)
+            emit(binaryOp(op),0,0,at)
+        }
+    }
+}
+fn readParams() {
+    args=[]
+    if take(")") { return args }
+    repeat size(get(state,0)) {
+        param=variable(identifier())
+        k=0
+        repeat len(args) {
+            if args[k]==param { error(lineNo(),"Повтор параметра") }
+            k=k+1
+        }
+        args=append(args,param)
+        if not take(",") { need(")"); return args }
+    }
+}
+fn definition(at) {
+    id=variable(identifier())
+    if get(parameters,id)!=false or builtinName(get(symbols,id)) { error(at,"Функция уже определена") }
+    need("(")
+    args=readParams()
+    set(parameters,id,args)
+    skip=emit("jump",0,0,at)
+    emit("begin",0,id,at)
+    set(state,3,true)
+    program(1)
+    set(state,3,false)
+    literal(5,0,at)
+    emit(7,0,0,at)
+    emit("end",0,id,at)
+    patch(skip)
+}
+fn module(at) {
+    name=peek()
+    if token()[1]!=4 or size(name)>64 { error(at,"Ожидалось имя пакета") }
+    advance()
+    if __io("find",imports,name)>=0 { return }
+    s=__io("module",name,at)
+    put(imports,name)
+    if name=="webview" {
+        if s!="webview 1.0.0\n" { error(at,"Выполните mitq install webview") }
+        if get(state,4)==2 { error(at,"Нельзя подключить WebView к компилятору") }
+        set(state,4,1)
+        return
+    }
+    saved=get(state,0)
+    pos=get(state,1)
+    set(state,0,scan(s))
+    set(state,1,0)
+    set(state,2,name)
+    if peek()=="" { error(1,"Пустая библиотека") }
+    program(0)
+    set(state,0,saved)
+    set(state,1,pos)
+    set(state,2,"")
+}
+fn indices(base,at) {
+    chain=[base]
+    repeat size(get(state,0)) {
+        if not take("[") { return chain }
+        expression(1,1)
+        need("]")
+        chain=append(chain,emit(5,0,0,at))
+    }
+}
+fn statement(at) {
+    if token()[1]!=4 or peek()=="true" or peek()=="false" { error(at,"Ожидалось имя переменной") }
+    member=get(get(state,0),get(state,1)+1)[0]=="."
+    id=reference()
+    if member and peek()!="(" { error(at,"Функции пакета доступны только для вызова") }
+    base=loadName(id,at)
+    chain=indices(base,at)
+    if peek()=="(" {
+        postfix(0)
+        emit(8,0,0,at)
+    } else {
+        need("=")
+        k=0
+        repeat len(chain) { set(ir,chain[k],[26,0,0,at]); k=k+1 }
+        expression(1,0)
+        emit(3,len(chain)-1,id,at)
+    }
+}
+fn command(depth) {
+    at=lineNo()
+    if get(state,2)!="" and depth==0 and peek()!="fn" { error(at,"В библиотеке разрешены только объявления fn") }
+    if take("import") {
+        if depth!=0 { error(at,"import разрешён только на верхнем уровне") }
+        module(at)
+        return
+    }
+    if take("fn") {
+        if depth!=0 { error(at,"Объявите функцию вне блока") }
+        definition(at)
+        return
+    }
+    if take("return") {
+        if not get(state,3) { error(at,"return вне функции") }
+        if peek()=="}" or peek()==";" { literal(5,0,at) } else { expression(1,0) }
+        emit(7,0,0,at)
+        return
+    }
+    if take("print") {
+        set(state,5,true)
+        n=0
+        repeat size(get(state,0)) {
+            expression(1,0)
+            n=n+1
+            if not take(",") { emit(11,n,0,at); return }
+        }
+    }
+    if take("repeat") {
+        expression(1,0)
+        test=emit(13,0,0,at)
+        program(depth+1)
+        emit(14,test+1,0,at)
+        patch(test)
+        return
+    }
+    if take("if") {
+        expression(1,0)
+        test=emit(12,0,0,at)
+        program(depth+1)
+        if take("else") {
+            skip=emit("jump",0,0,at)
+            patch(test)
+            program(depth+1)
+            patch(skip)
+        } else { patch(test) }
+        return
+    }
+    statement(at)
+}
+fn program(depth) {
+    if depth>256 { error(lineNo(),"Слишком глубокая вложенность") }
+    if depth>0 { need("{") }
+    repeat size(get(state,0))+1 {
+        if peek()=="" or peek()=="}" {
+            if depth>0 { need("}") }
+            else { if peek()=="}" { error(lineNo(),"Лишняя скобка }") } }
+            return
+        }
+        command(depth)
+        take(";")
+    }
+}
+
+// Backends. target 0 = System V x64, 1 = Win64, 2 = AArch64.
+// Each call passes the native frame, a fixed slot, immediate and line.
+// Store carries the destination symbol in the high half of the immediate.
+entries=vec()
+fn interpretFunction(id,args,depth,at) {
+    params=get(parameters,id)
+    if params==false { return systemCall(get(symbols,id),args,at) }
+    if len(params)!=len(args) { error(at,"Неверное число аргументов") }
+    if depth>128 { error(at,"Превышена глубина вызовов") }
+    locals=vec()
+    __io("reserve",locals,size(symbols))
+    i=0
+    repeat len(params) {
+        set(locals,params[i],args[i])
+        i=i+1
+    }
+    result=executeBody(get(entries,id),locals,depth)
+    __io("release",locals)
+    return result
+}
+// Each local window has its own export table. Never look up arbitrary
+// names from a page in the program's global symbol table.
+exportNames=vec()
+exportIds=vec()
+fn webDispatch(name,args) {
+    index=__io("find",exportNames,name)
+    if index<0 { error(0,"Функция не зарегистрирована") }
+    return interpretFunction(get(exportIds,index),args,1,0)
+}
+fn bridgeCall(name,args,at) {
+    if len(args)!=2 or __io("type",args[0])!=3 or size(args[0])==0 or size(args[0])>64 or __io("locate",args[0],chr(0),0)>=0 {
+        error(at,"Ожидались имя (1–64 байта) и значение")
+    }
+    if name=="webview.emit" {
+        if not __io("callback") { error(at,"webview.emit доступен внутри вызова из JavaScript") }
+        return __io("window",name,args,at)
+    }
+    if __io("callback") or __io("type",args[1])!=6 {
+        error(at,"webview.bind ожидает функцию MITQ до открытия окна")
+    }
+    id=__io("callee",args[1],at)
+    if get(parameters,id)==false { error(at,"webview.bind ожидает функцию MITQ до открытия окна") }
+    if __io("find",exportNames,args[0])>=0 { error(at,"Имя уже зарегистрировано") }
+    if size(exportNames)>=128 { error(at,"Слишком много функций") }
+    put(exportNames,args[0])
+    put(exportIds,id)
+    return __io("bind",webDispatch)
+}
+fn systemCall(name,args,at) {
+    if name=="input" {
+        if __io("callback") { error(at,"input недоступен в обработчике") }
+        if len(args)>1 { error(at,"input принимает не более одного аргумента") }
+        if len(args)==1 { __io("write",args[0]) }
+        return __io("read",at)
+    }
+    if name=="len" or name=="append" or name=="num" {
+        n=1
+        if name=="append" { n=2 }
+        if len(args)!=n { error(at,"Неверное число аргументов") }
+        if name=="num" { return __io("number",args[0],at) }
+        if __io("type",args[0])!=4 { error(at,"Ожидался массив") }
+        if name=="len" { return len(args[0]) }
+        return __io("append",args[0],args[1],at)
+    }
+    if name=="webview.bind" or name=="webview.emit" {
+        return bridgeCall(name,args,at)
+    }
+    if __io("callback") { error(at,"Вложенные окна не поддерживаются") }
+    if len(args)==2 { args=[args[0],args[1],900,640] }
+    if len(args)!=4 { error(at,"webview: укажите заголовок, содержимое и при необходимости ширину и высоту") }
+    result=__io("window",name,args,at)
+    __io("clear",exportNames)
+    __io("clear",exportIds)
+    return result
+}
+fn executeBody(pc,locals,depth) {
+    stack=vec()
+    loops=vec()
+    sp=0
+    level=0
+    limit=size(ir)
+    repeat 9007199254740991 {
+        if pc>=limit { return __io("nil") }
+        row=__io("step",ir,pc)
+        pc=pc+1
+        op=row[0]
+        n=row[1]
+        at=row[3]
+        if op==0 {
+            __io("slot",stack,sp,__io("get",values,n))
+            sp=sp+1
+        }
+        if op==1 or op==2 {
+            __io("slot",stack,sp,__io("lookup",locals,n,at,op==2))
+            sp=sp+1
+        }
+        if op==3 {
+            sp=sp-n-1
+            __io("assign",locals,row[2],stack,sp,n,at)
+        }
+        if op==4 {
+            sp=sp-n
+            __io("slot",stack,sp,__io("items",stack,sp,n,at))
+            sp=sp+1
+        }
+        if op==5 {
+            sp=sp-1
+            __io("set",stack,sp-1,__io("index",__io("get",stack,sp-1),__io("get",stack,sp),at))
+        }
+        if op==6 {
+            sp=sp-n
+            id=__io("callee",get(stack,sp-1),at)
+            result=interpretFunction(id,__io("items",stack,sp,n,at),depth+1,at)
+            set(stack,sp-1,result)
+        }
+        if op==7 { return get(stack,sp-1) }
+        if op==8 { sp=sp-1 }
+        if op==9 or op==10 or op=="and" or op=="or" {
+            flag=get(stack,sp-1)
+            if __io("type",flag)!=2 { error(at,"Ожидалось true или false") }
+            if op==10 { set(stack,sp-1,not flag) }
+            if op=="and" or op=="or" {
+                if (op=="or")==flag { pc=n } else { sp=sp-1 }
+            }
+        }
+        if op==11 {
+            sp=sp-n
+            i=0
+            repeat n {
+                if i>0 { __io("write"," ") }
+                __io("write",get(stack,sp+i))
+                i=i+1
+            }
+            __io("write","\n")
+        }
+        if op=="jump" { pc=n }
+        if op==12 {
+            sp=sp-1
+            flag=get(stack,sp)
+            if __io("type",flag)!=2 { error(at,"Условие должно давать true или false") }
+            if not flag { pc=n }
+        }
+        if op==13 {
+            sp=sp-1
+            count=__io("count",get(stack,sp),at)
+            if count==0 { pc=n }
+            else { __io("slot",loops,level,count); level=level+1 }
+        }
+        if op==14 {
+            count=__io("get",loops,level-1)-1
+            if count==0 { level=level-1 }
+            else { __io("set",loops,level-1,count); pc=n }
+        }
+        if op==15 { set(stack,sp-1,-__io("numeric",get(stack,sp-1),at)) }
+        if op!="jump" and op!="and" and op!="or" and op>=16 and op<=25 {
+            sp=sp-1
+            __io("set",stack,sp-1,__io("binary",op,__io("get",stack,sp-1),__io("get",stack,sp),at))
+        }
+    }
+    error(0,"Instruction limit exceeded")
+}
+fn interpret() {
+    i=0
+    repeat size(symbols) {
+        params=get(parameters,i)
+        arity=0
+        if params!=false { arity=len(params) }
+        __io("symbol",get(symbols,i),params!=false,arity)
+        put(entries,0)
+        i=i+1
+    }
+    i=0
+    repeat size(ir) {
+        row=get(ir,i)
+        if row[0]=="begin" { set(entries,row[2],i+1) }
+        i=i+1
+    }
+    __io("web",get(state,4)==1)
+    globals=vec()
+    executeBody(0,globals,0)
+}
+
+source=__io("source")
+if size(source)>=3 and cut(source,0,3)=="\xef\xbb\xbf" { source=cut(source,3,size(source)) }
+marker="// @mitq-compiler"
+tool=false
+if not running and size(source)>=size(marker) and cut(source,0,size(marker))==marker {
+    endMarker=byte(source,size(marker))
+    tool=endMarker==10 or endMarker==13 or endMarker<0
+}
+os=2
+kernel=vec()
+put(kernel,"// Internal word-sized MITQ routines. Never addressable from a user module.\n")
+put(kernel,"// Process state (R15) is separate from the user globals starting at byte 4096.\n")
+put(kernel,"fn pages(n) {\n")
+put(kernel,"    if platform()==1 { return VirtualAlloc(0,n,12288,4,0,0,0,0) }\n")
+put(kernel,"    p=sys(9,0,n,3,34,-1,0)\n")
+put(kernel,"    if p<0 { return 0 }\n")
+put(kernel,"    return p\n")
+put(kernel,"}\n")
+put(kernel,"fn quit(status) {\n")
+put(kernel,"    if platform()==1 {\n")
+put(kernel,"        if base()!=0 and load(base()+40)!=0 { SetConsoleOutputCP(load(base()+40),0,0,0,0,0,0,0) }\n")
+put(kernel,"        ExitProcess(status,0,0,0,0,0,0,0)\n")
+put(kernel,"    }\n")
+put(kernel,"    sys(60,status,0,0,0,0,0)\n")
+put(kernel,"}\n")
+put(kernel,"fn init() {\n")
+put(kernel,"    setBase(pages(1048576))\n")
+put(kernel,"    if base()==0 { quit(2) }\n")
+put(kernel,"    if platform()==1 {\n")
+put(kernel,"        store(base()+16,GetStdHandle(-11,0,0,0,0,0,0,0))\n")
+put(kernel,"        store(base()+24,GetStdHandle(-10,0,0,0,0,0,0,0))\n")
+put(kernel,"        store(base()+32,GetStdHandle(-12,0,0,0,0,0,0,0))\n")
+put(kernel,"        store(base()+40,GetConsoleOutputCP(0,0,0,0,0,0,0,0))\n")
+put(kernel,"        SetConsoleOutputCP(65001,0,0,0,0,0,0,0)\n")
+put(kernel,"    } else {\n")
+put(kernel,"        store(base()+16,1)\n")
+put(kernel,"        store(base()+32,2)\n")
+put(kernel,"    }\n")
+put(kernel,"}\n")
+put(kernel,"fn alloc(n) {\n")
+put(kernel,"    if n<0 or n>1073741824 { quit(2) }\n")
+put(kernel,"    n=(n+7)/8*8\n")
+put(kernel,"    p=load(base())\n")
+put(kernel,"    if p==0 or p+n>load(base()+8) {\n")
+put(kernel,"        chunk=4194304\n")
+put(kernel,"        if n>chunk { chunk=n }\n")
+put(kernel,"        p=pages(chunk)\n")
+put(kernel,"        if p==0 { quit(2) }\n")
+put(kernel,"        store(base()+8,p+chunk)\n")
+put(kernel,"    }\n")
+put(kernel,"    store(base(),p+n)\n")
+put(kernel,"    return p\n")
+put(kernel,"}\n")
+put(kernel,"fn writeAll(h,s,n) {\n")
+put(kernel,"    repeat n {\n")
+put(kernel,"        if n==0 { return 0 }\n")
+put(kernel,"        if platform()==1 {\n")
+put(kernel,"            if WriteFile(h,s,n,base()+48,0,0,0,0)==0 { quit(3) }\n")
+put(kernel,"            count=load(base()+48)\n")
+put(kernel,"        } else { count=sys(1,h,s,n,0,0,0) }\n")
+put(kernel,"        if count<=0 { quit(3) }\n")
+put(kernel,"        s=s+count\n")
+put(kernel,"        n=n-count\n")
+put(kernel,"    }\n")
+put(kernel,"    return 0\n")
+put(kernel,"}\n")
+put(kernel,"fn fail(msg) {\n")
+put(kernel,"    writeAll(load(base()+32),msg+16,load(msg+8))\n")
+put(kernel,"    writeAll(load(base()+32),\"\\n\"+16,1)\n")
+put(kernel,"    quit(1)\n")
+put(kernel,"}\n")
+put(kernel,"fn check(v) {\n")
+put(kernel,"    if v==0 { fail(\"Неизвестная переменная\") }\n")
+put(kernel,"    return v\n")
+put(kernel,"}\n")
+put(kernel,"fn expect(v,kind) {\n")
+put(kernel,"    if load(check(v))!=kind {\n")
+put(kernel,"        if kind==1 { fail(\"Ожидалось число\") }\n")
+put(kernel,"        if kind==2 { fail(\"Ожидалось true или false\") }\n")
+put(kernel,"        if kind==4 { fail(\"Ожидался массив\") }\n")
+put(kernel,"        if kind==6 { fail(\"Значение нельзя вызвать как функцию\") }\n")
+put(kernel,"        fail(\"Unexpected value type\")\n")
+put(kernel,"    }\n")
+put(kernel,"    return load(v+8)\n")
+put(kernel,"}\n")
+put(kernel,"fn box(kind,x) {\n")
+put(kernel,"    v=alloc(16)\n")
+put(kernel,"    store(v,kind)\n")
+put(kernel,"    store(v+8,x)\n")
+put(kernel,"    return v\n")
+put(kernel,"}\n")
+put(kernel,"fn number(x) {\n")
+put(kernel,"    i=asInt(x)\n")
+put(kernel,"    if i>=0 and i<32768 and x==asFloat(i) {\n")
+put(kernel,"        addr=base()+524288+i*8\n")
+put(kernel,"        if load(addr)==0 { store(addr,box(1,x)) }\n")
+put(kernel,"        return load(addr)\n")
+put(kernel,"    }\n")
+put(kernel,"    return box(1,x)\n")
+put(kernel,"}\n")
+put(kernel,"fn integer(x) { return number(asFloat(x)) }\n")
+put(kernel,"fn value(x) { return asInt(expect(x,1)) }\n")
+put(kernel,"fn truth(x) {\n")
+put(kernel,"    addr=base()+64+x*8\n")
+put(kernel,"    if load(addr)==0 { store(addr,box(2,x)) }\n")
+put(kernel,"    return load(addr)\n")
+put(kernel,"}\n")
+put(kernel,"fn callable(v) {\n")
+put(kernel,"    if v==0 { fail(\"Неизвестная функция\") }\n")
+put(kernel,"    return v\n")
+put(kernel,"}\n")
+put(kernel,"fn branch(v) {\n")
+put(kernel,"    if load(v)!=2 { fail(\"Условие должно давать true или false\") }\n")
+put(kernel,"    return load(v+8)\n")
+put(kernel,"}\n")
+put(kernel,"fn boolean(v) { return expect(v,2) }\n")
+put(kernel,"fn unary(v,op) {\n")
+put(kernel,"    if op==10 { return truth(1-boolean(v)) }\n")
+put(kernel,"    return number(fpMul(expect(v,1),asFloat(-1)))\n")
+put(kernel,"}\n")
+put(kernel,"fn repeatCount(v) {\n")
+put(kernel,"    n=value(v)\n")
+put(kernel,"    if n<0 or not fpEq(asFloat(n),load(v+8)) { fail(\"Для repeat нужно целое неотрицательное число\") }\n")
+put(kernel,"    return n\n")
+put(kernel,"}\n")
+put(kernel,"fn text(n) {\n")
+put(kernel,"    s=alloc(n+17)\n")
+put(kernel,"    store(s,3)\n")
+put(kernel,"    store(s+8,n)\n")
+put(kernel,"    return s\n")
+put(kernel,"}\n")
+put(kernel,"fn slice(s,i,j) {\n")
+put(kernel,"    if i<0 or j<i or j>expect(s,3) { fail(\"Invalid string range\") }\n")
+put(kernel,"    v=text(j-i)\n")
+put(kernel,"    copy(v+16,s+16+i,j-i)\n")
+put(kernel,"    return v\n")
+put(kernel,"}\n")
+put(kernel,"fn same(a,b) {\n")
+put(kernel,"    if load(a+8)!=load(b+8) { return 0 }\n")
+put(kernel,"    return equalBytes(a+16,b+16,load(a+8))\n")
+put(kernel,"}\n")
+put(kernel,"fn eq(a,b) {\n")
+put(kernel,"    if a==b { return 1 }\n")
+put(kernel,"    if load(a)!=load(b) { return 0 }\n")
+put(kernel,"    if load(a)==3 { return same(a,b) }\n")
+put(kernel,"    if load(a)==1 { return fpEq(load(a+8),load(b+8)) }\n")
+put(kernel,"    if load(a)==2 or load(a)==5 { return load(a+8)==load(b+8) }\n")
+put(kernel,"    return 0\n")
+put(kernel,"}\n")
+put(kernel,"fn binary(a,b,op,line) {\n")
+put(kernel,"    if op==20 { return truth(eq(a,b)) }\n")
+put(kernel,"    if op==21 { return truth(1-eq(a,b)) }\n")
+put(kernel,"    if op==16 and load(a)==3 and load(b)==3 {\n")
+put(kernel,"        n=load(a+8)\n")
+put(kernel,"        m=load(b+8)\n")
+put(kernel,"        out=text(n+m)\n")
+put(kernel,"        copy(out+16,a+16,n)\n")
+put(kernel,"        copy(out+16+n,b+16,m)\n")
+put(kernel,"        return out\n")
+put(kernel,"    }\n")
+put(kernel,"    x=expect(a,1)\n")
+put(kernel,"    y=expect(b,1)\n")
+put(kernel,"    if op==16 { return number(fpAdd(x,y)) }\n")
+put(kernel,"    if op==17 { return number(fpSub(x,y)) }\n")
+put(kernel,"    if op==18 { return number(fpMul(x,y)) }\n")
+put(kernel,"    if op==19 {\n")
+put(kernel,"        if fpEq(y,0) {\n")
+put(kernel,"            store(base()+16,load(base()+32))\n")
+put(kernel,"            say(\"Строка \")\n")
+put(kernel,"            digits(line)\n")
+put(kernel,"            fail(\". Деление на ноль\")\n")
+put(kernel,"        }\n")
+put(kernel,"        return number(fpDiv(x,y))\n")
+put(kernel,"    }\n")
+put(kernel,"    if op==22 { return truth(fpLt(x,y)) }\n")
+put(kernel,"    if op==23 { return truth(1-fpLt(y,x)) }\n")
+put(kernel,"    if op==24 { return truth(fpLt(y,x)) }\n")
+put(kernel,"    return truth(1-fpLt(x,y))\n")
+put(kernel,"}\n")
+put(kernel,"fn array(n) {\n")
+put(kernel,"    a=alloc(16+8*n)\n")
+put(kernel,"    store(a,4)\n")
+put(kernel,"    store(a+8,n)\n")
+put(kernel,"    return a\n")
+put(kernel,"}\n")
+put(kernel,"fn arg(args,n,i) {\n")
+put(kernel,"    if i<0 or i>=n { fail(\"Неверное число аргументов\") }\n")
+put(kernel,"    return load(args+8*(n-1-i))\n")
+put(kernel,"}\n")
+put(kernel,"fn arrayOf(args,n) {\n")
+put(kernel,"    out=array(n)\n")
+put(kernel,"    i=0\n")
+put(kernel,"    repeat n {\n")
+put(kernel,"        store(out+16+8*i,arg(args,n,i))\n")
+put(kernel,"        i=i+1\n")
+put(kernel,"    }\n")
+put(kernel,"    return out\n")
+put(kernel,"}\n")
+put(kernel,"fn index(v,k) {\n")
+put(kernel,"    n=expect(v,4)\n")
+put(kernel,"    i=value(k)\n")
+put(kernel,"    if i<0 or i>=n or not fpEq(load(k+8),asFloat(i)) { fail(\"Индекс вне массива\") }\n")
+put(kernel,"    return 16+8*i\n")
+put(kernel,"}\n")
+put(kernel,"fn indexAt(v,k) { return load(v+index(v,k)) }\n")
+put(kernel,"fn change(v,args,n) {\n")
+put(kernel,"    if n==0 { return load(args) }\n")
+put(kernel,"    pos=index(v,load(args+8*n))\n")
+put(kernel,"    out=array(load(v+8))\n")
+put(kernel,"    copy(out+16,v+16,8*load(v+8))\n")
+put(kernel,"    store(out+pos,change(load(v+pos),args,n-1))\n")
+put(kernel,"    return out\n")
+put(kernel,"}\n")
+put(kernel,"fn extend(v,x) {\n")
+put(kernel,"    n=expect(v,4)\n")
+put(kernel,"    out=array(n+1)\n")
+put(kernel,"    copy(out+16,v+16,n*8)\n")
+put(kernel,"    store(out+16+n*8,x)\n")
+put(kernel,"    return out\n")
+put(kernel,"}\n")
+put(kernel,"fn say(s) { return writeAll(load(base()+16),s+16,load(s+8)) }\n")
+put(kernel,"fn digits(n) {\n")
+put(kernel,"    if n>=10 { digits(n/10) }\n")
+put(kernel,"    store8(base()+56,48+n-n/10*10)\n")
+put(kernel,"    writeAll(load(base()+16),base()+56,1)\n")
+put(kernel,"}\n")
+put(kernel,"// Decimal conversions use a little-endian decimal significand and a signed\n")
+put(kernel,"// decimal scale. A binary64 midpoint has fewer than 1100 significant digits.\n")
+put(kernel,"fn unit() { return 1048576*1048576*4096 }\n")
+put(kernel,"fn decimalDigits(dst,m,e) {\n")
+put(kernel,"    p=dst+16\n")
+put(kernel,"    n=0\n")
+put(kernel,"    repeat 20 {\n")
+put(kernel,"        if m>0 {\n")
+put(kernel,"            store8(p+n,m-m/10*10)\n")
+put(kernel,"            n=n+1\n")
+put(kernel,"            m=m/10\n")
+put(kernel,"        }\n")
+put(kernel,"    }\n")
+put(kernel,"    scale=0\n")
+put(kernel,"    factor=2\n")
+put(kernel,"    if e<0 { scale=e; e=-e; factor=5 }\n")
+put(kernel,"    repeat e {\n")
+put(kernel,"        k=0\n")
+put(kernel,"        carry=0\n")
+put(kernel,"        repeat n {\n")
+put(kernel,"            v=load8(p+k)*factor+carry\n")
+put(kernel,"            carry=v/10\n")
+put(kernel,"            store8(p+k,v-carry*10)\n")
+put(kernel,"            k=k+1\n")
+put(kernel,"        }\n")
+put(kernel,"        if carry { store8(p+n,carry); n=n+1 }\n")
+put(kernel,"    }\n")
+put(kernel,"    store(dst,n)\n")
+put(kernel,"    store(dst+8,scale)\n")
+put(kernel,"}\n")
+put(kernel,"fn compareDecimal(a,b) {\n")
+put(kernel,"    i=load(a)\n")
+put(kernel,"    j=load(b)\n")
+put(kernel,"    delta=i+load(a+8)-j-load(b+8)\n")
+put(kernel,"    if delta!=0 { return delta }\n")
+put(kernel,"    repeat i+j {\n")
+put(kernel,"        x=0\n")
+put(kernel,"        y=0\n")
+put(kernel,"        if i>0 { i=i-1; x=load8(a+16+i) }\n")
+put(kernel,"        if j>0 { j=j-1; y=load8(b+16+j) }\n")
+put(kernel,"        if x!=y { return x-y }\n")
+put(kernel,"    }\n")
+put(kernel,"    return 0\n")
+put(kernel,"}\n")
+put(kernel,"fn exponent(bits) {\n")
+put(kernel,"    e=bits/unit()\n")
+put(kernel,"    if e==0 { return -1074 }\n")
+put(kernel,"    return e-1075\n")
+put(kernel,"}\n")
+put(kernel,"fn mantissa(bits) {\n")
+put(kernel,"    e=bits/unit()\n")
+put(kernel,"    if e==0 { return bits }\n")
+put(kernel,"    return bits-(e-1)*unit()\n")
+put(kernel,"}\n")
+put(kernel,"fn midpoint(dest,bits) {\n")
+put(kernel,"    decimalDigits(dest,mantissa(bits)*2+1,exponent(bits)-1)\n")
+put(kernel,"}\n")
+put(kernel,"fn fractionText(x) {\n")
+put(kernel,"    // Round to the first precision whose result lies inside the exact\n")
+put(kernel,"    // round-to-nearest-even interval of x.\n")
+put(kernel,"    exact=base()+270000\n")
+put(kernel,"    low=exact+1200\n")
+put(kernel,"    high=low+1200\n")
+put(kernel,"    rounded=high+1200\n")
+put(kernel,"    decimalDigits(exact,mantissa(x),exponent(x))\n")
+put(kernel,"    midpoint(low,x-1)\n")
+put(kernel,"    midpoint(high,x)\n")
+put(kernel,"    odd=x-x/2*2\n")
+put(kernel,"    end=load(exact)\n")
+put(kernel,"    n=0\n")
+put(kernel,"    repeat 17 {\n")
+put(kernel,"        n=n+1\n")
+put(kernel,"        offset=end-n\n")
+put(kernel,"        if offset<0 { offset=0 }\n")
+put(kernel,"        copy(rounded+16,exact+16+offset,n)\n")
+put(kernel,"        exp=load(exact+8)+offset\n")
+put(kernel,"        carry=0\n")
+put(kernel,"        if offset>0 {\n")
+put(kernel,"            d=load8(exact+15+offset)\n")
+put(kernel,"            if d>5 { carry=1 }\n")
+put(kernel,"            if d==5 {\n")
+put(kernel,"                last=load8(rounded+16)\n")
+put(kernel,"                carry=last-last/2*2\n")
+put(kernel,"                k=0\n")
+put(kernel,"                repeat offset-1 {\n")
+put(kernel,"                    if load8(exact+16+k) { carry=1 }\n")
+put(kernel,"                    k=k+1\n")
+put(kernel,"                }\n")
+put(kernel,"            }\n")
+put(kernel,"        }\n")
+put(kernel,"        k=0\n")
+put(kernel,"        repeat n {\n")
+put(kernel,"            v=load8(rounded+16+k)+carry\n")
+put(kernel,"            carry=v/10\n")
+put(kernel,"            store8(rounded+16+k,v-carry*10)\n")
+put(kernel,"            k=k+1\n")
+put(kernel,"        }\n")
+put(kernel,"        if carry { store8(rounded+15+n,1); exp=exp+1 }\n")
+put(kernel,"        store(rounded,n)\n")
+put(kernel,"        store(rounded+8,exp)\n")
+put(kernel,"        if compareDecimal(rounded,low)>=odd and compareDecimal(high,rounded)>=odd {\n")
+put(kernel,"            e=exp+n-1\n")
+put(kernel,"            scientific=e>=6 or e< -4\n")
+put(kernel,"            point=e+1\n")
+put(kernel,"            if scientific { point=1 }\n")
+put(kernel,"            if point<=0 {\n")
+put(kernel,"                say(\"0.\")\n")
+put(kernel,"                repeat -point { say(\"0\") }\n")
+put(kernel,"            }\n")
+put(kernel,"            k=0\n")
+put(kernel,"            repeat n {\n")
+put(kernel,"                if point>0 and k==point { say(\".\") }\n")
+put(kernel,"                digits(load8(rounded+15+n-k))\n")
+put(kernel,"                k=k+1\n")
+put(kernel,"            }\n")
+put(kernel,"            if point>n { repeat point-n { say(\"0\") } }\n")
+put(kernel,"            if scientific {\n")
+put(kernel,"                if e<0 { say(\"e-\"); e=-e } else { say(\"e+\") }\n")
+put(kernel,"                if e<10 { say(\"0\") }\n")
+put(kernel,"                digits(e)\n")
+put(kernel,"            }\n")
+put(kernel,"            return 0\n")
+put(kernel,"        }\n")
+put(kernel,"    }\n")
+put(kernel,"    fail(\"Number conversion failed\")\n")
+put(kernel,"}\n")
+put(kernel,"fn printNumber(x) {\n")
+put(kernel,"    if x<0 { say(\"-\"); x=x+unit()*1024*2 }\n")
+put(kernel,"    if x>=unit()*2047 {\n")
+put(kernel,"        if x==unit()*2047 { say(\"Inf\") } else { say(\"NaN\") }\n")
+put(kernel,"        return 0\n")
+put(kernel,"    }\n")
+put(kernel,"    n=asInt(x)\n")
+put(kernel,"    if n>=0 and n<1000000 and asFloat(n)==x { digits(n) }\n")
+put(kernel,"    else { fractionText(x) }\n")
+put(kernel,"}\n")
+put(kernel,"fn display(v,depth) {\n")
+put(kernel,"    if depth>256 { fail(\"Слишком глубокий массив\") }\n")
+put(kernel,"    kind=load(v)\n")
+put(kernel,"    x=load(v+8)\n")
+put(kernel,"    if kind==1 { printNumber(x) }\n")
+put(kernel,"    if kind==2 { if x { say(\"true\") } else { say(\"false\") } }\n")
+put(kernel,"    if kind==3 { say(v) }\n")
+put(kernel,"    if kind==4 {\n")
+put(kernel,"        say(\"[\")\n")
+put(kernel,"        i=0\n")
+put(kernel,"        repeat x {\n")
+put(kernel,"            if i>0 { say(\", \") }\n")
+put(kernel,"            display(load(v+16+i*8),depth+1)\n")
+put(kernel,"            i=i+1\n")
+put(kernel,"        }\n")
+put(kernel,"        say(\"]\")\n")
+put(kernel,"    }\n")
+put(kernel,"    if kind==5 { say(\"nil\") }\n")
+put(kernel,"    if kind==6 { say(\"<fn \"); writeAll(load(base()+16),v+32,load(v+24)); say(\">\") }\n")
+put(kernel,"    return 0\n")
+put(kernel,"}\n")
+put(kernel,"fn printLine(args,n) {\n")
+put(kernel,"    i=0\n")
+put(kernel,"    repeat n {\n")
+put(kernel,"        if i>0 { say(\" \") }\n")
+put(kernel,"        display(arg(args,n,i),0)\n")
+put(kernel,"        i=i+1\n")
+put(kernel,"    }\n")
+put(kernel,"    say(\"\\n\")\n")
+put(kernel,"    return 0\n")
+put(kernel,"}\n")
+put(kernel,"fn whitespace(c) { return c==32 or (c>=9 and c<=13) }\n")
+put(kernel,"fn parse(s) {\n")
+put(kernel,"    length=expect(s,3)\n")
+put(kernel,"    p=s+16\n")
+put(kernel,"    end=p+length\n")
+put(kernel,"    repeat length {\n")
+put(kernel,"        if p<end and whitespace(load8(p)) { p=p+1 }\n")
+put(kernel,"        if end>p and whitespace(load8(end-1)) { end=end-1 }\n")
+put(kernel,"    }\n")
+put(kernel,"    neg=0\n")
+put(kernel,"    if load8(p)==45 { neg=1; p=p+1 } else { if load8(p)==43 { p=p+1 } }\n")
+put(kernel,"    radix=10\n")
+put(kernel,"    if p+2<=end and load8(p)==48 and (load8(p+1)==120 or load8(p+1)==88) { radix=16; p=p+2 }\n")
+put(kernel,"    dot=0\n")
+put(kernel,"    scale=0\n")
+put(kernel,"    seen=0\n")
+put(kernel,"    count=0\n")
+put(kernel,"    leading=0\n")
+put(kernel,"    buffer=base()+280000\n")
+put(kernel,"    sticky=0\n")
+put(kernel,"    repeat end-p+1 {\n")
+put(kernel,"        c=load8(p)\n")
+put(kernel,"        d=99\n")
+put(kernel,"        if c>=48 and c<=57 { d=c-48 }\n")
+put(kernel,"        if c>=65 and c<=70 { d=c-55 }\n")
+put(kernel,"        if c>=97 and c<=102 { d=c-87 }\n")
+put(kernel,"        if p<end and d<radix {\n")
+put(kernel,"            seen=1\n")
+put(kernel,"            if count or d {\n")
+put(kernel,"                if count<1100 { store8(buffer+count,d) } else { if d { sticky=1 } }\n")
+put(kernel,"                if count<15 { leading=leading*radix+d }\n")
+put(kernel,"                count=count+1\n")
+put(kernel,"            }\n")
+put(kernel,"            if dot { scale=scale-1 }\n")
+put(kernel,"            p=p+1\n")
+put(kernel,"        } else {\n")
+put(kernel,"            if p<end and c==46 and not dot { dot=1; p=p+1 }\n")
+put(kernel,"            else {\n")
+put(kernel,"                if not seen { fail(\"Некорректное число\") }\n")
+put(kernel,"                if radix==16 { scale=scale*4 }\n")
+put(kernel,"                if p<end and ((radix==16 and (c==112 or c==80)) or (radix==10 and (c==101 or c==69))) {\n")
+put(kernel,"                    p=p+1\n")
+put(kernel,"                    minus=load8(p)==45\n")
+put(kernel,"                    if minus or load8(p)==43 { p=p+1 }\n")
+put(kernel,"                    e=0\n")
+put(kernel,"                    if p>=end { fail(\"Некорректное число\") }\n")
+put(kernel,"                    repeat end-p {\n")
+put(kernel,"                        digit=load8(p)-48\n")
+put(kernel,"                        if digit<0 or digit>=10 { fail(\"Некорректное число\") }\n")
+put(kernel,"                        if e<100000000 { e=e*10+digit }\n")
+put(kernel,"                        p=p+1\n")
+put(kernel,"                    }\n")
+put(kernel,"                    if minus { scale=scale-e } else { scale=scale+e }\n")
+put(kernel,"                }\n")
+put(kernel,"                if p!=end { fail(\"Некорректное число\") }\n")
+put(kernel,"                if count==0 { x=0 } else {\n")
+put(kernel,"                    if radix==16 {\n")
+put(kernel,"                        if count>15 { scale=scale+4*(count-15) }\n")
+put(kernel,"                        x=asFloat(leading)\n")
+put(kernel,"                        if scale>1024 { fail(\"Некорректное число\") }\n")
+put(kernel,"                        if scale< -1200 { x=0; scale=0 }\n")
+put(kernel,"                        if scale>0 { repeat scale { x=fpMul(x,asFloat(2)) } }\n")
+put(kernel,"                        else { repeat -scale { x=fpDiv(x,asFloat(2)) } }\n")
+put(kernel,"                    } else { x=fromDecimal(buffer,leading,count,scale,sticky) }\n")
+put(kernel,"                }\n")
+put(kernel,"                if x>=2047*unit() { fail(\"Некорректное число\") }\n")
+put(kernel,"                if neg { x=fpMul(x,asFloat(-1)) }\n")
+put(kernel,"                return number(x)\n")
+put(kernel,"            }\n")
+put(kernel,"        }\n")
+put(kernel,"    }\n")
+put(kernel,"    fail(\"Некорректное число\")\n")
+put(kernel,"}\n")
+put(kernel,"fn fromDecimal(buffer,leading,count,scale,sticky) {\n")
+put(kernel,"    if count+scale>309 { fail(\"Некорректное число\") }\n")
+put(kernel,"    if count+scale< -323 { return 0 }\n")
+put(kernel,"    power=scale\n")
+put(kernel,"    if count>15 { power=power+count-15 }\n")
+put(kernel,"    x=asFloat(leading)\n")
+put(kernel,"    if power>=-22 and power<=22 {\n")
+put(kernel,"        factor=asFloat(1)\n")
+put(kernel,"        if power>=0 {\n")
+put(kernel,"            repeat power { factor=fpMul(factor,asFloat(10)) }\n")
+put(kernel,"            x=fpMul(x,factor)\n")
+put(kernel,"        } else {\n")
+put(kernel,"            repeat -power { factor=fpMul(factor,asFloat(10)) }\n")
+put(kernel,"            x=fpDiv(x,factor)\n")
+put(kernel,"        }\n")
+put(kernel,"        if count<=15 { return x }\n")
+put(kernel,"    } else {\n")
+put(kernel,"        if power>0 { repeat power { x=fpMul(x,asFloat(10)) } }\n")
+put(kernel,"        else { repeat -power { x=fpDiv(x,asFloat(10)) } }\n")
+put(kernel,"    }\n")
+put(kernel,"    exact=buffer+1200\n")
+put(kernel,"    bound=exact+1200\n")
+put(kernel,"    if count>1100 { scale=scale+count-1100; count=1100 }\n")
+put(kernel,"    i=0\n")
+put(kernel,"    repeat count { store8(exact+16+i,load8(buffer+count-1-i)); i=i+1 }\n")
+put(kernel,"    store(exact,count)\n")
+put(kernel,"    store(exact+8,scale)\n")
+put(kernel,"    if x>=2047*unit() { x=2047*unit()-1 }\n")
+put(kernel,"    // The initial approximation uses 15 significant digits. Bisect the\n")
+put(kernel,"    // neighboring representable values to avoid double rounding.\n")
+put(kernel,"    lo=x-2048\n")
+put(kernel,"    hi=x+2048\n")
+put(kernel,"    if lo<0 { lo=0 }\n")
+put(kernel,"    if hi>2047*unit() { hi=2047*unit() }\n")
+put(kernel,"    repeat 14 {\n")
+put(kernel,"        if lo==hi { return lo }\n")
+put(kernel,"        mid=lo+(hi-lo)/2\n")
+put(kernel,"        midpoint(bound,mid)\n")
+put(kernel,"        delta=compareDecimal(exact,bound)\n")
+put(kernel,"        if delta>0 or (delta==0 and (sticky or mid-mid/2*2==1)) { lo=mid+1 }\n")
+put(kernel,"        else { hi=mid }\n")
+put(kernel,"    }\n")
+put(kernel,"    return lo\n")
+put(kernel,"}\n")
+put(kernel,"fn readSome(h,p,n) {\n")
+put(kernel,"    if platform()==1 {\n")
+put(kernel,"        if ReadFile(h,p,n,base()+48,0,0,0,0)==0 {\n")
+put(kernel,"            if GetLastError(0,0,0,0,0,0,0,0)==109 { return 0 }\n")
+put(kernel,"            fail(\"Read failed\")\n")
+put(kernel,"        }\n")
+put(kernel,"        return load(base()+48)\n")
+put(kernel,"    }\n")
+put(kernel,"    count=sys(0,h,p,n,0,0,0)\n")
+put(kernel,"    if count<0 { fail(\"Read failed\") }\n")
+put(kernel,"    return count\n")
+put(kernel,"}\n")
+put(kernel,"fn pathChar(path) {\n")
+put(kernel,"    if platform()==1 { return load8(path)+256*load8(path+1) }\n")
+put(kernel,"    return load8(path)\n")
+put(kernel,"}\n")
+put(kernel,"fn consoleLine(h) {\n")
+put(kernel,"    cap=1024\n")
+put(kernel,"    buf=alloc(2*cap)\n")
+put(kernel,"    n=0\n")
+put(kernel,"    repeat 524288 {\n")
+put(kernel,"        if ReadConsoleW(h,buf+2*n,cap-n,base()+48,0,0,0,0)==0 { fail(\"Ошибка ввода\") }\n")
+put(kernel,"        got=load(base()+48)\n")
+put(kernel,"        n=n+got\n")
+put(kernel,"        if got==0 or pathChar(buf+2*n-2)==10 {\n")
+put(kernel,"            if n>0 and pathChar(buf+2*n-2)==10 { n=n-1 }\n")
+put(kernel,"            if n>0 and pathChar(buf+2*n-2)==13 { n=n-1 }\n")
+put(kernel,"            if n==0 { return text(0) }\n")
+put(kernel,"            bytes=WideCharToMultiByte(65001,0,buf,n,0,0,0,0)\n")
+put(kernel,"            if bytes==0 { fail(\"Invalid console input\") }\n")
+put(kernel,"            result=text(bytes)\n")
+put(kernel,"            if WideCharToMultiByte(65001,0,buf,n,result+16,bytes,0,0)!=bytes { fail(\"Invalid console input\") }\n")
+put(kernel,"            return result\n")
+put(kernel,"        }\n")
+put(kernel,"        if n==cap {\n")
+put(kernel,"            cap=cap*2\n")
+put(kernel,"            larger=alloc(2*cap)\n")
+put(kernel,"            copy(larger,buf,n*2)\n")
+put(kernel,"            buf=larger\n")
+put(kernel,"        }\n")
+put(kernel,"    }\n")
+put(kernel,"    fail(\"Input too long\")\n")
+put(kernel,"}\n")
+put(kernel,"fn readText(h,line) {\n")
+put(kernel,"    if line and platform()==1 and GetConsoleMode(h,base()+56,0,0,0,0,0,0) { return consoleLine(h) }\n")
+put(kernel,"    cap=4096\n")
+put(kernel,"    out=text(cap)\n")
+put(kernel,"    i=0\n")
+put(kernel,"    repeat 536870912 {\n")
+put(kernel,"        if i==cap {\n")
+put(kernel,"            cap=cap*2\n")
+put(kernel,"            grown=text(cap)\n")
+put(kernel,"            copy(grown+16,out+16,i)\n")
+put(kernel,"            out=grown\n")
+put(kernel,"        }\n")
+put(kernel,"        if line {\n")
+put(kernel,"            pos=load(base()+80)\n")
+put(kernel,"            if pos==load(base()+88) {\n")
+put(kernel,"                count=readSome(h,base()+1024,2048)\n")
+put(kernel,"                store(base()+88,count)\n")
+put(kernel,"                store(base()+80,0)\n")
+put(kernel,"                pos=0\n")
+put(kernel,"                if count==0 { store(out+8,i); return out }\n")
+put(kernel,"            }\n")
+put(kernel,"            c=load8(base()+1024+pos)\n")
+put(kernel,"            store(base()+80,pos+1)\n")
+put(kernel,"            if c==10 {\n")
+put(kernel,"                if i>0 and load8(out+15+i)==13 { i=i-1; store8(out+16+i,0) }\n")
+put(kernel,"                store(out+8,i)\n")
+put(kernel,"                return out\n")
+put(kernel,"            }\n")
+put(kernel,"            store8(out+16+i,c)\n")
+put(kernel,"            i=i+1\n")
+put(kernel,"        } else {\n")
+put(kernel,"            count=readSome(h,out+16+i,cap-i)\n")
+put(kernel,"            if count==0 { store(out+8,i); return out }\n")
+put(kernel,"            i=i+count\n")
+put(kernel,"        }\n")
+put(kernel,"    }\n")
+put(kernel,"    fail(\"File too large\")\n")
+put(kernel,"}\n")
+if tool {
+put(kernel,"fn pathArg(wanted) {\n")
+put(kernel,"    if platform()==0 {\n")
+put(kernel,"        if load(initial())<=wanted { return 0 }\n")
+put(kernel,"        return load(initial()+8+8*wanted)\n")
+put(kernel,"    }\n")
+put(kernel,"    p=GetCommandLineW(0,0,0,0,0,0,0,0)\n")
+put(kernel,"    current=0\n")
+put(kernel,"    inside=0\n")
+put(kernel,"    start=0\n")
+put(kernel,"    dest=alloc(65536)\n")
+put(kernel,"    used=0\n")
+put(kernel,"    repeat 32768 {\n")
+put(kernel,"        c=load8(p)+256*load8(p+1)\n")
+put(kernel,"        if c==0 or (not inside and (c==32 or c==9)) {\n")
+put(kernel,"            if start {\n")
+put(kernel,"                if current==wanted { return dest }\n")
+put(kernel,"                current=current+1\n")
+put(kernel,"                start=0\n")
+put(kernel,"            }\n")
+put(kernel,"            if c==0 { return 0 }\n")
+put(kernel,"        } else {\n")
+put(kernel,"            start=1\n")
+put(kernel,"            if c==34 { inside=1-inside }\n")
+put(kernel,"            else {\n")
+put(kernel,"                if current==wanted { copy(dest+used,p,2); used=used+2 }\n")
+put(kernel,"            }\n")
+put(kernel,"        }\n")
+put(kernel,"        p=p+2\n")
+put(kernel,"    }\n")
+put(kernel,"    fail(\"Path too long\")\n")
+put(kernel,"}\n")
+put(kernel,"fn closeFile(h) {\n")
+put(kernel,"    if platform()==1 { CloseHandle(h,0,0,0,0,0,0,0) }\n")
+put(kernel,"    else { sys(3,h,0,0,0,0,0) }\n")
+put(kernel,"}\n")
+put(kernel,"fn pathMatches(path,s) {\n")
+put(kernel,"    if path==0 { return 0 }\n")
+put(kernel,"    k=0\n")
+put(kernel,"    repeat load(s+8) {\n")
+put(kernel,"        if pathChar(path)!=load8(s+16+k) { return 0 }\n")
+put(kernel,"        path=path+1+platform()\n")
+put(kernel,"        k=k+1\n")
+put(kernel,"    }\n")
+put(kernel,"    return pathChar(path)==0\n")
+put(kernel,"}\n")
+put(kernel,"fn appendPath(dest,s) {\n")
+put(kernel,"    i=0\n")
+put(kernel,"    repeat load(s+8) {\n")
+put(kernel,"        store8(dest,load8(s+16+i))\n")
+put(kernel,"        if platform()==1 { store8(dest+1,0) }\n")
+put(kernel,"        dest=dest+1+platform()\n")
+put(kernel,"        i=i+1\n")
+put(kernel,"    }\n")
+put(kernel,"    store8(dest,0)\n")
+put(kernel,"    if platform()==1 { store8(dest+1,0) }\n")
+put(kernel,"    return dest\n")
+put(kernel,"}\n")
+put(kernel,"fn configure() {\n")
+put(kernel,"    cmd=pathArg(1)\n")
+put(kernel,"    if cmd==0 or pathMatches(cmd,\"--help\") {\n")
+put(kernel,"        say(\"mitq-native file.mtq | mitq-native - | mitq-native build file.mtq [-o output]\\n\")\n")
+put(kernel,"        quit(0)\n")
+put(kernel,"    }\n")
+put(kernel,"    building=pathMatches(cmd,\"build\")\n")
+put(kernel,"    if building {\n")
+put(kernel,"        cmd=pathArg(2)\n")
+put(kernel,"        opt=pathArg(3)\n")
+put(kernel,"        if cmd==0 or (opt!=0 and not pathMatches(opt,\"-o\")) or pathArg(5)!=0 { fail(\"Usage: mitq-native build file.mtq [-o output]\") }\n")
+put(kernel,"    } else {\n")
+put(kernel,"        if pathArg(2)!=0 { fail(\"Expected a single script path\") }\n")
+put(kernel,"    }\n")
+put(kernel,"    store(base()+104,cmd)\n")
+put(kernel,"    stride=platform()+1\n")
+put(kernel,"    p=cmd\n")
+put(kernel,"    folder=0\n")
+put(kernel,"    repeat 32768 {\n")
+put(kernel,"        c=pathChar(p)\n")
+put(kernel,"        if c==0 {\n")
+put(kernel,"            store(base()+112,folder)\n")
+put(kernel,"            if building {\n")
+put(kernel,"                if p-cmd<5*stride or not pathMatches(p-4*stride,\".mtq\") { fail(\"Expected .mtq file\") }\n")
+put(kernel,"                if opt==0 {\n")
+put(kernel,"                    out=alloc(p-cmd+16)\n")
+put(kernel,"                    copy(out,cmd,p-cmd-4*stride)\n")
+put(kernel,"                    if platform()==1 { appendPath(p-cmd-4*stride+out,\".exe\") }\n")
+put(kernel,"                } else {\n")
+put(kernel,"                    out=pathArg(4)\n")
+put(kernel,"                    if out==0 or pathChar(out)==0 { fail(\"Missing output path\") }\n")
+put(kernel,"                    if platform()==1 {\n")
+put(kernel,"                        end=out\n")
+put(kernel,"                        repeat 32768 { if pathChar(end)!=0 { end=end+2 } }\n")
+put(kernel,"                        if end-out<8 or not (pathMatches(end-8,\".exe\") or pathMatches(end-8,\".EXE\")) {\n")
+put(kernel,"                            dest=alloc(end-out+16)\n")
+put(kernel,"                            copy(dest,out,end-out)\n")
+put(kernel,"                            appendPath(dest+end-out,\".exe\")\n")
+put(kernel,"                            out=dest\n")
+put(kernel,"                        }\n")
+put(kernel,"                    }\n")
+put(kernel,"                }\n")
+put(kernel,"                store(base()+120,out)\n")
+put(kernel,"            }\n")
+put(kernel,"            return truth(not building)\n")
+put(kernel,"        }\n")
+put(kernel,"        p=p+stride\n")
+put(kernel,"        if c==47 or (platform()==1 and c==92) { folder=p-cmd }\n")
+put(kernel,"    }\n")
+put(kernel,"    fail(\"Path too long\")\n")
+put(kernel,"}\n")
+put(kernel,"fn environment(name) {\n")
+put(kernel,"    if platform()==1 {\n")
+put(kernel,"        key=alloc(64)\n")
+put(kernel,"        appendPath(key,name)\n")
+put(kernel,"        path=alloc(65536)\n")
+put(kernel,"        n=GetEnvironmentVariableW(key,path,32768,0,0,0,0,0)\n")
+put(kernel,"        if n>0 and n<32768 { return path }\n")
+put(kernel,"    } else {\n")
+put(kernel,"        entry=initial()+16+load(initial())*8\n")
+put(kernel,"        n=load(name+8)\n")
+put(kernel,"        repeat 65536 {\n")
+put(kernel,"            path=load(entry)\n")
+put(kernel,"            if path==0 { return 0 }\n")
+put(kernel,"            i=0\n")
+put(kernel,"            repeat n {\n")
+put(kernel,"                if load8(path+i)!=0 and load8(path+i)==load8(name+16+i) { i=i+1 }\n")
+put(kernel,"            }\n")
+put(kernel,"            if i==n and load8(path+i)==61 and load8(path+i+1)!=0 { return path+i+1 }\n")
+put(kernel,"            entry=entry+8\n")
+put(kernel,"        }\n")
+put(kernel,"    }\n")
+put(kernel,"    return 0\n")
+put(kernel,"}\n")
+put(kernel,"fn moduleHome(name) {\n")
+put(kernel,"    path=environment(\"MITQ_HOME\")\n")
+put(kernel,"    suffix=\"/\"\n")
+put(kernel,"    if path==0 {\n")
+put(kernel,"        if platform()==1 { path=environment(\"USERPROFILE\") }\n")
+put(kernel,"        else { path=environment(\"HOME\") }\n")
+put(kernel,"        suffix=\"/.mitq/\"\n")
+put(kernel,"    }\n")
+put(kernel,"    if path==0 { fail(\"Set MITQ_HOME\") }\n")
+put(kernel,"    dir=alloc(66000)\n")
+put(kernel,"    i=0\n")
+put(kernel,"    repeat 32768 {\n")
+put(kernel,"        if pathChar(path+i)==0 {\n")
+put(kernel,"            copy(dir,path,i)\n")
+put(kernel,"            appendPath(appendPath(appendPath(dir+i,suffix),name),\".mtq\")\n")
+put(kernel,"            return dir\n")
+put(kernel,"        }\n")
+put(kernel,"        i=i+platform()+1\n")
+put(kernel,"    }\n")
+put(kernel,"    fail(\"Module path too long\")\n")
+put(kernel,"}\n")
+put(kernel,"fn moduleFile(path) {\n")
+put(kernel,"    h=openFile(path)\n")
+put(kernel,"    if h<0 { return 0 }\n")
+put(kernel,"    result=readText(h,0)\n")
+put(kernel,"    closeFile(h)\n")
+put(kernel,"    if load(result+8)>1048576 { fail(\"Module exceeds 1 MiB\") }\n")
+put(kernel,"    return result\n")
+put(kernel,"}\n")
+put(kernel,"fn readModule(name) {\n")
+put(kernel,"    n=expect(name,3)\n")
+put(kernel,"    if n==0 or n>64 { fail(\"Invalid module name\") }\n")
+put(kernel,"    if same(name,\"webview\") { fail(\"WebView requires the platform edition of MITQ\") }\n")
+put(kernel,"    i=0\n")
+put(kernel,"    repeat n {\n")
+put(kernel,"        c=load8(name+16+i)\n")
+put(kernel,"        if not (c==95 or (c>=97 and c<=122) or (i>0 and c>=48 and c<=57)) { fail(\"Invalid module name\") }\n")
+put(kernel,"        i=i+1\n")
+put(kernel,"    }\n")
+put(kernel,"    length=load(base()+112)\n")
+put(kernel,"    path=alloc(length+160)\n")
+put(kernel,"    copy(path,load(base()+104),length)\n")
+put(kernel,"    appendPath(appendPath(path+length,name),\".mtq\")\n")
+put(kernel,"    result=moduleFile(path)\n")
+put(kernel,"    if result!=0 { return result }\n")
+put(kernel,"    dest=moduleHome(name)\n")
+put(kernel,"    result=moduleFile(dest)\n")
+put(kernel,"    if result==0 { fail(\"Модуль не установлен\") }\n")
+put(kernel,"    return result\n")
+put(kernel,"}\n")
+put(kernel,"fn openFile(path) {\n")
+put(kernel,"    if platform()==1 {\n")
+put(kernel,"        h=CreateFileW(path,-2147483648,1,0,3,128,0,0)\n")
+put(kernel,"    } else { h=sys(2,path,0,0,0,0,0) }\n")
+put(kernel,"    return h\n")
+put(kernel,"}\n")
+put(kernel,"fn readFile(path) {\n")
+put(kernel,"    h=openFile(path)\n")
+put(kernel,"    if h<0 { fail(\"Cannot open source\") }\n")
+put(kernel,"    out=readText(h,0)\n")
+put(kernel,"    closeFile(h)\n")
+put(kernel,"    return out\n")
+put(kernel,"}\n")
+put(kernel,"fn publishFile(image) {\n")
+put(kernel,"    path=load(base()+120)\n")
+put(kernel,"    if path==0 { fail(\"Missing destination\") }\n")
+put(kernel,"    if platform()==1 {\n")
+put(kernel,"        h=CreateFileW(path,1073741824,0,0,1,128,0,0)\n")
+put(kernel,"    } else { h=sys(2,path,193,493,0,0,0) }\n")
+put(kernel,"    if h<0 { fail(\"Cannot create output file\") }\n")
+put(kernel,"    writeAll(h,image+16,expect(image,3))\n")
+put(kernel,"    closeFile(h)\n")
+put(kernel,"}\n")
+put(kernel,"// Growable compiler buffers are distinct from immutable user arrays.\n")
+put(kernel,"fn vecAdd(v,x) {\n")
+put(kernel,"    n=expect(v,7)\n")
+put(kernel,"    if n==load(v+16) {\n")
+put(kernel,"        cap=16+n*2\n")
+put(kernel,"        p=alloc(cap*8)\n")
+put(kernel,"        if n { copy(p,load(v+24),n*8) }\n")
+put(kernel,"        store(v+16,cap)\n")
+put(kernel,"        store(v+24,p)\n")
+put(kernel,"    }\n")
+put(kernel,"    store(load(v+24)+n*8,x)\n")
+put(kernel,"    store(v+8,n+1)\n")
+put(kernel,"    return integer(n)\n")
+put(kernel,"}\n")
+put(kernel,"// Interpreter frames are vectors, distinct from the native stack frames.\n")
+put(kernel,"// The global table holds unbound names as null and callable names as IDs.\n")
+put(kernel,"fn symbol(name,user) {\n")
+put(kernel,"    n=expect(name,3)\n")
+put(kernel,"    addr=base()+128\n")
+put(kernel,"    count=load(addr)\n")
+put(kernel,"    if count>=16384 { fail(\"Too many symbols\") }\n")
+put(kernel,"    if user or same(name,\"num\") or same(name,\"len\") or same(name,\"input\") or same(name,\"append\") {\n")
+put(kernel,"        v=alloc(32+n)\n")
+put(kernel,"        store(v,6)\n")
+put(kernel,"        store(v+8,-1)\n")
+put(kernel,"        store(v+16,count)\n")
+put(kernel,"        store(v+24,n)\n")
+put(kernel,"        copy(v+32,name+16,n)\n")
+put(kernel,"        store(base()+300000+count*8,v)\n")
+put(kernel,"    }\n")
+put(kernel,"    store(addr,count+1)\n")
+put(kernel,"}\n")
+put(kernel,"fn varAddress(v,id) {\n")
+put(kernel,"    n=expect(v,7)\n")
+put(kernel,"    if id<0 or id>=load(base()+128) { fail(\"Unknown name\") }\n")
+put(kernel,"    if n==0 { return base()+300000+8*id }\n")
+put(kernel,"    if id>=n { fail(\"Invalid frame\") }\n")
+put(kernel,"    return load(v+24)+8*id\n")
+put(kernel,"}\n")
+put(kernel,"fn at(v,id) {\n")
+put(kernel,"    if id<0 or id>=expect(v,7) { fail(\"Invalid buffer index\") }\n")
+put(kernel,"    return load(v+24)+8*id\n")
+put(kernel,"}\n")
+put(kernel,"fn vmHost(name,args,n,a,b) {\n")
+put(kernel,"    if same(name,\"symbol\") { symbol(a,boolean(b)); return box(5,0) }\n")
+put(kernel,"    if same(name,\"reserve\") {\n")
+put(kernel,"        count=value(b)\n")
+put(kernel,"        if count!=load(base()+128) or expect(a,7)!=0 { fail(\"Invalid local frame\") }\n")
+put(kernel,"        store(a+8,count)\n")
+put(kernel,"        store(a+16,count)\n")
+put(kernel,"        store(a+24,alloc(count*8))\n")
+put(kernel,"        return box(5,0)\n")
+put(kernel,"    }\n")
+put(kernel,"    if same(name,\"step\") { return load(at(a,value(b))) }\n")
+put(kernel,"    if same(name,\"lookup\") {\n")
+put(kernel,"        id=value(b)\n")
+put(kernel,"        v=load(varAddress(a,id))\n")
+put(kernel,"        if v==0 { v=load(base()+300000+8*id) }\n")
+put(kernel,"        if boolean(arg(args,n,4)) { return callable(v) }\n")
+put(kernel,"        return check(v)\n")
+put(kernel,"    }\n")
+put(kernel,"    if same(name,\"callee\") {\n")
+put(kernel,"        if expect(a,6)!=-1 { fail(\"Unknown function\") }\n")
+put(kernel,"        return integer(load(a+16))\n")
+put(kernel,"    }\n")
+put(kernel,"    if same(name,\"assign\") {\n")
+put(kernel,"        id=value(b)\n")
+put(kernel,"        dest=varAddress(a,id)\n")
+put(kernel,"        stack=arg(args,n,3)\n")
+put(kernel,"        i=value(arg(args,n,4))\n")
+put(kernel,"        count=value(arg(args,n,5))\n")
+put(kernel,"        if i<0 or count<0 or count>256 or i+count>=expect(stack,7) { fail(\"Invalid assignment\") }\n")
+put(kernel,"        v=load(at(stack,i+count))\n")
+put(kernel,"        if count>0 {\n")
+put(kernel,"            old=load(dest)\n")
+put(kernel,"            if old==0 { old=load(base()+300000+8*id) }\n")
+put(kernel,"            keys=alloc((count+1)*8)\n")
+put(kernel,"            j=0\n")
+put(kernel,"            repeat count+1 {\n")
+put(kernel,"                store(keys+8*j,load(at(stack,i+count-j)))\n")
+put(kernel,"                j=j+1\n")
+put(kernel,"            }\n")
+put(kernel,"            v=change(old,keys,count)\n")
+put(kernel,"        }\n")
+put(kernel,"        store(dest,v)\n")
+put(kernel,"        return box(5,0)\n")
+put(kernel,"    }\n")
+put(kernel,"    if same(name,\"items\") {\n")
+put(kernel,"        i=value(b)\n")
+put(kernel,"        count=value(arg(args,n,3))\n")
+put(kernel,"        if i<0 or count<0 or i>expect(a,7)-count { fail(\"Invalid slice\") }\n")
+put(kernel,"        out=array(count)\n")
+put(kernel,"        if count>0 { copy(out+16,at(a,i),count*8) }\n")
+put(kernel,"        return out\n")
+put(kernel,"    }\n")
+put(kernel,"    if same(name,\"binary\") { return binary(b,arg(args,n,3),value(a),value(arg(args,n,4))) }\n")
+put(kernel,"    if same(name,\"index\") { return indexAt(a,b) }\n")
+put(kernel,"    if same(name,\"count\") { return integer(repeatCount(a)) }\n")
+put(kernel,"    if same(name,\"numeric\") { expect(a,1); return a }\n")
+put(kernel,"    if same(name,\"append\") { return extend(a,b) }\n")
+put(kernel,"    if same(name,\"number\") { if load(a)==1 { return a }; return parse(a) }\n")
+put(kernel,"    fail(\"Unsupported compiler operation\")\n")
+put(kernel,"}\n")
+put(kernel,"fn host(args,n) {\n")
+put(kernel,"    name=arg(args,n,0)\n")
+put(kernel,"    expect(name,3)\n")
+put(kernel,"    if n==1 {\n")
+put(kernel,"        if same(name,\"source\") {\n")
+put(kernel,"            path=load(base()+104)\n")
+put(kernel,"            if path==0 { fail(\"Missing source file\") }\n")
+put(kernel,"            if pathMatches(path,\"-\") { return readText(load(base()+24),0) }\n")
+put(kernel,"            return readFile(path)\n")
+put(kernel,"        }\n")
+put(kernel,"        if same(name,\"callback\") { return truth(0) }\n")
+put(kernel,"        if same(name,\"nil\") { return box(5,0) }\n")
+put(kernel,"        if same(name,\"run\") { return configure() }\n")
+put(kernel,"        if same(name,\"vector\") {\n")
+put(kernel,"            v=alloc(32)\n")
+put(kernel,"            store(v,7)\n")
+put(kernel,"            return v\n")
+put(kernel,"        }\n")
+put(kernel,"        fail(\"Unsupported compiler operation\")\n")
+put(kernel,"    }\n")
+put(kernel,"    a=arg(args,n,1)\n")
+put(kernel,"    if n==2 {\n")
+put(kernel,"        if same(name,\"release\") { return box(5,0) }\n")
+put(kernel,"        if same(name,\"web\") { return box(5,0) }\n")
+put(kernel,"        if same(name,\"read\") { return readText(load(base()+24),1) }\n")
+put(kernel,"        if same(name,\"write\") { display(a,0); return box(5,0) }\n")
+put(kernel,"        if same(name,\"size\") { return integer(load(check(a)+8)) }\n")
+put(kernel,"        if same(name,\"type\") { return integer(load(a)) }\n")
+put(kernel,"        if same(name,\"floor\") {\n")
+put(kernel,"            i=value(a)\n")
+put(kernel,"            if fpLt(load(a+8),asFloat(i)) { i=i-1 }\n")
+put(kernel,"            return integer(i)\n")
+put(kernel,"        }\n")
+put(kernel,"        if same(name,\"chr\") { v=text(1); store8(v+16,value(a)); return v }\n")
+put(kernel,"        if same(name,\"u32\") { v=text(4); store32(v+16,value(a)); return v }\n")
+put(kernel,"        if same(name,\"f64\") { v=text(8); store(v+16,expect(a,1)); return v }\n")
+put(kernel,"        if same(name,\"zeros\") { return text(value(a)) }\n")
+put(kernel,"        if same(name,\"join\") {\n")
+put(kernel,"            lenA=expect(a,7)\n")
+put(kernel,"            p=load(a+24)\n")
+put(kernel,"            total=0\n")
+put(kernel,"            repeat lenA {\n")
+put(kernel,"                total=total+expect(load(p),3)\n")
+put(kernel,"                p=p+8\n")
+put(kernel,"            }\n")
+put(kernel,"            out=text(total)\n")
+put(kernel,"            dest=out+16\n")
+put(kernel,"            p=load(a+24)\n")
+put(kernel,"            repeat lenA {\n")
+put(kernel,"                part=load(p)\n")
+put(kernel,"                copy(dest,part+16,load(part+8))\n")
+put(kernel,"                dest=dest+load(part+8)\n")
+put(kernel,"                p=p+8\n")
+put(kernel,"            }\n")
+put(kernel,"            return out\n")
+put(kernel,"        }\n")
+put(kernel,"    }\n")
+put(kernel,"    b=arg(args,n,2)\n")
+put(kernel,"    if same(name,\"get\") or same(name,\"set\") or same(name,\"slot\") {\n")
+put(kernel,"        i=value(b)\n")
+put(kernel,"        if same(name,\"slot\") and i==expect(a,7) { return vecAdd(a,arg(args,n,3)) }\n")
+put(kernel,"        if i<0 or i>=expect(a,7) { fail(\"Invalid buffer index\") }\n")
+put(kernel,"        p=load(a+24)+8*i\n")
+put(kernel,"        if n==3 { return load(p) }\n")
+put(kernel,"        store(p,arg(args,n,3))\n")
+put(kernel,"        return box(5,0)\n")
+put(kernel,"    }\n")
+put(kernel,"    if same(name,\"module\") { return readModule(a) }\n")
+put(kernel,"    if same(name,\"push\") { return vecAdd(a,b) }\n")
+put(kernel,"    if same(name,\"byte\") {\n")
+put(kernel,"        i=value(b)\n")
+put(kernel,"        if i<0 or i>=expect(a,3) { return integer(-1) }\n")
+put(kernel,"        return integer(load8(a+16+i))\n")
+put(kernel,"    }\n")
+put(kernel,"    if same(name,\"find\") {\n")
+put(kernel,"        expect(b,3)\n")
+put(kernel,"        i=0\n")
+put(kernel,"        p=load(a+24)\n")
+put(kernel,"        repeat expect(a,7) {\n")
+put(kernel,"            if load(check(load(p)))==3 and same(load(p),b) { return integer(i) }\n")
+put(kernel,"            i=i+1\n")
+put(kernel,"            p=p+8\n")
+put(kernel,"        }\n")
+put(kernel,"        return integer(-1)\n")
+put(kernel,"    }\n")
+put(kernel,"    if same(name,\"slice\") { return slice(a,value(b),value(arg(args,n,3))) }\n")
+put(kernel,"    if same(name,\"parse\") { return parse(a) }\n")
+put(kernel,"    if same(name,\"error\") { fail(b) }\n")
+put(kernel,"    if same(name,\"beginFile\") { publishFile(a); return integer(load(a+8)) }\n")
+put(kernel,"    if same(name,\"finishFile\") { return box(5,0) }\n")
+put(kernel,"    return vmHost(name,args,n,a,b)\n")
+put(kernel,"}\n")
+}
+put(kernel,"fn invoke(fnValue,args,n) {\n")
+put(kernel,"    arity=expect(fnValue,6)\n")
+if tool {
+put(kernel,"    if arity==65541 { return host(args,n) }\n")
+}
+put(kernel,"    if arity==65539 {\n")
+put(kernel,"        if n>1 { fail(\"Неверное число аргументов\") }\n")
+put(kernel,"        if n==1 { display(load(args),0) }\n")
+put(kernel,"        return readText(load(base()+24),1)\n")
+put(kernel,"    }\n")
+put(kernel,"    if arity==65537 and n==1 { return integer(expect(load(args),4)) }\n")
+put(kernel,"    if arity==65538 and n==2 { return extend(load(args+8),load(args)) }\n")
+put(kernel,"    if arity==65540 and n==1 {\n")
+put(kernel,"        v=load(args)\n")
+put(kernel,"        if load(v)==1 { return v }\n")
+put(kernel,"        return parse(v)\n")
+put(kernel,"    }\n")
+put(kernel,"    if arity>=65536 or arity!=n { fail(\"Неверное число аргументов\") }\n")
+put(kernel,"    depth=load(base()+96)\n")
+put(kernel,"    if depth>=512 { fail(\"Превышена глубина вызовов\") }\n")
+put(kernel,"    store(base()+96,depth+1)\n")
+put(kernel,"    out=indirect(fnValue+20+load(fnValue+16),args)\n")
+put(kernel,"    store(base()+96,depth)\n")
+put(kernel,"    return out\n")
+put(kernel,"}\n")
+put(kernel,"\n")
+// Linux AArch64: x26 is the MITQ value stack, x27 the original process SP,
+// x28 the global state and x29 the frame pointer. x9 addresses arguments.
+fn armLink(mode,id) {
+    put(fixes,[size(pieces),id,here(),mode])
+    emitBytes(word(0))
+}
+fn armPatch(mode,delta) {
+    if mode>=2 {
+        if delta< -1048576 or delta>=1048576 { error(0,"ARM64 ADR range exceeded") }
+        return word(0x10000000p0+mod(delta,4)*536870912+mod(div(delta,4),524288)*32+mode-2)
+    }
+    return word(0x14000000p0+mode*2147483648+mod(delta/4,67108864))
+}
+fn armDrop(count) {
+    repeat div(count,511) { emitBytes(/* add x26,x26,#4088 */ (word(0x913fe35ap0))) }
+    if mod(count,511)>0 { emitBytes(word(0x9100035ap0+mod(count,511)*8192)) }
+}
+fn armPush() { emitBytes(/* str x0,[x26,#-8]! */ (word(0xf81f8f40p0))) }
+fn armPop() { emitBytes(/* ldr x0,[x26],#8 */ (word(0xf8408740p0))) }
+fn armConst(n) {
+    emitBytes(word(0xd2800000p0+mod(n,65536)*32))
+    if n>=65536 { emitBytes(word(0xf2a00000p0+div(n,65536)*32)) }
+    armPush()
+}
+fn armCall(id,n) {
+    emitBytes(/* mov x9,x26 */ (word(0xaa1a03e9p0)))
+    armLink(1,fnBase+id)
+    armDrop(n)
+}
+fn armEntry() {
+    // Reserve a separate virtual stack. The lower page is left inaccessible.
+    emitBytes(/* mov x27,sp; mov x0,#0; mov x1,#0x1000000; mov x2,#3; mov x3,#34; mov x4,#-1; mov x5,#0; mov x8,#222; svc #0 */ (word(0x910003fbp0)+word(0xd2800000p0)+word(0xd2a02001p0)+word(0xd2800062p0)+word(0xd2800443p0)+word(0x92800004p0)+word(0xd2800005p0)+word(0xd2801bc8p0)+word(0xd4000001p0)))
+    emitBytes(/* cmp x0,#0; b.ge #16; mov x0,#2; mov x8,#93; svc #0 */ (word(0xf100001fp0)+word(0x5400008ap0)+word(0xd2800040p0)+word(0xd2800ba8p0)+word(0xd4000001p0)))
+    emitBytes(/* mov x1,#0x1000000; add x26,x0,x1; mov x28,#0; mov x1,#0x10000; mov x2,#0; mov x8,#226; svc #0 */ (word(0xd2a02001p0)+word(0x8b01001ap0)+word(0xd280001cp0)+word(0xd2a00021p0)+word(0xd2800002p0)+word(0xd2801c48p0)+word(0xd4000001p0)))
+    armCall(kernelId("init"),0)
+    armLink(0,boundary)
+}
+fn armPrim(name,body) {
+    id=__io("find",symbols,"@"+name)
+    if id>=0 { mark(fnBase+id); emitBytes(body+/* ret */ (word(0xd65f03c0p0))) }
+}
+fn armPrimitives() {
+    i=0
+    repeat len(apis) { armPrim(apis[i],/* mov x0,#0 */ (word(0xd2800000p0))); i=i+1 }
+    armPrim("base",/* mov x0,x28 */ (word(0xaa1c03e0p0)))
+    armPrim("setBase",/* ldr x28,[x9] */ (word(0xf940013cp0)))
+    armPrim("initial",/* mov x0,x27 */ (word(0xaa1b03e0p0)))
+    armPrim("platform",/* mov x0,#0 */ (word(0xd2800000p0)))
+    armPrim("load",/* ldr x0,[x9]; ldr x0,[x0] */ (word(0xf9400120p0)+word(0xf9400000p0)))
+    armPrim("load8",/* ldr x0,[x9]; ldrb w0,[x0] */ (word(0xf9400120p0)+word(0x39400000p0)))
+    armPrim("store",/* ldp x1,x0,[x9]; str x1,[x0] */ (word(0xa9400121p0)+word(0xf9000001p0)))
+    armPrim("store8",/* ldp x1,x0,[x9]; strb w1,[x0] */ (word(0xa9400121p0)+word(0x39000001p0)))
+    armPrim("store32",/* ldp x1,x0,[x9]; str w1,[x0] */ (word(0xa9400121p0)+word(0xb9000001p0)))
+    armPrim("copy",/* ldp x2,x1,[x9]; ldr x0,[x9,#16]; cbz x2,done; again: ldrb w3,[x1],#1; strb w3,[x0],#1; subs x2,x2,#1; b.ne again; done: */ (word(0xa9400522p0)+word(0xf9400920p0)+word(0xb40000a2p0)+word(0x38401423p0)+word(0x38001403p0)+word(0xf1000442p0)+word(0x54ffffa1p0)))
+    armPrim("equalBytes",/* ldp x2,x1,[x9]; ldr x4,[x9,#16]; mov x0,#1; cbz x2,done; again: ldrb w3,[x1],#1; ldrb w5,[x4],#1; cmp w3,w5; cset x0,eq; b.ne done; subs x2,x2,#1; b.ne again; done: */ (word(0xa9400522p0)+word(0xf9400924p0)+word(0xd2800020p0)+word(0xb4000102p0)+word(0x38401423p0)+word(0x38401485p0)+word(0x6b05007fp0)+word(0x9a9f17e0p0)+word(0x54000061p0)+word(0xf1000442p0)+word(0x54ffff41p0)))
+    armPrim("indirect",/* ldr x1,[x9,#8]; ldr x9,[x9]; br x1 */ (word(0xf9400521p0)+word(0xf9400129p0)+word(0xd61f0020p0)))
+    armPrim("asFloat",/* ldr x0,[x9]; scvtf d0,x0; fmov x0,d0 */ (word(0xf9400120p0)+word(0x9e620000p0)+word(0x9e660000p0)))
+    armPrim("asInt",/* ldr d0,[x9]; fcvtzs x0,d0 */ (word(0xfd400120p0)+word(0x9e780000p0)))
+    armPrim("fpAdd",/* ldp d1,d0,[x9]; fadd d0,d0,d1; fmov x0,d0 */ (word(0x6d400121p0)+word(0x1e612800p0)+word(0x9e660000p0)))
+    armPrim("fpSub",/* ldp d1,d0,[x9]; fsub d0,d0,d1; fmov x0,d0 */ (word(0x6d400121p0)+word(0x1e613800p0)+word(0x9e660000p0)))
+    armPrim("fpMul",/* ldp d1,d0,[x9]; fmul d0,d0,d1; fmov x0,d0 */ (word(0x6d400121p0)+word(0x1e610800p0)+word(0x9e660000p0)))
+    armPrim("fpDiv",/* ldp d1,d0,[x9]; fdiv d0,d0,d1; fmov x0,d0 */ (word(0x6d400121p0)+word(0x1e611800p0)+word(0x9e660000p0)))
+    armPrim("fpLt",/* ldp d1,d0,[x9]; fcmp d0,d1; cset x0,mi */ (word(0x6d400121p0)+word(0x1e612000p0)+word(0x9a9f57e0p0)))
+    armPrim("fpEq",/* ldp d1,d0,[x9]; fcmp d0,d1; cset x0,eq */ (word(0x6d400121p0)+word(0x1e612000p0)+word(0x9a9f17e0p0)))
+    // Translate the kernel's operation numbers, including open -> openat.
+    args=/* ldp x5,x4,[x9]; ldp x3,x2,[x9,#16]; ldp x1,x0,[x9,#32]; ldr x10,[x9,#48] */ (word(0xa9401125p0)+word(0xa9410923p0)+word(0xa9420121p0)+word(0xf940192ap0))
+    map=/* cmp x10,#2; b.ne other; mov x3,x2; mov x2,x1; mov x1,x0; mov x0,#-100; mov x8,#56; svc #0; ret; other: */ (word(0xf100095fp0)+word(0x54000101p0)+word(0xaa0203e3p0)+word(0xaa0103e2p0)+word(0xaa0003e1p0)+word(0x92800c60p0)+word(0xd2800708p0)+word(0xd4000001p0)+word(0xd65f03c0p0))
+    map=map+/* mov x8,#93; mov x11,#63; cmp x10,#0; csel x8,x11,x8,eq; mov x11,#64; cmp x10,#1; csel x8,x11,x8,eq */ (word(0xd2800ba8p0)+word(0xd28007ebp0)+word(0xf100015fp0)+word(0x9a880168p0)+word(0xd280080bp0)+word(0xf100055fp0)+word(0x9a880168p0))
+    map=map+/* mov x11,#57; cmp x10,#3; csel x8,x11,x8,eq; mov x11,#222; cmp x10,#9; csel x8,x11,x8,eq; svc #0 */ (word(0xd280072bp0)+word(0xf1000d5fp0)+word(0x9a880168p0)+word(0xd2801bcbp0)+word(0xf100255fp0)+word(0x9a880168p0)+word(0xd4000001p0))
+    armPrim("sys",args+map)
+}
+fn armFrame(k,total) {
+    emitBytes(/* stp x29,x30,[x26,#-16]!; mov x29,x26 */ (word(0xa9bf7b5dp0)+word(0xaa1a03fdp0)))
+    j=0
+    repeat k {
+        emitBytes(word(0xf9400120p0+(k-j-1)*1024))
+        armPush()
+        j=j+1
+    }
+    repeat total-k { emitBytes(/* str xzr,[x26,#-8]! */ (word(0xf81f8f5fp0))) }
+}
+fn armSlot(slot) { emitBytes(word(0xd10003a2p0+slot*8192)) }
+fn armGlobal(id) {
+    offset=4096+id*8
+    emitBytes(word(0xd2800003p0+mod(offset,65536)*32))
+    if offset>=65536 { emitBytes(word(0xf2a00003p0+div(offset,65536)*32)) }
+}
+fn armRead(locals,id) {
+    slot=localSlot(locals,id)
+    armGlobal(id)
+    emitBytes(/* ldr x0,[x28,x3] */ (word(0xf8636b80p0)))
+    if slot!=0 {
+        armSlot(slot)
+        emitBytes(/* ldr x1,[x2]; cmp x1,#0; csel x0,x0,x1,eq */ (word(0xf9400041p0)+word(0xf100003fp0)+word(0x9a810000p0)))
+    }
+}
+fn armBinary(op) {
+    emitBytes(/* ldp x1,x0,[x26],#16 */ (word(0xa8c10341p0)))
+    if op==16 { emitBytes(/* add x0,x0,x1 */ (word(0x8b010000p0))) }
+    if op==17 { emitBytes(/* sub x0,x0,x1 */ (word(0xcb010000p0))) }
+    if op==18 { emitBytes(/* mul x0,x0,x1 */ (word(0x9b017c00p0))) }
+    if op==19 { emitBytes(/* sdiv x0,x0,x1 */ (word(0x9ac10c00p0))) }
+    if op>=20 {
+        ops=[/* cset x0,eq */ (word(0x9a9f17e0p0)),/* cset x0,ne */ (word(0x9a9f07e0p0)),/* cset x0,lt */ (word(0x9a9fa7e0p0)),/* cset x0,le */ (word(0x9a9fc7e0p0)),/* cset x0,gt */ (word(0x9a9fd7e0p0)),/* cset x0,ge */ (word(0x9a9fb7e0p0))]
+        emitBytes(/* cmp x0,x1 */ (word(0xeb01001fp0))+ops[op-20])
+    }
+    armPush()
+}
+fn armRow(row,locals,raw) {
+    op=row[0]
+    n=row[1]
+    id=row[2]
+    if op=="jump" { armLink(0,n) }
+    if op==0 {
+        v=get(values,n)
+        if raw and __io("type",v)!=3 {
+            if __io("type",v)==1 { armConst(v) }
+            else { if v==true { armConst(1) } else { armConst(0) } }
+        } else { armLink(2,litBase+n); armPush() }
+    }
+    if op==1 or op==2 {
+        if raw {
+            if op==2 { armLink(2,fnBase+n) }
+            else {
+                index=localSlot(locals,n)
+                if index==0 { error(row[3],"Unknown kernel local") }
+                armSlot(index)
+                emitBytes(/* ldr x0,[x2] */ (word(0xf9400040p0)))
+            }
+        } else {
+            armRead(locals,n)
+            if get(parameters,n)!=false or nativeBuiltin(get(symbols,n))!=0 {
+                armLink(3,objBase+n)
+                emitBytes(/* cmp x0,#0; csel x0,x1,x0,eq */ (word(0xf100001fp0)+word(0x9a800020p0)))
+            } else {
+                armPush()
+                if op==2 { armCall(kernelId("callable"),1) } else { armCall(kernelId("check"),1) }
+            }
+        }
+        armPush()
+    }
+    if op==3 {
+        if n==0 { armPop() }
+        else {
+            armRead(locals,id)
+            emitBytes(/* mov x1,x26; stp x1,x0,[x26,#-16]! */ (word(0xaa1a03e1p0)+word(0xa9bf0341p0)))
+            armConst(n)
+            armCall(kernelId("change"),3)
+            armDrop(n+1)
+        }
+        slot=localSlot(locals,id)
+        if slot==0 { armGlobal(id); emitBytes(/* str x0,[x28,x3] */ (word(0xf8236b80p0))) }
+        else { armSlot(slot); emitBytes(/* str x0,[x2] */ (word(0xf9000040p0))) }
+    }
+    if op==4 or op==11 {
+        emitBytes(/* mov x0,x26 */ (word(0xaa1a03e0p0)))
+        armPush()
+        armConst(n)
+        if op==4 { armCall(kernelId("arrayOf"),2) }
+        else { armCall(kernelId("printLine"),2) }
+        armDrop(n)
+        if op==4 { armPush() }
+    }
+    if op==5 { armCall(kernelId("indexAt"),2); armPush() }
+    if op==6 {
+        if n>=4096 { error(row[3],"Too many call arguments") }
+        emitBytes(/* mov x9,x26 */ (word(0xaa1a03e9p0))+word(0xf9400340p0+n*1024))
+        if raw { emitBytes(/* blr x0 */ (word(0xd63f0000p0))) }
+        else {
+            emitBytes(/* stp x9,x0,[x26,#-16]! */ (word(0xa9bf0349p0)))
+            armConst(n)
+            armCall(kernelId("invoke"),3)
+        }
+        armDrop(n+1)
+        armPush()
+    }
+    if op==7 { emitBytes(/* ldr x0,[x26]; mov x26,x29; ldp x29,x30,[x26],#16; ret */ (word(0xf9400340p0)+word(0xaa1d03fap0)+word(0xa8c17b5dp0)+word(0xd65f03c0p0))) }
+    if op==8 { armDrop(1) }
+    if op=="and" or op=="or" or op==9 or op==12 {
+        if raw { emitBytes(/* ldr x0,[x26] */ (word(0xf9400340p0))) }
+        else {
+            if op==12 { armCall(kernelId("branch"),0) }
+            else { armCall(kernelId("boolean"),0) }
+        }
+        if op==12 { armDrop(1) }
+        if op==12 or op=="and" { emitBytes(/* cbnz x0,#8 */ (word(0xb5000040p0))); armLink(0,n) }
+        if op=="or" { emitBytes(/* cbz x0,#8 */ (word(0xb4000040p0))); armLink(0,n) }
+        if op=="and" or op=="or" { armDrop(1) }
+    }
+    if op==10 or op==15 {
+        if raw {
+            armPop()
+            if op==10 { emitBytes(/* eor x0,x0,#1 */ (word(0xd2400000p0))) } else { emitBytes(/* neg x0,x0 */ (word(0xcb0003e0p0))) }
+        } else { armConst(op); armCall(kernelId("unary"),2) }
+        armPush()
+    }
+    if op==13 {
+        if raw { armPop() }
+        else { armCall(kernelId("repeatCount"),1) }
+        emitBytes(/* cmp x0,#0; b.gt #8 */ (word(0xf100001fp0)+word(0x5400004cp0)))
+        armLink(0,n)
+        armPush()
+    }
+    if op==14 {
+        emitBytes(/* ldr x0,[x26]; subs x0,x0,#1; str x0,[x26]; b.eq #8 */ (word(0xf9400340p0)+word(0xf1000400p0)+word(0xf9000340p0)+word(0x54000040p0)))
+        armLink(0,n)
+        armDrop(1)
+    }
+    if __io("type",op)==1 and op>=16 and op<=25 {
+        if raw { armBinary(op) }
+        else { armConst(op); armConst(row[3]); armCall(kernelId("binary"),4); armPush() }
+    }
+}
+
+
+// x86-64 emitter. The evaluation stack grows downwards, arguments are
+// addressed backwards from RDI. R15 holds the process state, R14 the initial SP.
+fn q(x) { return word(x)+word(0) }
+fn zeros(n) { return __io("zeros",n) }
+fn pad(s,n) { return s+zeros(n-size(s)) }
+fn align(n,k) { return div(n+k-1,k)*k }
+fn elf(code) {
+    n=120+size(code)
+    arch=62
+    if os==2 { arch=183 }
+    h="\x7fELF\x02\x01\x01"+zeros(9)+word(2+arch*65536)+word(1)
+    h=h+q(4194424)+q(64)+zeros(12)+word(64+56*65536)+word(1)+word(0)
+    return h+word(1)+word(5)+q(0)+q(4194304)+q(4194304)+q(n)+q(n)+q(4096)+code
+}
+apis=["GetStdHandle","WriteFile","ReadFile","VirtualAlloc","ExitProcess","GetCommandLineW","CreateFileW","CloseHandle","GetConsoleOutputCP","SetConsoleOutputCP","GetLastError","GetConsoleMode","ReadConsoleW","WideCharToMultiByte","GetEnvironmentVariableW"]
+fn section(name,addr,n,off,flags) {
+    return pad(name,8)+word(n)+word(addr)+word(align(n,512))+word(off)+zeros(12)+word(flags)
+}
+fn pe(code) {
+    names=""
+    table=""
+    i=0
+    repeat len(apis) {
+        table=table+q(4480+size(names))
+        names=names+zeros(2)+apis[i]+chr(0)
+        names=pad(names,align(size(names),2))
+        i=i+1
+    }
+    dll=word(4160)+zeros(8)+word(4448)+word(4288)
+    data=pad(dll,64)+pad(table,128)+pad(table,128)+zeros(32)+pad("KERNEL32.dll",32)+names
+    header="MZ"+zeros(58)+word(64)+"PE"+zeros(2)+word(0x28664p0)+zeros(12)+word(0x2200f0p0)
+    opt=word(523)+word(align(size(code),512))+word(1024)+word(0)+word(8192)+word(8192)
+    opt=opt+word(1073741824)+word(1)+word(4096)+word(512)
+    opt=opt+word(6)+word(0)+word(6)+word(0)+word(8192+align(size(code),4096))+word(512)+word(0)+word(0x81600003p0)
+    opt=opt+q(8388608)+q(4096)+q(1048576)+q(4096)+word(0)+word(16)
+    opt=opt+zeros(8)+word(4096)+word(40)+zeros(80)+word(4288)+word(128)+zeros(24)
+    sections=section(".idata",4096,size(data),512,0xc0000040p0)+section(".text",8192,size(code),1536,0x60000020p0)
+    return pad(header+opt+sections,512)+pad(data,1024)+pad(code,align(size(code),512))
+}
+
+pieces=vec()
+labels=vec()
+fixes=vec()
+pos=vec()
+put(pos,0)
+fn here() { return get(pos,0) }
+fn emitBytes(s) { put(pieces,s); set(pos,0,here()+size(s)) }
+fn mark(i) { set(labels,i,here()) }
+fn rel(prefix,id) {
+    emitBytes(prefix)
+    put(fixes,[size(pieces),id,here()+4])
+    emitBytes("")
+    set(pos,0,here()+4)
+}
+fn finish() {
+    i=0
+    repeat size(fixes) {
+        r=get(fixes,i)
+        dest=get(labels,r[1])
+        if dest<0 { error(0,"Missing native label") }
+        if len(r)==4 { set(pieces,r[0],armPatch(r[3],dest-r[2])) }
+        else { set(pieces,r[0],word(dest-r[2])) }
+        i=i+1
+    }
+    return join(pieces)
+}
+fn osCalls() {
+    i=0
+    repeat len(apis) {
+        id=__io("find",symbols,"@"+apis[i])
+        if id>=0 {
+            mark(fnBase+id)
+            // (arg1,...,arg8), Windows shadow space and alignment.
+            emitBytes("\x55\x48\x89\xe5\x48\x83\xe4\xf0\x48\x83\xec\x40")
+            emitBytes("\x48\x8b\x4f\x38\x48\x8b\x57\x30\x4c\x8b\x47\x28\x4c\x8b\x4f\x20")
+            k=0
+            repeat 4 {
+                emitBytes("\x48\x8b\x47"+chr(24-8*k)+"\x48\x89\x44\x24"+chr(32+8*k))
+                k=k+1
+            }
+            emitBytes("\xff\x15"+word(4288+8*i-8192-here()-6)+"\xc9\xc3")
+        }
+        i=i+1
+    }
+}
+fn prim(name,body) {
+    id=__io("find",symbols,"@"+name)
+    if id>=0 { mark(fnBase+id); emitBytes(body+"\xc3") }
+}
+fn primitives() {
+    osCalls()
+    x="\x48\x8b\x07"
+    pair="\x48\x8b\x47\x08\x48\x8b\x0f"
+    prim("base","\x4c\x89\xf8")
+    prim("setBase","\x4c\x8b\x3f")
+    prim("initial","\x4c\x89\xf0")
+    prim("platform","\xb8"+word(os))
+    prim("load",x+"\x48\x8b\x00")
+    prim("load8",x+"\x0f\xb6\x00")
+    prim("store",pair+"\x48\x89\x08")
+    prim("store8",pair+"\x88\x08")
+    prim("store32",pair+"\x89\x08")
+    prim("copy","\x48\x8b\x0f\x48\x8b\x77\x08\x48\x8b\x7f\x10\xf3\xa4")
+    prim("equalBytes","\x48\x8b\x0f\x48\x8b\x77\x08\x48\x8b\x7f\x10\x31\xc0\xf3\xa6\x0f\x94\xc0")
+    prim("indirect",pair+"\x48\x89\xcf\xff\xe0")
+    prim("asFloat","\xf2\x48\x0f\x2a\x07\x66\x48\x0f\x7e\xc0")
+    prim("asInt","\xf2\x48\x0f\x2c\x07")
+    fp="\xf2\x0f\x10\x47\x08\xf2\x0f"
+    end="\x07\x66\x48\x0f\x7e\xc0"
+    prim("fpAdd",fp+"\x58"+end)
+    prim("fpSub",fp+"\x5c"+end)
+    prim("fpMul",fp+"\x59"+end)
+    prim("fpDiv",fp+"\x5e"+end)
+    prim("fpLt","\xf2\x0f\x10\x47\x08\x31\xc0\x66\x0f\x2e\x07\x0f\x92\xc0")
+    prim("fpEq","\xf2\x0f\x10\x47\x08\x31\xc0\x66\x0f\x2e\x07\x0f\x94\xc0")
+    prim("sys","\x48\x8b\x47\x30\x48\x8b\x77\x20\x48\x8b\x57\x18\x4c\x8b\x57\x10\x4c\x8b\x47\x08\x4c\x8b\x0f\x48\x8b\x7f\x28\x0f\x05")
+}
+
+fn pushInt(n) { emitBytes("\x68"+word(n)) }
+fn helper(id,n) {
+    emitBytes("\x48\x89\xe7")
+    rel("\xe8",fnBase+id)
+    if n>0 { emitBytes("\x48\x81\xc4"+word(8*n)) }
+}
+fn kernelId(name) {
+    id=__io("find",symbols,"@"+name)
+    if id<0 { error(0,"Missing kernel routine "+name) }
+    return id
+}
+fn localSlot(locals,id) {
+    if locals==false { return 0 }
+    return get(locals,id)
+}
+fn readVar(locals,id) {
+    slot=localSlot(locals,id)
+    if slot!=0 { emitBytes("\x48\x8b\x85"+word(-8*slot)) }
+    emitBytes("\x49\x8b\x8f"+word(4096+8*id))
+    if slot==0 { emitBytes("\x48\x89\xc8") }
+    else { emitBytes("\x48\x85\xc0\x48\x0f\x44\xc1") }
+}
+fn writeVar(locals,id) {
+    slot=localSlot(locals,id)
+    if slot==0 { emitBytes("\x49\x89\x87"+word(4096+8*id)) }
+    else { emitBytes("\x48\x89\x85"+word(-8*slot)) }
+}
+fn enterFrame(id,pc) {
+    args=get(parameters,id)
+    locals=vec()
+    repeat size(symbols) { put(locals,0) }
+    k=0
+    repeat len(args) {
+        set(locals,args[k],k+1)
+        k=k+1
+    }
+    total=k
+    scanning=true
+    repeat size(ir)-pc {
+        if scanning {
+            item=get(ir,pc)
+            if item[0]=="end" { scanning=false }
+            if item[0]==3 and get(locals,item[2])==0 {
+                total=total+1
+                set(locals,item[2],total)
+            }
+            pc=pc+1
+        }
+        if not scanning {
+            if total>384 { error(0,"Too many locals") }
+            if os==2 { armFrame(k,total); return locals }
+            emitBytes("\x55\x48\x89\xe5")
+            j=0
+            repeat k {
+                emitBytes("\xff\xb7"+word((k-j-1)*8))
+                j=j+1
+            }
+            repeat total-k { emitBytes("\x6a\x00") }
+            return locals
+        }
+    }
+}
+fn nativeBuiltin(name) {
+    if name=="len" { return 1 }
+    if name=="append" { return 2 }
+    if name=="input" { return 3 }
+    if name=="num" { return 4 }
+    if name=="__io" and tool { return 5 }
+    return 0
+}
+fn rawBinary(op) {
+    emitBytes("\x59\x58")
+    if op==16 { emitBytes("\x48\x01\xc8") }
+    if op==17 { emitBytes("\x48\x29\xc8") }
+    if op==18 { emitBytes("\x48\x0f\xaf\xc1") }
+    if op==19 { emitBytes("\x48\x99\x48\xf7\xf9") }
+    if op>=20 {
+        conditions=[148,149,156,158,159,157]
+        emitBytes("\x48\x39\xc8\x0f"+chr(conditions[op-20])+"\xc0\x48\x0f\xb6\xc0")
+    }
+    emitBytes("\x50")
+}
+fn generate() {
+    if size(symbols)>30000 { error(0,"Too many symbols") }
+    repeat objBase+size(symbols)+1 { put(labels,-1) }
+    if os==2 { armEntry(); armPrimitives() } else {
+    emitBytes("\x49\x89\xe6\x31\xed\x45\x31\xff")
+    helper(kernelId("init"),0)
+    rel("\xe9",boundary)
+    primitives()
+    }
+    locals=false
+    pc=0
+    call=kernelId("invoke")
+    binary=kernelId("binary")
+    condition=kernelId("boolean")
+    check=kernelId("check")
+    repeat size(ir) {
+        mark(pc)
+        row=get(ir,pc)
+        raw=pc<boundary
+        pc=pc+1
+        op=row[0]
+        n=row[1]
+        id=row[2]
+        if op=="begin" {
+            mark(fnBase+id)
+            locals=enterFrame(id,pc)
+        }
+        if op=="end" { locals=false }
+        if os==2 { armRow(row,locals,raw) } else {
+        if op=="jump" { rel("\xe9",n) }
+        if op==0 {
+            v=get(values,n)
+            if raw and __io("type",v)!=3 {
+                if __io("type",v)==1 { pushInt(v) }
+                else { if v==true { pushInt(1) } else { pushInt(0) } }
+            } else {
+                rel("\x48\x8d\x05",litBase+n)
+                emitBytes("\x50")
+            }
+        }
+        if op==1 or op==2 {
+            if raw {
+                if op==2 { rel("\x48\x8d\x05",fnBase+n) }
+                else {
+                    index=localSlot(locals,n)
+                    if index==0 { error(row[3],"Unknown kernel local "+get(symbols,n)) }
+                    emitBytes("\x48\x8b\x85"+word(-8*index))
+                }
+            } else {
+                readVar(locals,n)
+                if get(parameters,n)!=false or nativeBuiltin(get(symbols,n))!=0 {
+                    rel("\x48\x8d\x0d",objBase+n)
+                    emitBytes("\x48\x85\xc0\x48\x0f\x44\xc1")
+                } else {
+                    emitBytes("\x50")
+                    if op==2 { helper(kernelId("callable"),1) } else { helper(check,1) }
+                }
+            }
+            emitBytes("\x50")
+        }
+        if op==3 {
+            if n==0 { emitBytes("\x58") }
+            else {
+                readVar(locals,id)
+                emitBytes("\x48\x89\xe1\x50\x51")
+                pushInt(n)
+                helper(kernelId("change"),3)
+                emitBytes("\x48\x81\xc4"+word(8*(n+1)))
+            }
+            writeVar(locals,id)
+        }
+        if op==4 or op==11 {
+            emitBytes("\x54")
+            pushInt(n)
+            if op==4 { helper(kernelId("arrayOf"),2) }
+            else { helper(kernelId("printLine"),2) }
+            emitBytes("\x48\x81\xc4"+word(8*n))
+            if op==4 { emitBytes("\x50") }
+        }
+        if op==5 { helper(kernelId("indexAt"),2); emitBytes("\x50") }
+        if op==6 {
+            if raw {
+                emitBytes("\x48\x89\xe7\xff\x94\x24"+word(n*8))
+            } else {
+                emitBytes("\x48\x89\xe1\xff\xb4\x24"+word(n*8)+"\x51")
+                pushInt(n)
+                helper(call,3)
+            }
+            emitBytes("\x48\x81\xc4"+word(8*(n+1))+"\x50")
+        }
+        if op==7 { emitBytes("\x58\xc9\xc3") }
+        if op==8 { emitBytes("\x58") }
+        if op=="and" or op=="or" or op==9 or op==12 {
+            if raw { emitBytes("\x48\x8b\x04\x24") }
+            else { if op==12 { helper(kernelId("branch"),0) } else { helper(condition,0) } }
+            if op==12 { emitBytes("\x59") }
+            emitBytes("\x48\x85\xc0")
+            if op==12 or op=="and" { rel("\x0f\x84",n) }
+            if op=="or" { rel("\x0f\x85",n) }
+            if op=="and" or op=="or" { emitBytes("\x59") }
+        }
+        if op==10 or op==15 {
+            if raw {
+                emitBytes("\x58")
+                if op==10 { emitBytes("\x48\x83\xf0\x01") }
+                else { emitBytes("\x48\xf7\xd8") }
+            } else {
+                pushInt(op)
+                helper(kernelId("unary"),2)
+            }
+            emitBytes("\x50")
+        }
+        if op==13 {
+            if not raw { helper(kernelId("repeatCount"),1); emitBytes("\x50") }
+            emitBytes("\x58\x48\x85\xc0")
+            rel("\x0f\x8e",n)
+            emitBytes("\x50")
+        }
+        if op==14 {
+            emitBytes("\x48\xff\x0c\x24")
+            rel("\x0f\x85",n)
+            emitBytes("\x58")
+        }
+        if __io("type",op)==1 and op>=16 and op<=25 {
+            if raw { rawBinary(op) }
+            else { pushInt(op); pushInt(row[3]); helper(binary,4); emitBytes("\x50") }
+        }
+        }
+    }
+    mark(pc)
+    if os==2 { armConst(0); armCall(kernelId("quit"),1) }
+    else { pushInt(0); helper(kernelId("quit"),1) }
+    i=0
+    repeat size(values) {
+        mark(litBase+i)
+        v=get(values,i)
+        kind=__io("type",v)
+        if kind==3 { emitBytes(q(3)+q(size(v))+v+chr(0)) }
+        else {
+            if kind==1 { emitBytes(q(1)+__io("f64",v)) }
+            else { if v==true { emitBytes(q(kind)+q(1)) } else { emitBytes(q(kind)+q(0)) } }
+        }
+        i=i+1
+    }
+    i=kernelNames
+    repeat size(symbols)-kernelNames {
+        name=get(symbols,i)
+        builtin=nativeBuiltin(name)
+        args=get(parameters,i)
+        if args!=false or builtin!=0 {
+            mark(objBase+i)
+            if builtin!=0 { emitBytes(q(6)+q(65536+builtin)+q(0)) }
+            else {
+                emitBytes(q(6)+q(len(args)))
+                rel("",fnBase+i)
+                emitBytes(word(-1))
+            }
+            emitBytes(q(size(name))+name)
+        }
+        i=i+1
+    }
+    return finish()
+}
+
+if not running {
+    set(state,0,scan(join(kernel)))
+    program(0)
+    boundary=size(ir)
+    kernelNames=size(symbols)
+    i=0
+    repeat kernelNames {
+        set(symbols,i,"@"+get(symbols,i))
+        i=i+1
+    }
+}
+if tool { set(state,4,2) }
+set(state,0,scan(source))
+set(state,1,0)
+program(0)
+if get(state,4)==1 { error(0,"Use the platform build for WebView") }
+if running { interpret() } else {
+    fnBase=size(ir)+1
+    litBase=fnBase+size(symbols)
+    objBase=litBase+size(values)
+    code=generate()
+    if os==1 { image=pe(code) } else { image=elf(code) }
+    __io("beginFile",image,"",0)
+    __io("finishFile","","")
+}
