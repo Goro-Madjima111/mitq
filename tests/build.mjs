@@ -4,7 +4,7 @@ import {tmpdir} from 'node:os';
 import {join,resolve} from 'node:path';
 import assert from 'node:assert/strict';
 
-const exe=resolve(process.argv[2] || 'dist/mitq.exe');
+const exe=resolve(process.argv[2] || 'dist/legacy/mitq.exe');
 const cwd=mkdtempSync(join(tmpdir(),'mitq-build-'));
 const home=join(cwd,'packages');
 function run(path,args,success=true){

@@ -1,0 +1,253 @@
+fn packageId(path,extension) {
+    name=text(64)
+    i=0
+    repeat 65 {
+        c=pathChar(path)
+        if (extension and c==46 and pathMatches(path,".mtq")) or (not extension and c==0) {
+            if i==0 { return 0 }
+            store(name+8,i)
+            return name
+        }
+        if i==64 or not (c==95 or (c>=97 and c<=122) or (i>0 and c>=48 and c<=57)) { return 0 }
+        store8(name+16+i,c)
+        i=i+1
+        path=path+1+platform()
+    }
+    return 0
+}
+fn showPackage(path) {
+    name=packageId(path,1)
+    if name {
+        say(name)
+        if same(name,"webview") { say(" 1.0.0") }
+        say("\n")
+    }
+}
+fn packageDir() {
+    dir=moduleHome("")
+    p=dir
+    repeat 33000 {
+        if pathChar(p)==0 {
+            store32(p-5*(1+platform()),0)
+            return dir
+        }
+        p=p+1+platform()
+    }
+    fail("Module path too long")
+}
+fn listPackages() {
+    data=alloc(65536)
+    if platform()==1 {
+        h=FindFirstFileW(moduleHome("*"),data,0,0,0,0,0,0)
+        if h<0 { quit(0) }
+        repeat 2147483647 {
+            if load8(data)/16-load8(data)/32*2==0 { showPackage(data+44) }
+            if FindNextFileW(h,data,0,0,0,0,0,0)==0 { FindClose(h,0,0,0,0,0,0,0); quit(0) }
+        }
+    } else {
+        h=openFile(packageDir())
+        if h<0 { quit(0) }
+        offset=alloc(8)
+        repeat 2147483647 {
+            n=unixCall(217,61,344,h,data,65536,offset,0,0)
+            if n<0 { fail("Cannot list packages") }
+            if n==0 { closeFile(h); quit(0) }
+            pos=0
+            repeat n {
+                if pos<n {
+                    row=data+pos
+                    len=load8(row+16)+load8(row+17)*256
+                    if len<20 or len>n-pos { fail("Invalid directory entry") }
+                    if archId()>=3 {
+                        if load8(row+20)!=4 { showPackage(row+21) }
+                    } else { if load8(row+18)!=4 { showPackage(row+19) } }
+                    pos=pos+len
+                }
+            }
+        }
+    }
+}
+fn unlinkPackage(path) {
+    if platform()==1 { return DeleteFileW(path,0,0,0,0,0,0,0)!=0 }
+    if archId()==2 { return posixCall(35,-100,path,0,0,0,0)==0 }
+    return unixCall(87,35,10,path,0,0,0,0,0)==0
+}
+fn savePackage(name,data) {
+    path=moduleHome(name)
+    dir=packageDir()
+    if platform()==1 {
+        CreateDirectoryW(dir,0,0,0,0,0,0,0)
+        h=CreateFileW(path,1073741824,0,0,1,128,0,0)
+    } else {
+        if archId()==2 { posixCall(34,-100,dir,448,0,0,0) }
+        else { unixCall(83,34,136,dir,448,0,0,0,0) }
+        h=sys(2,path,193,384,0,0,0)
+    }
+    if h<0 {
+        old=moduleFile(path)
+        if old==0 or not same(old,data) { fail("Для замены сначала выполните mitq remove <name>") }
+    } else {
+        n=load(data+8)
+        if platform()==1 {
+            ok=WriteFile(h,data+16,n,base()+48,0,0,0,0)!=0 and load(base()+48)==n
+            if CloseHandle(h,0,0,0,0,0,0,0)==0 { ok=0 }
+        } else {
+            ok=sys(1,h,data+16,n,0,0,0)==n
+            if sys(3,h,0,0,0,0,0)!=0 { ok=0 }
+        }
+        if not ok { unlinkPackage(path); fail("Ошибка записи пакета") }
+    }
+    say("Установлен ")
+    say(name)
+    say("\n")
+    quit(0)
+}
+fn packageBytes(h) {
+    data=text(1048577)
+    n=0
+    repeat 1048578 {
+        k=readSome(h,data+16+n,1048577-n)
+        if k==0 or n+k>1048576 {
+            closeFile(h)
+            if n==0 or k!=0 { fail("Нужен текстовый файл .mtq до 1 МиБ") }
+            i=0
+            repeat n {
+                if load8(data+16+i)==0 { fail("Нулевой байт в пакете") }
+                i=i+1
+            }
+            store(data+8,n)
+            return data
+        }
+        n=n+k
+    }
+    fail("Package too large")
+}
+fn packageCommand(cmd) {
+    path=pathArg(2)
+    if pathMatches(cmd,"list") and path==0 { listPackages() }
+    if path==0 or pathArg(3)!=0 or pathMatches(cmd,"list") { fail("Usage: install <package> | remove <name> | list") }
+    if pathMatches(cmd,"remove") {
+        name=packageId(path,0)
+        if name==0 { fail("Недопустимое имя пакета") }
+        if not unlinkPackage(moduleHome(name)) { fail("Не удалось удалить пакет") }
+        say("Удалён пакет ")
+        say(name)
+        say("\n")
+        quit(0)
+    }
+    if pathMatches(path,"webview") { savePackage("webview","webview 1.0.0\n") }
+    stride=platform()+1
+    leaf=path
+    p=path
+    remote=0
+    repeat 32768 {
+        c=pathChar(p)
+        if c==0 {
+            name=packageId(leaf,1)
+            if name==0 or same(name,"webview") { fail("Недопустимое имя пакета .mtq") }
+            if remote { data=download(path) }
+            else {
+                h=openFile(path)
+                if h<0 { fail("Не удалось открыть файл библиотеки") }
+                data=packageBytes(h)
+            }
+            store(base()+176,name)
+            store(base()+184,data)
+            return truth(1)
+        }
+        if c==58 and pathChar(p+stride)==47 and pathChar(p+stride*2)==47 {
+            if p!=path+5*stride { fail("Для загрузки требуется HTTPS") }
+            i=0
+            repeat 5 {
+                if pathChar(path+i*stride)!=load8("https"+16+i) { fail("Для загрузки требуется HTTPS") }
+                i=i+1
+            }
+            remote=1
+        }
+        p=p+stride
+        if c==47 or c==92 { leaf=p }
+    }
+    fail("Path too long")
+}
+// Launch curl directly, with no command interpreter and no user curlrc.
+fn quotedPath(dest,path,limit) {
+    dest=appendPath(dest,"\"")
+    repeat 32768 {
+        c=pathChar(path)
+        if c==0 { return appendPath(dest,"\"") }
+        if c==34 or c<32 or dest>=limit or (c==92 and pathChar(path+2)==0) { fail("Invalid curl argument") }
+        copy(dest,path,2)
+        path=path+2
+        dest=dest+2
+    }
+    fail("Invalid curl argument")
+}
+fn download(url) {
+    ca=environment("MITQ_CA_BUNDLE")
+    pipe=alloc(16)
+    status=alloc(8)
+    if platform()==1 {
+        exe=alloc(65536)
+        n=GetSystemDirectoryW(exe,32000,0,0,0,0,0,0)
+        if n==0 or n>=32000 { fail("System directory unavailable") }
+        appendPath(exe+2*n,"\\curl.exe")
+        line=alloc(65536)
+        end=appendPath(line,"curl.exe -q -fsSL --proto =https --proto-redir =https --max-time 45 --max-filesize 1048576 --globoff ")
+        if ca { end=quotedPath(appendPath(end,"--cacert "),ca,line+65400) }
+        quotedPath(appendPath(end," -- "),url,line+65520)
+        security=alloc(24)
+        store(security,24)
+        store(security+16,1)
+        if CreatePipe(pipe,pipe+8,security,0,0,0,0,0)==0 { fail("CreatePipe") }
+        if SetHandleInformation(load(pipe),1,0,0,0,0,0,0)==0 { fail("SetHandleInformation") }
+        info=alloc(104)
+        process=alloc(24)
+        store(info,104)
+        store32(info+60,256)
+        store(info+80,load(base()+24))
+        store(info+88,load(pipe+8))
+        store(info+96,load(base()+32))
+        if CreateProcessW(exe,line,0,0,1,134217728,0,0,info,process)==0 { fail("Cannot start curl") }
+        closeFile(load(pipe+8))
+        closeFile(load(process+8))
+        data=packageBytes(load(pipe))
+        if WaitForSingleObject(load(process),50000,0,0,0,0,0,0)!=0 or GetExitCodeProcess(load(process),status,0,0,0,0,0,0)==0 { fail("curl timeout") }
+        closeFile(load(process))
+    } else {
+        args=alloc(144)
+        store(args,"/usr/bin/curl"+16)
+        store(args+8,"-q"+16)
+        store(args+16,"-fsSL"+16)
+        store(args+24,"--proto"+16)
+        store(args+32,"=https"+16)
+        store(args+40,"--proto-redir"+16)
+        store(args+48,"=https"+16)
+        store(args+56,"--max-time"+16)
+        store(args+64,"45"+16)
+        store(args+72,"--max-filesize"+16)
+        store(args+80,"1048576"+16)
+        store(args+88,"--globoff"+16)
+        pos=args+96
+        if ca { store(pos,"--cacert"+16); store(pos+8,ca); pos=pos+16 }
+        store(pos,"--"+16)
+        store(pos+8,url)
+        if unixCall(293,59,42,pipe,0,0,0,0,0)<0 { fail("pipe") }
+        reader=load(pipe)/65536/65536
+        writer=reader
+        reader=load(pipe)-writer*65536*65536
+        child=unixCall(56,220,2,17,0,0,0,0,0)
+        if child<0 { fail("fork") }
+        if child==0 {
+            closeFile(reader)
+            if unixCall(292,24,90,writer,1,0,0,0,0)<0 { quit(1) }
+            closeFile(writer)
+            unixCall(59,221,59,load(args),args,initial()+16+argCount()*8,0,0,0)
+            quit(1)
+        }
+        closeFile(writer)
+        data=packageBytes(reader)
+        if unixCall(61,260,7,child,status,0,0,0,0)!=child { fail("waitpid") }
+    }
+    if load(status)!=0 { fail("Ошибка загрузки через curl") }
+    return data
+}

@@ -1,0 +1,164 @@
+// A static CLI can still compile and run on a minimal system. For scripts,
+// start via the system ELF loader if present, before consuming any input.
+// The executable's relocation slots identify a loader-initialized process.
+// No GUI library is loaded until the program opens its first window.
+fn linuxPrepare() {
+    if load(805306368)!=0 { return 0 }
+    loader="/lib64/ld-linux-x86-64.so.2"
+    if archId()==2 { loader="/lib/ld-linux-aarch64.so.1" }
+    path=alloc(4096)
+    len=unixCall(267,78,0,-100,"/proc/self/exe"+16,path,4095,0,0)
+    if len<=0 or len>=4095 { return 0 }
+    args=alloc(32)
+    store(args,loader+16)
+    store(args+8,path)
+    store(args+16,load(initial()+16))
+    unixCall(59,221,0,loader+16,args,initial()+16+argCount()*8,0,0,0)
+    return 0
+}
+// +448 saved AArch64 value stack, +456 GTK, +464 WebKit, +472 active
+// window, +480 view, +488 manager, +496 trusted URI, +504 callback group.
+fn gtkLibrary(name) {
+    return gtkCall(load(805306368),name+16,2,0,0,0,0)
+}
+fn gtkSymbol(handle,name) {
+    return gtkCall(load(805306376),handle,name+16,0,0,0,0)
+}
+fn gtkProc(handle,name) {
+    proc=gtkSymbol(handle,name)
+    if proc==0 { fail(join2("WebView: missing symbol ",name)) }
+    return proc
+}
+fn gtk(name,a,b,c) {
+    return gtkCall(gtkProc(load(base()+456),name),a,b,c,0,0,0)
+}
+fn webkit(name,a,b,c) {
+    return gtkCall(gtkProc(load(base()+464),name),a,b,c,0,0,0)
+}
+fn gtkInit() {
+    if load(base()+464)!=0 { return 0 }
+    if load(805306368)==0 or load(805306376)==0 { fail("WebView requires the Linux glibc loader") }
+    lib=gtkLibrary("libgtk-3.so.0")
+    if lib==0 { fail("WebView requires GTK 3") }
+    store(base()+456,lib)
+    if band(gtk("gtk_init_check",0,0,0),-1)==0 { fail("WebView requires an X11 or Wayland display") }
+    kit=gtkLibrary("libwebkit2gtk-4.1.so.0")
+    if kit==0 { kit=gtkLibrary("libwebkit2gtk-4.0.so.37") }
+    if kit==0 { fail("WebView requires WebKitGTK 4.1 or 4.0") }
+    store(base()+464,kit)
+}
+fn gtkString(p,limit) {
+    if p==0 { return 0 }
+    n=0
+    repeat limit+1 {
+        if load8(p+n)==0 {
+            result=text(n)
+            copy(result+16,p,n)
+            return result
+        }
+        n=n+1
+    }
+    return 0
+}
+fn gtkFileURI(content) {
+    path=gtk("g_canonicalize_filename",content+16,0,0)
+    if path==0 { fail("Invalid WebView filename") }
+    uri=gtk("g_filename_to_uri",path,0,0)
+    gtk("g_free",path,0,0)
+    if uri==0 { fail("Invalid WebView URI") }
+    result=gtkString(uri,65536)
+    gtk("g_free",uri,0,0)
+    if result==0 { fail("WebView URI too long") }
+    return result
+}
+fn gtkTrusted(view) {
+    if view==0 or load(base()+304)==0 or view!=load(base()+480) { return 0 }
+    uri=webkit("webkit_web_view_get_uri",view,0,0)
+    expected=load(base()+496)
+    if uri==0 or expected==0 { return 0 }
+    // Compare up to and including the terminating byte.
+    i=0
+    repeat load(expected+8)+1 {
+        if load8(uri+i)!=load8(expected+16+i) { return 0 }
+        i=i+1
+    }
+    return 1
+}
+fn gtkEvaluate(view,js) {
+    if js==0 or not gtkTrusted(view) { return 0 }
+    // WebKitGTK 4.0 and 4.1 expose the same five-argument asynchronous API.
+    webkit("webkit_web_view_run_javascript",view,js+16,0)
+}
+fn gtkMessage(view,result) {
+    if load(base()+312)==0 or load(base()+240) or not gtkTrusted(view) { return 0 }
+    value=webkit("webkit_javascript_result_get_js_value",result,0,0)
+    if value==0 or band(webkit("jsc_value_is_string",value,0,0),-1)==0 { return 0 }
+    raw=webkit("jsc_value_to_string",value,0,0)
+    if raw==0 { return 0 }
+    packet=gtkString(raw,1048576)
+    gtk("g_free",raw,0,0)
+    if packet { gtkEvaluate(view,reply(packet)) }
+    collect()
+}
+fn gtkEvent(ctx,obj,detail) {
+    if load(ctx+16)!=load(base()+504) { return 0 }
+    kind=load(ctx+8)
+    win=load(base()+472)
+    view=load(base()+480)
+    if win==0 { return 0 }
+    if kind==1 and obj==win {
+        store(base()+472,0)
+        gtk("gtk_main_quit",0,0,0)
+    }
+    if kind==2 and obj==view { gtk("gtk_widget_destroy",win,0,0) }
+    if kind==3 and obj==view and band(detail,-1)==3 and load(base()+312)==0 and gtkTrusted(view) {
+        store(base()+312,1)
+        gtkEvaluate(view,webClient())
+    }
+    if kind==4 and obj==load(base()+488) { gtkMessage(view,detail) }
+    return 0
+}
+fn gtkConnect(obj,signal,kind) {
+    ctx=alloc(24)
+    store(ctx,base())
+    store(ctx+8,kind)
+    store(ctx+16,load(base()+504))
+    handler=gtkSignal2()
+    if kind>2 { handler=gtkSignal3() }
+    connect=gtkProc(load(base()+456),"g_signal_connect_data")
+    if gtkCall(connect,obj,signal+16,handler,ctx,0,0)==0 { fail("Cannot connect GTK signal") }
+}
+fn unixWindow(id,title,content,width,height) {
+    gtkInit()
+    win=gtk("gtk_window_new",0,0,0)
+    view=webkit("webkit_web_view_new",0,0,0)
+    if win==0 or view==0 { fail("Cannot create WebView window") }
+    store(base()+504,load(base()+504)+1)
+    store(base()+472,win)
+    store(base()+480,view)
+    uri=content
+    if id==6 { uri="about:blank" }
+    if id==7 { uri=gtkFileURI(content) }
+    gtkConnect(win,"destroy",1)
+    gtkConnect(view,"close",2)
+    if id!=8 and load(base()+304)!=0 {
+        store(base()+496,uri)
+        manager=webkit("webkit_web_view_get_user_content_manager",view,0,0)
+        if manager==0 { fail("Cannot get WebKit content manager") }
+        store(base()+488,manager)
+        gtkConnect(manager,"script-message-received::mitq",4)
+        if band(webkit("webkit_user_content_manager_register_script_message_handler",manager,"mitq"+16,0),-1)==0 { fail("Cannot register MITQ bridge") }
+        gtkConnect(view,"load-changed",3)
+    }
+    gtk("gtk_window_set_title",win,title+16,0)
+    gtk("gtk_window_set_default_size",win,width,height)
+    gtk("gtk_container_add",win,view,0)
+    if id==6 { webkit("webkit_web_view_load_html",view,content+16,0) }
+    else { webkit("webkit_web_view_load_uri",view,uri+16,0) }
+    gtk("gtk_widget_show_all",win,0,0)
+    gtk("gtk_main",0,0,0)
+    store(base()+472,0)
+    store(base()+480,0)
+    store(base()+488,0)
+    store(base()+496,0)
+}

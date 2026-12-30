@@ -1,0 +1,98 @@
+// Two anonymous pipes. The host receives a fixed adapter, never source
+// interpolated with document content, filenames or user arguments.
+fn sendField(fd,s) {
+    n=expect(s,3)
+    if n>67108864 { fail("WebView input exceeds 64 MiB") }
+    buf=text(3*n+1)
+    i=0
+    p=buf+16
+    repeat n {
+        c=load8(s+16+i)
+        store8(p,37)
+        store8(p+1,hexDigit(c/16))
+        store8(p+2,hexDigit(c-c/16*16))
+        i=i+1
+        p=p+3
+    }
+    store8(p,10)
+    writeAll(fd,buf+16,3*n+1)
+}
+fn sendNumber(fd,n) {
+    s=text(16)
+    store(s+8,0)
+    store(base()+296,s)
+    digits(n)
+    store(base()+296,0)
+    sendField(fd,s)
+}
+fn hostLine(fd) {
+    out=text(1048577)
+    n=0
+    repeat 1048577 {
+        count=readSome(fd,out+16+n,1048577-n)
+        if count==0 { return 0 }
+        if load8(out+15+n+count)==10 {
+            store(out+8,n+count-1)
+            return out
+        }
+        n=n+count
+    }
+    fail("WebView packet exceeds 1 MiB")
+}
+fn unixWindow(id,title,content,width,height) {
+    args=alloc(48)
+    store(args,"/usr/bin/osascript"+16)
+    store(args+8,"-l"+16)
+    store(args+16,"JavaScript"+16)
+    store(args+24,"-e"+16)
+    store(args+32,"@DARWIN@"+16)
+
+    pipes=alloc(16)
+    if unixCall(293,59,42,pipes,0,0,0,0,0)<0 or unixCall(293,59,42,pipes+8,0,0,0,0,0)<0 { fail("WebView pipe") }
+    input=band(load(pipes),-1)
+    send=load(pipes)/65536/65536
+    receive=band(load(pipes+8),-1)
+    output=load(pipes+8)/65536/65536
+    child=unixCall(56,220,2,17,0,0,0,0,0)
+    if child<0 { fail("WebView fork") }
+    if child==0 {
+        sys(3,send,0,0,0,0,0)
+        sys(3,receive,0,0,0,0,0)
+        if unixCall(292,24,90,input,0,0,0,0,0)<0 or unixCall(292,24,90,output,1,0,0,0,0)<0 { quit(1) }
+        sys(3,input,0,0,0,0,0)
+        sys(3,output,0,0,0,0,0)
+        unixCall(59,221,59,load(args),args,initial()+16+argCount()*8,0,0,0)
+        quit(1)
+    }
+    sys(3,input,0,0,0,0,0)
+    sys(3,output,0,0,0,0,0)
+    ready=hostLine(receive)
+    if ready!=0 and same(ready,"ready") {
+        sendNumber(send,id)
+        sendField(send,title)
+        sendField(send,content)
+        sendNumber(send,width)
+        sendNumber(send,height)
+        if load(base()+304) {
+            store(base()+312,1)
+            sendField(send,webClient())
+            unixBridge(receive,send)
+        } else { sendField(send,"") }
+    }
+    sys(3,send,0,0,0,0,0)
+    sys(3,receive,0,0,0,0,0)
+    status=alloc(8)
+    if unixCall(61,260,7,child,status,0,0,0,0)!=child or load(status)!=0 or ready==0 {
+        fail("WKWebView requires osascript and an active macOS desktop")
+    }
+}
+fn unixBridge(receive,send) {
+    repeat 2147483647 {
+        packet=hostLine(receive)
+        if packet==0 { return 0 }
+        js=reply(packet)
+        if js==0 { js="" }
+        sendField(send,js)
+        collect()
+    }
+}

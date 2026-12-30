@@ -1,0 +1,114 @@
+// Non-moving heap. Collect only at generated calls and loop back edges,
+// when all live MITQ values are in stack slots or the two global tables.
+// +136 stack limit, +144 pages, +152 mark list, +160 allocation budget,
+// +168 single-pass compiler arena flag. Bins start at +800000.
+fn heap(n) {
+    if load(base()+240) {
+        remaining=load(base()+424)-n
+        if remaining<0 { fail("Callback allocation limit") }
+        store(base()+424,remaining)
+    }
+    if n<0 or n>1073741824 { quit(2) }
+    if load(base()+168) { return alloc(n) }
+    step=32
+    bin=base()+800000
+    repeat 26 {
+        if step<n+16 { step=step*2; bin=bin+16 }
+    }
+    slot=load(bin)
+    if slot {
+        store(bin,load(slot+8))
+        i=0
+        repeat (n+7)/8 { store(slot+16+i,0); i=i+8 }
+    } else {
+        page=load(bin+8)
+        if page==0 or load(page+16)+step>load(page+24) {
+            bytes=262144
+            if step+32>bytes { bytes=step+32 }
+            page=pages(bytes)
+            if page==0 { quit(2) }
+            store(page,load(base()+144))
+            store(page+8,step)
+            store(page+16,page+32)
+            store(page+24,page+bytes)
+            store(base()+144,page)
+            store(bin+8,page)
+        }
+        slot=load(page+16)
+        store(page+16,slot+step)
+    }
+    store(slot,1)
+    store(base()+160,load(base()+160)-step)
+    return slot+16
+}
+fn trace(v) {
+    if v<65536 { return 0 }
+    page=load(base()+144)
+    repeat 2147483647 {
+        if page==0 { return 0 }
+        if v>=page+48 and v<load(page+16) {
+            delta=v-page-48
+            step=load(page+8)
+            if delta/step*step==delta and load(v-16)==1 {
+                store(v-16,2)
+                store(v-8,load(base()+152))
+                store(base()+152,v)
+            }
+            return 0
+        }
+        page=load(page)
+    }
+}
+fn roots(start,count) {
+    repeat count {
+        v=load(start)
+        if v { trace(v) }
+        start=start+8
+    }
+}
+fn collect() {
+    if load(base()+240) {
+        remaining=load(base()+432)-1
+        if remaining<0 { fail("Callback step limit") }
+        store(base()+432,remaining)
+    }
+    if load(base()+160)>0 or load(base()+168) { return 0 }
+    sp=stackTop()
+    roots(sp,(load(base()+136)-sp)/8)
+    roots(base()+64,2)
+    roots(base()+176,100)
+    roots(base()+4096,30000)
+    roots(base()+300000,load(base()+128))
+    roots(base()+524288,32768)
+    roots(base()+810000,256)
+    repeat 2147483647 {
+        v=load(base()+152)
+        if v==0 { sweep(); return 0 }
+        store(base()+152,load(v-8))
+        if load(v)==4 { roots(v+16,load(v+8)) }
+        if load(v)==7 and load(v+24)!=0 { trace(load(v+24)-16) }
+    }
+}
+fn sweep() {
+    live=0
+    page=load(base()+144)
+    repeat 2147483647 {
+        if page==0 { store(base()+160,8388608+live); return 0 }
+        step=load(page+8)
+        bin=base()+800000
+        size=32
+        repeat 26 { if size<step { size=size*2; bin=bin+16 } }
+        slot=page+32
+        repeat (load(page+16)-slot)/step {
+            state=load(slot)
+            if state==2 { store(slot,1); live=live+step }
+            if state==1 {
+                store(slot,0)
+                store(slot+8,load(bin))
+                store(bin,slot)
+            }
+            slot=slot+step
+        }
+        page=load(page)
+    }
+}

@@ -1,0 +1,293 @@
+// One local document per session. Only registered functions may be called.
+// +224 export count, +232 interpreter dispatcher, +240 active callback,
+// +248..264 recovery frame, +272 packet, +280 cursor, +288 events,
+// +296 number formatting sink, +304 session token, +312 injection state.
+fn webId(name) {
+    if same(name,"webview.html") { return 6 }
+    if same(name,"webview.file") { return 7 }
+    if same(name,"webview.url") { return 8 }
+    if same(name,"webview.bind") { return 9 }
+    if same(name,"webview.emit") { return 10 }
+    return 0
+}
+fn plain(s) {
+    n=expect(s,3)
+    i=0
+    repeat n {
+        if load8(s+16+i)==0 { fail("Ожидалась строка без нулевых байтов") }
+        i=i+1
+    }
+    return s
+}
+fn join2(a,b) { return binary(a,b,16,0) }
+fn prefix(s,p) {
+    return load(s+8)>=load(p+8) and equalBytes(s+16,p+16,load(p+8))
+}
+fn dimension(v) {
+    d=value(v)
+    if d<200 or d>16384 or asFloat(d)!=load(v+8) { fail("Размер окна должен быть целым от 200 до 16384") }
+    return d
+}
+fn findExport(name) {
+    p=base()+810000
+    repeat load(base()+224) {
+        if same(load(p),name) { return load(p+8) }
+        p=p+16
+    }
+    return 0
+}
+fn bindWindow(id,name,fnValue) {
+    plain(name)
+    if load(name+8)<1 or load(name+8)>64 { fail("Ожидалось имя (1–64 байта)") }
+    if id==10 {
+        if load(base()+240)==0 { fail("webview.emit доступен внутри вызова из JavaScript") }
+        event=array(2)
+        store(event+16,name)
+        store(event+24,fnValue)
+        store(base()+288,extend(load(base()+288),event))
+    } else {
+        if load(base()+240) or load(fnValue)!=6 or load(fnValue+8)>=65536 { fail("webview.bind ожидает функцию MITQ до открытия окна") }
+        if findExport(name) { fail("Имя уже зарегистрировано") }
+        k=load(base()+224)
+        if k>=128 { fail("Слишком много функций") }
+        store(base()+810000+16*k,name)
+        store(base()+810008+16*k,fnValue)
+        store(base()+224,k+1)
+    }
+    return box(5,0)
+}
+fn windowCall(id,args) {
+    n=expect(args,4)
+    if id>=9 {
+        if n!=2 { fail("Ожидались имя и значение") }
+        return bindWindow(id,load(args+16),load(args+24))
+    }
+    if load(base()+240) { fail("Вложенные окна не поддерживаются") }
+    if n!=2 and n!=4 { fail("webview: укажите заголовок, содержимое и при необходимости ширину и высоту") }
+    title=plain(load(args+16))
+    content=plain(load(args+24))
+    width=900
+    height=640
+    if n==4 { width=dimension(load(args+32)); height=dimension(load(args+40)) }
+    if id==8 and not prefix(content,"https://") and not prefix(content,"http://") { fail("webview.url ожидает адрес http:// или https://") }
+    unpack()
+    if id==7 { content=windowFile(assetPath(content)) }
+    store(base()+304,0)
+    store(base()+312,0)
+    if id!=8 and (load(base()+224)!=0 or load(base()+232)!=0) {
+        key=alloc(16)
+        sessionBytes(key)
+        token=text(32)
+        i=0
+        repeat 16 {
+            b=load8(key+i)
+            store8(token+16+i*2,hexDigit(b/16))
+            store8(token+17+i*2,hexDigit(b-b/16*16))
+            i=i+1
+        }
+        store(base()+304,token)
+    }
+    openWindow(id,title,content,width,height)
+    tidy()
+    i=0
+    repeat load(base()+224)*2 { store(base()+810000+i*8,0); i=i+1 }
+    store(base()+224,0)
+    store(base()+232,0)
+    store(base()+304,0)
+    return box(5,0)
+}
+fn webClient() {
+    return join2(join2("@CLIENT@","('"),join2(load(base()+304),"');"))
+}
+fn hexDigit(n) { return load8("0123456789abcdef"+16+n) }
+fn hexValue(n) {
+    if n>=48 and n<=57 { return n-48 }
+    if n>=65 and n<=70 { return n-55 }
+    if n>=97 and n<=102 { return n-87 }
+    fail("Invalid escape")
+}
+fn packetByte() {
+    packet=load(base()+272)
+    i=load(base()+280)
+    if i>=load(packet+8) { return 0 }
+    return load8(packet+16+i)
+}
+fn nextByte() {
+    c=packetByte()
+    if c==0 { fail("Invalid message") }
+    store(base()+280,load(base()+280)+1)
+    return c
+}
+fn decode(depth) {
+    if depth>32 { fail("Nesting limit") }
+    c=nextByte()
+    packet=load(base()+272)
+    start=load(base()+280)
+    if c==91 {
+        cap=8
+        items=array(cap)
+        n=0
+        repeat 1048576 {
+            if packetByte()==93 {
+                nextByte()
+                store(items+8,n)
+                return items
+            }
+            if n>0 and nextByte()!=44 { fail("Invalid array") }
+            if n==cap {
+                cap=cap*2
+                larger=array(cap)
+                copy(larger+16,items+16,8*n)
+                items=larger
+            }
+            store(items+16+8*n,decode(depth+1))
+            n=n+1
+        }
+    }
+    if c==34 {
+        repeat 1048576 {
+            if nextByte()==34 {
+                size=load(base()+280)-start-1
+                s=text(size)
+                i=0
+                j=0
+                repeat size {
+                    if i<size {
+                        b=load8(packet+16+start+i)
+                        if b==37 {
+                            if i+2>=size { fail("Invalid escape") }
+                            b=hexValue(load8(packet+17+start+i))*16+hexValue(load8(packet+18+start+i))
+                            i=i+2
+                        }
+                        store8(s+16+j,b)
+                        i=i+1
+                        j=j+1
+                    }
+                }
+                store(s+8,j)
+                return s
+            }
+        }
+    }
+    repeat 128 {
+        b=packetByte()
+        if b==44 or b==93 {
+            s=slice(packet,start-1,load(base()+280))
+            if same(s,"true") { return truth(1) }
+            if same(s,"false") { return truth(0) }
+            if same(s,"null") { return box(5,0) }
+            return parse(s)
+        }
+        nextByte()
+    }
+    fail("Invalid packet")
+}
+fn addBytes(out,p,n) {
+    size=load(out+8)
+    if n>1048576-size { fail("Response too large") }
+    copy(out+16+size,p,n)
+    store(out+8,size+n)
+}
+fn addText(out,s) { addBytes(out,s+16,load(s+8)) }
+fn encode(out,v,depth) {
+    if depth>32 { fail("Nesting limit") }
+    kind=load(v)
+    n=load(v+8)
+    if kind==5 { addText(out,"null"); return 0 }
+    if kind==1 {
+        if band(n/unit(),2047)==2047 { fail("Non-finite result") }
+        store(base()+296,out)
+        printNumber(n)
+        store(base()+296,0)
+        return 0
+    }
+    if kind==2 {
+        if n { addText(out,"true") } else { addText(out,"false") }
+        return 0
+    }
+    i=0
+    if kind==3 {
+        addText(out,"\"")
+        p=load(out+8)
+        if n>(1048575-p)/3 { fail("Response too large") }
+        repeat n {
+            c=load8(v+16+i)
+            store8(out+16+p,37)
+            store8(out+17+p,hexDigit(c/16))
+            store8(out+18+p,hexDigit(c-c/16*16))
+            p=p+3
+            i=i+1
+        }
+        store(out+8,p)
+        addText(out,"\"")
+        return 0
+    }
+    if kind!=4 { fail("Invalid return type") }
+    addText(out,"[")
+    repeat n {
+        if i { addText(out,",") }
+        encode(out,load(v+16+8*i),depth+1)
+        i=i+1
+    }
+    addText(out,"]")
+}
+fn dispatchPacket() {
+    req=decode(0)
+    if packetByte()!=0 or expect(req,4)!=2 { fail("Invalid packet") }
+    name=plain(load(req+16))
+    args=load(req+24)
+    n=expect(args,4)
+    if n>256 { fail("Too many arguments") }
+    store(base()+288,array(0))
+    dispatcher=load(base()+232)
+    if dispatcher {
+        pair=array(2)
+        store(pair+16,args)
+        store(pair+24,name)
+        result=invoke(dispatcher,pair+16,2)
+    } else {
+        target=findExport(name)
+        if target==0 { fail("Unknown export") }
+        frame=array(n)
+        i=0
+        repeat n { store(frame+16+8*i,load(args+16+(n-1-i)*8)); i=i+1 }
+        result=invoke(target,frame+16,n)
+    }
+    out=text(1048576)
+    store(out+8,0)
+    addText(out,"true,")
+    encode(out,result,0)
+    addText(out,",")
+    encode(out,load(base()+288),0)
+    return slice(out,0,load(out+8))
+}
+fn reply(packet) {
+    token=load(base()+304)
+    if token==0 or load(base()+312)==0 or load(base()+240) or load(packet+8)>1048576 { return 0 }
+    if not prefix(packet,join2(token,":")) { return 0 }
+    i=33
+    repeat 17 {
+        if i>=load(packet+8) { return 0 }
+        c=load8(packet+16+i)
+        if c==58 and i>33 {
+            id=slice(packet,33,i)
+            store(base()+272,packet)
+            store(base()+280,i+1)
+            store(base()+240,1)
+            store(base()+424,67108864)
+            store(base()+432,2000000)
+            depth=load(base()+96)
+            result=tryDispatch()
+            store(base()+96,depth)
+            store(base()+240,0)
+            store(base()+272,0)
+            store(base()+288,0)
+            store(base()+296,0)
+            if result==0 { result="false,\"MITQ%20callback%20failed\",[]" }
+            return join2(join2(join2("window.__mitq_",token),join2("(",id)),join2(",",join2(result,");")))
+        }
+        if c<48 or c>57 { return 0 }
+        i=i+1
+    }
+    return 0
+}

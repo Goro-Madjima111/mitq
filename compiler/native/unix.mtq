@@ -1,0 +1,24 @@
+// Unix system calls and local WebView resources.
+fn unixCall(x64,arm,mac,a,b,c,d,e,f) {
+    op=x64
+    if archId()==2 { op=arm }
+    if archId()>=3 { op=mac }
+    return posixCall(op,a,b,c,d,e,f)
+}
+fn unixFile(name) {
+    path=name
+    if load8(name+16)!=47 and load(base()+112) {
+        dir=text(load(base()+112))
+        copy(dir+16,load(base()+104),load(dir+8))
+        path=join2(dir,name)
+    }
+    h=sys(2,path+16,0,0,0,0,0)
+    if h<0 { fail("HTML-файл не найден") }
+    sys(3,h,0,0,0,0,0)
+    return path
+}
+fn unixRandom(key) {
+    h=sys(2,"/dev/urandom"+16,0,0,0,0,0)
+    if h<0 or readSome(h,key,16)!=16 { fail("WebView session error") }
+    sys(3,h,0,0,0,0,0)
+}

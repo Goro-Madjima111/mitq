@@ -1,4 +1,4 @@
-param([ValidateSet(0,1,2)][int]$Target=$(if ($env:OS -eq 'Windows_NT') { 1 } elseif ([Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture.ToString() -eq 'Arm64') { 2 } else { 0 }))
+param([ValidateSet(0,1,2,3,4)][int]$Target=$(if ($env:OS -eq 'Windows_NT') { 1 } elseif ($IsMacOS) { if ([Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture.ToString() -eq "Arm64") { 4 } else { 3 } } elseif ([Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture.ToString() -eq 'Arm64') { 2 } else { 0 }))
 $ErrorActionPreference='Stop'
 Push-Location (Join-Path $PSScriptRoot '../..')
 try {
@@ -8,15 +8,41 @@ try {
     $vm=$frontend.Substring($frontend.IndexOf('fn interpretFunction('))
     $vm=$vm.Substring(0,$vm.IndexOf('source=__io("source")'))
     $frontend=$frontend.Substring(0,$frontend.IndexOf('target=__io("target")'))
-    $kernel=[IO.File]::ReadAllLines("$PSScriptRoot/kernel.mtq")
+    $kernel=[IO.File]::ReadAllLines("$PSScriptRoot/gc.mtq")+[IO.File]::ReadAllLines("$PSScriptRoot/kernel.mtq")
+    $client=[IO.File]::ReadAllText("$PWD/src/webview/client.js").Replace("`r","").Replace('\','\\').Replace('"','\"').Replace("`n",'\n')
+    $macAdapter=[IO.File]::ReadAllText("$PWD/compiler/native/darwin.js").Replace("`r","").Replace('\','\\').Replace('"','\"').Replace("`n",'\n')
+    $kernel=foreach ($line in $kernel) {
+        if ($line.StartsWith("fn pathArg(")) {
+            "// begin WebView"
+            foreach ($file in "bridge","windows","unix","bundle") {
+                foreach ($row in [IO.File]::ReadAllLines("$PSScriptRoot/$file.mtq")) { $row.Replace("@CLIENT@",$client).Replace("@DARWIN@",$macAdapter) }
+            }
+            "// choose Unix adapter"
+            [IO.File]::ReadAllLines("$PSScriptRoot/linux.mtq")
+            "// choose Darwin adapter"
+            foreach ($row in [IO.File]::ReadAllLines("$PSScriptRoot/darwin.mtq")) { $row.Replace("@DARWIN@",$macAdapter) }
+            "// end Unix adapter"
+            "// end WebView"
+        }
+        if ($line.StartsWith("fn configure(")) { [IO.File]::ReadAllLines("$PSScriptRoot/pack.mtq"); [IO.File]::ReadAllLines("$PSScriptRoot/packages.mtq"); [IO.File]::ReadAllLines("$PSScriptRoot/sign.mtq") }
+        $line
+    }
     # Include file access and compiler buffers only for compiler sources.
     $lines=foreach ($line in $kernel) {
+        if ($line -eq "// begin WebView") { 'if withWeb {'; continue }
+        if ($line -eq "// end WebView") { '}'; continue }
+        if ($line -eq "// choose Unix adapter") { 'if os==0 or os==2 {'; continue }
+        if ($line -eq "// choose Darwin adapter") { '} else {'; continue }
+        if ($line -eq "// end Unix adapter") { '}'; continue }
+        if ($line.EndsWith('// linux-only')) { 'if os==0 or os==2 {' }
+        $webOnly = $line.EndsWith('// web-only')
+        if ($webOnly) { 'if withWeb {' }
         if ($line.StartsWith('fn pathArg(') -or $line.Contains('if arity==65541')) { 'if tool {' }
         if ($line.StartsWith('fn invoke(')) { '}' }
         'put(kernel,"'+$line.Replace('\','\\').Replace('"','\"')+'\n")'
-        if ($line.Contains('if arity==65541')) { '}' }
+        if ($webOnly -or $line.EndsWith('// linux-only') -or $line.Contains('if arity==65541')) { '}' }
     }
-    $asm=[IO.File]::ReadAllText("$PSScriptRoot/backend.mtq").Replace("`r","")
+    $asm=[IO.File]::ReadAllText("$PSScriptRoot/elf.mtq").Replace("`r","") + "`n" + [IO.File]::ReadAllText("$PSScriptRoot/thunks.mtq").Replace("`r","") + "`n" + [IO.File]::ReadAllText("$PSScriptRoot/macho.mtq").Replace("`r","") + "`n" + [IO.File]::ReadAllText("$PSScriptRoot/backend.mtq").Replace("`r","")
     $arm=[IO.File]::ReadAllText("$PSScriptRoot/arm64.mtq").Replace("`r","")
     $tool=@'
 source=__io("source")
@@ -27,6 +53,8 @@ if not running and size(source)>=size(marker) and cut(source,0,size(marker))==ma
     endMarker=byte(source,size(marker))
     tool=endMarker==10 or endMarker==13 or endMarker<0
 }
+// A valid import always includes the literal identifier webview.
+withWeb=tool or (not running and __io("locate",source,"webview",0)>=0)
 '@
     $source=$frontend+"entries=vec()`n"+$vm+"`n"+$tool+"`nos=$Target`nkernel=vec()`n"+($lines -join "`n")+"`n"+$arm+"`n"+$asm
     [IO.File]::WriteAllText("$PWD/$dir/native.mtq",$source)
@@ -34,9 +62,12 @@ if not running and size(source)>=size(marker) and cut(source,0,size(marker))==ma
     $hostTarget = if ($win) { 1 } else { 0 }
     $suffix = if ($win) { '.exe' } else { '' }
     $hostName = if ($win) { 'mitq-native.exe' } else { 'mitq-native-linux-amd64' }
-    $outName = if ($Target -eq 2) { 'mitq-native-linux-arm64' } elseif ($Target -eq 1) { 'mitq-native.exe' } else { 'mitq-native-linux-amd64' }
-    if (-not $win -and -not $IsLinux) { throw 'Use Windows or Linux x64 for this build' }
-    if ($IsLinux -and [Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture.ToString() -eq 'Arm64') {
+    $outName = if ($Target -eq 4) { "mitq-native-darwin-arm64" } elseif ($Target -eq 3) { "mitq-native-darwin-amd64" } elseif ($Target -eq 2) { 'mitq-native-linux-arm64' } elseif ($Target -eq 1) { 'mitq-native.exe' } else { 'mitq-native-linux-amd64' }
+    if ($IsMacOS) {
+        $hostTarget=3
+        $hostName='mitq-native-darwin-amd64'
+        if ([Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture.ToString() -eq 'Arm64') { $hostTarget=4; $hostName='mitq-native-darwin-arm64' }
+    } elseif ($IsLinux -and [Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture.ToString() -eq 'Arm64') {
         $hostTarget=2
         $hostName='mitq-native-linux-arm64'
     } elseif ([Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture.ToString() -ne 'X64') { throw 'Use a supported host' }
@@ -55,4 +86,8 @@ if not running and size(source)>=size(marker) and cut(source,0,size(marker))==ma
     }
     Copy-Item -LiteralPath "$dir/first$suffix" -Destination "dist/$outName" -Force
     Copy-Item -LiteralPath "$dir/native.mtq" -Destination "dist/$outName.mtq" -Force
+    # Existing launchers keep using dist/mitq.exe or dist/mitq-<os>-<arch>.
+    $defaultName=$outName.Replace('mitq-native','mitq')
+    Copy-Item -LiteralPath "dist/$outName" -Destination "dist/$defaultName" -Force
+    if ($Target -eq 1) { Copy-Item -LiteralPath "dist/$outName" -Destination "dist/mitqc.exe" -Force }
 } finally { Pop-Location }

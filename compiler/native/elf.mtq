@@ -1,0 +1,87 @@
+// Linux x86-64 / AArch64. Console executables keep the single, static RX
+// mapping. GTK is optional even for the compiler. Only dlopen and dlsym
+// have relocation slots. The system loader seals both slots after relocation.
+fn ph(kind,flags,off,address,n,alignment) {
+    return word(kind)+word(flags)+q(off)+q(address)+q(address)+q(n)+q(n)+q(alignment)
+}
+fn dyn(tag,val) { return q(tag)+q(val) }
+fn elfHeader(cpu,entry,segments) {
+    h="\x7fELF\x02\x01\x01"+zeros(9)+word(2+cpu*65536)+word(1)
+    return h+q(entry)+q(64)+zeros(12)+word(64+56*65536)+word(segments)+word(0)
+}
+fn elf(code) {
+    cpu=62
+    reloc=6
+    loader="/lib64/ld-linux-x86-64.so.2"
+    if os==2 {
+        cpu=183
+        reloc=1025
+        loader="/lib/ld-linux-aarch64.so.1"
+    }
+    baseAddr=4194304
+    if not tool and get(state,4)!=1 {
+        n=120+size(code)
+        return elfHeader(cpu,baseAddr+120,1)+ph(1,5,0,baseAddr,n,4096)+code
+    }
+    // Match the two absolute addresses in linux.mtq. The extra mapping is
+    // beyond the maximum size of the code and packed resources.
+    got=805306368
+    names="\x00libdl.so.2\x00libc.so.6\x00dlopen\x00dlsym\x00"
+    symbols=zeros(24)+word(22)+word(18)+zeros(16)+word(29)+word(18)+zeros(16)
+    hash=word(1)+word(3)+word(1)+word(0)+word(2)+word(0)
+    rela=q(got)+word(reloc)+word(1)+q(0)+q(got+8)+word(reloc)+word(2)+q(0)
+    dynTab=dyn(1,1)+dyn(1,12)+dyn(5,got+32)+dyn(10,size(names))+dyn(6,got+96)+dyn(11,24)
+    dynTab=dynTab+dyn(4,got+168)+dyn(7,got+192)+dyn(8,size(rela))+dyn(9,24)+dyn(0,0)
+    data=pad(zeros(32)+names,96)+symbols+hash+rela+dynTab
+    span=4096+size(code)
+    off=align(span,65536)
+    // The compiler also runs on machines without glibc. It starts statically
+    // and can use the loader explicitly for interpreted scripts. GUI apps
+    // always start via PT_INTERP and do not need an installed MITQ.
+    count=7
+    if tool { count=6 }
+    h=elfHeader(cpu,baseAddr+4096,count)
+    h=h+ph(6,4,64,baseAddr+64,56*count,8)
+    if not tool { h=h+ph(3,4,512,baseAddr+512,size(loader)+1,1) }
+    h=h+ph(1,5,0,baseAddr,span,65536)+ph(1,6,off,got,65536,65536)
+    h=h+ph(2,6,off+240,got+240,size(dynTab),8)
+    h=h+ph(0x6474e552p0,4,off,got,65536,1)+ph(0x6474e551p0,6,0,0,0,16)
+    return pad(pad(pad(h,512)+loader,4096)+code,off)+pad(data,65536)
+}
+
+// Only the kernel can call foreign addresses. GTK signals with two and three
+// arguments pass their user-data pointer last. The two entry points adapt
+// that to gtkEvent(context, object, detail).
+fn linuxPrimitives() {
+    if os==0 {
+        // Align RSP for SysV, marshal six integer/pointer arguments, clear AL.
+        prim("gtkCall","\x55\x48\x89\xe5\x48\x83\xe4\xf0\x4c\x8b\x5f\x30\x4c\x8b\x0f\x4c\x8b\x47\x08\x48\x8b\x4f\x10\x48\x8b\x57\x18\x48\x8b\x77\x20\x48\x8b\x7f\x28\x31\xc0\x41\xff\xd3\xc9")
+        i=0
+        repeat 2 {
+            mark(fnBase+kernelId(["gtkSignal2","gtkSignal3"][i]))
+            emitBytes("\x48\x8d\x05\x01\x00\x00\x00\xc3")
+            if i==0 { emitBytes("\x48\x89\xf2") }
+            // Save R15 and restore MITQ state from context[0].
+            emitBytes("\x41\x57\x4c\x8b\x3a\x52\x57\x56")
+            helper(kernelId("gtkEvent"),3)
+            emitBytes("\x41\x5f\xc3")
+            i=i+1
+        }
+    }
+    if os==2 {
+        // AAPCS64: X0..X5 arguments, X16 target. Publish the value stack
+        // across a foreign call, restoring the previous top after re-entry.
+        armPrim("gtkCall","\xfd\x7b\xbe\xa9\x8a\xe3\x40\xf9\xea\x0b\x00\xf9\x9a\xe3\x00\xf9\x30\x19\x40\xf9\x21\x01\x42\xa9\x23\x09\x41\xa9\x25\x11\x40\xa9\x00\x02\x3f\xd6\xea\x0b\x40\xf9\x8a\xe3\x00\xf9\xfd\x7b\xc2\xa8")
+        i=0
+        repeat 2 {
+            mark(fnBase+kernelId(["gtkSignal2","gtkSignal3"][i]))
+            emitBytes(word(0x10000040p0)+word(0xd65f03c0p0))
+            if i==0 { emitBytes(word(0xaa0103e2p0)) }
+            // Preserve X29/LR and X26/X28, restore base and value stack.
+            emitBytes("\xfd\x7b\xbe\xa9\xfa\x73\x01\xa9\x5c\x00\x40\xf9\x9a\xe3\x40\xf9\x42\x8f\x1f\xf8\x40\x8f\x1f\xf8\x41\x8f\x1f\xf8")
+            armCall(kernelId("gtkEvent"),3)
+            emitBytes("\xfa\x73\x41\xa9\xfd\x7b\xc2\xa8\xc0\x03\x5f\xd6")
+            i=i+1
+        }
+    }
+}

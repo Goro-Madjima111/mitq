@@ -1,3 +1,4 @@
+import {checkMach,checkLinux} from './native-images.mjs';
 import {spawnSync} from 'node:child_process';
 import {chmodSync,copyFileSync,mkdirSync,mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
@@ -8,7 +9,7 @@ import assert from 'node:assert/strict';
 const root=fileURLToPath(new URL('../',import.meta.url));
 const win=process.platform==='win32';
 const ext=win?'.exe':'';
-const name=win?'mitq-native.exe':(process.arch==='arm64'?'mitq-native-linux-arm64':'mitq-native-linux-amd64');
+const name=win?'mitq-native.exe':'mitq-native-'+process.platform+'-'+(process.arch==='arm64'?'arm64':'amd64');
 const dir=mkdtempSync(join(tmpdir(),'MITQ standalone '));
 const seed=join(dir,'seed'+ext);
 const home=join(dir,'пакеты');
@@ -19,7 +20,7 @@ function run(exe,args,input='',status=0){
   assert.equal(r.status,status,r.stderr+r.stdout);
   return r.stdout;
 }
-function checkImage(path){
+function checkImage(path,mode='console'){
   const b=readFileSync(path);
   assert.ok(!b.includes(Buffer.from('MITQ-AOT-0001-RX')));
   if(win){
@@ -40,10 +41,10 @@ function checkImage(path){
     assert.equal(b.toString('ascii',dll,b.indexOf(0,dll)),'KERNEL32.dll');
     assert.deepEqual(b.subarray(imp+20,imp+40),Buffer.alloc(20));
     assert.equal(b.readUInt32LE(opt+112+13*8),0);
+  } else if(process.platform==='darwin'){
+    checkMach(b,process.arch);
   } else {
-    assert.equal(b.toString('ascii',1,4),'ELF');
-    assert.equal(b.readUInt16LE(56),1);
-    assert.equal(b.readUInt32LE(64),1); // PT_LOAD only, no loader or shared libraries
+    checkLinux(b,process.arch,mode);
   }
   return b;
 }
@@ -53,11 +54,11 @@ try{
   chmodSync(seed,0o755);
   copyFileSync(join(root,'dist',name+'.mtq'),join(dir,'compiler.mtq'));
   let compiler=seed;
-  const baseline=checkImage(seed);
+  const baseline=checkImage(seed,'compiler');
   for(let i=1;i<=3;i++){
     const next=join(dir,'compiler'+i+ext);
     run(compiler,['build','compiler.mtq','-o',next]);
-    assert.ok(checkImage(next).equals(baseline),'Bootstrap mismatch '+i);
+    assert.ok(checkImage(next,'compiler').equals(baseline),'Bootstrap mismatch '+i);
     compiler=next;
   }
   console.log('Three identical freestanding generations without templates or PATH');
@@ -83,8 +84,13 @@ try{
   compare('callback','fn inc(x){return x+1} fn dec(x){return x-1} a=[inc,dec] print a[num(input())](10)',[['0','11\n'],['1','9\n']]);
   compare('long','print input()',[['յ'.repeat(50000)+'\r\n','յ'.repeat(50000)+'\n']]);
   console.log('Dynamic arrays, imports, recursion, runtime function selection, UTF-8 and exclusive output passed');
-  for(const flag of ['--console-only','--native']){
-    const r=spawnSync(process.execPath,[join(root,'tests/test.mjs'),flag,compiler],{cwd:dir,env,encoding:'utf8',timeout:180000});
+  compare('gc',
+    'fn churn(a){local=[a,["still"+" here",4.125]] i=0 repeat num(input()){tmp=[i,[i+1,"hi"+"!"]] tmp[1][0]=i i=i+1} return [local,tmp]} keep=[[42.5,"Ա"+"Բ"]] print ["prefix"+"!",churn(keep)],keep',
+    [['30000\n','[prefix!, [[[[42.5, ԱԲ]], [still here, 4.125]], [29999, [29999, hi!]]]] [[42.5, ԱԲ]]\n']]);
+  assert.equal(run(join(dir,'gc'+ext),[],'750000\n'),'[prefix!, [[[[42.5, ԱԲ]], [still here, 4.125]], [749999, [749999, hi!]]]] [[42.5, ԱԲ]]\n');
+  console.log('GC preserved active frames, nested arrays, aliases and expression temporaries');
+  for(const flag of ['', '--native']){
+    const r=spawnSync(process.execPath,[join(root,'tests/test.mjs'),...(flag?[flag]:[]),compiler],{cwd:dir,env,encoding:'utf8',timeout:180000});
     assert.ifError(r.error);
     assert.equal(r.status,0,r.stderr);
     console.log(r.stdout.trim());

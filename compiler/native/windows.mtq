@@ -1,0 +1,250 @@
+// WebView2 COM interfaces. KERNEL32 is the only static import.
+// The callback thunk restores the MITQ base from the handler object.
+fn winString(s) {
+    n=expect(s,3)
+    out=text(2*n+2)
+    if n and MultiByteToWideChar(65001,8,s+16,n,out+16,n,0,0)==0 { fail("Invalid UTF-8") }
+    return out+16
+}
+fn fromWide(p) {
+    n=WideCharToMultiByte(65001,0,p,-1,0,0,0,0)
+    if n<=0 or n>16777216 { fail("Invalid WebView string") }
+    s=text(n-1)
+    if WideCharToMultiByte(65001,0,p,-1,s+16,n,0,0)!=n { fail("Invalid WebView string") }
+    return s
+}
+fn library(name) {
+    dll=LoadLibraryExW(winString(name),0,2048,0,0,0,0,0)
+    if dll==0 { fail("Cannot load system library") }
+    return dll
+}
+fn proc(dll,name) {
+    address=GetProcAddress(dll,name+16,0,0,0,0,0,0)
+    if address==0 { fail("Missing WebView API") }
+    return address
+}
+fn api(address,a,b,c,d) {
+    return winCall(address,a,b,c,d,0,0,0,0,0,0,0,0)
+}
+fn user(name,a,b,c,d) {
+    return api(proc(load(base()+320),name),a,b,c,d)
+}
+fn ole(name,a,b) {
+    return api(proc(load(base()+328),name),a,b,0,0)
+}
+fn method(obj,index,a,b) {
+    if obj==0 { fail("WebView2 object unavailable") }
+    return api(load(load(obj)+8*index),obj,a,b,0)
+}
+fn failed(result) { return band(result,-2147483648)!=0 }
+fn winPath(name) {
+    first=load8(name+16)
+    if first!=47 and first!=92 and (load(name+8)<2 or load8(name+17)!=58) {
+        if load(base()+112) {
+            dir=alloc(load(base()+112)+2)
+            copy(dir,load(base()+104),load(base()+112))
+            name=join2(fromWide(dir),name)
+        }
+    }
+    path=alloc(65536)
+    n=GetFullPathNameW(winString(name),32768,path,0,0,0,0,0)
+    if n==0 or n>=32768 { fail("Invalid path") }
+    return path
+}
+fn windowFile(name) {
+    if platform()!=1 { return unixFile(name) }
+    path=winPath(name)
+    h=CreateFileW(path,-2147483648,1,0,3,128,0,0)
+    if h<0 { fail("HTML-файл не найден") }
+    CloseHandle(h,0,0,0,0,0,0,0)
+    url=alloc(65536)
+    count=alloc(8)
+    store(count,32768)
+    if failed(api(proc(library("shlwapi.dll"),"UrlCreateFromPathW"),path,url,count,0)) { fail("Invalid URL") }
+    return fromWide(url)
+}
+fn sessionBytes(key) {
+    if platform()!=1 { return unixRandom(key) }
+    if failed(api(proc(library("ole32.dll"),"CoCreateGuid"),key,0,0,0)) { fail("WebView session error") }
+}
+fn handler(kind,iid) {
+    h=alloc(80)
+    store(h,h+48)
+    store(h+8,base())
+    store(h+16,kind)
+    store(h+24,load(base()+336))
+    copy(h+32,iid+16,16)
+    store(h+48,queryThunk())
+    store(h+56,refThunk())
+    store(h+64,refThunk())
+    store(h+72,eventThunk())
+    return h
+}
+fn fitView() {
+    ctrl=load(base()+344)
+    rect=base()+832000
+    if ctrl and user("GetClientRect",load(base()+336),rect,0,0) {
+        if load(rect+8)!=load(base()+352) {
+            store(base()+352,load(rect+8))
+            method(ctrl,6,rect,0)
+        }
+    }
+}
+// UrlCreateFromPathW may preserve Unicode while WebView2 escapes UTF-8.
+fn unescapeFile(uri) {
+    n=load(uri+8)
+    bytes=text(n)
+    i=0
+    j=0
+    repeat n {
+        if i<n {
+            c=load8(uri+16+i)
+            if c==37 and i+2<n {
+                c=hexValue(load8(uri+17+i))*16+hexValue(load8(uri+18+i))
+                i=i+2
+            }
+            store8(bytes+16+j,c)
+            j=j+1
+            i=i+1
+        }
+    }
+    store(bytes+8,j)
+    return bytes
+}
+fn trusted(uri) {
+    expected=load(base()+376)
+    if same(expected,"about:blank") { return same(expected,uri) }
+    if not prefix(uri,"file:///") { return 0 }
+    return same(unescapeFile(uri),unescapeFile(expected))
+}
+fn viewString(obj,id) {
+    out=base()+832032
+    store(out,0)
+    if failed(method(obj,id,out,0)) or load(out)==0 { return "" }
+    s=fromWide(load(out))
+    ole("CoTaskMemFree",load(out),0)
+    return s
+}
+fn evaluate(view,js) {
+    if js and failed(method(view,29,winString(js),0)) { fail("WebView2 ExecuteScript failed") }
+}
+fn winEvent(self,a,b) {
+    kind=load(self+16)
+    hwnd=load(base()+336)
+    if hwnd==0 or hwnd!=load(self+24) { return 0 }
+    if kind<3 and (failed(a) or b==0) { fail("WebView2 initialization failed") }
+    if kind==1 {
+        callback=handler(2,"\xf3\x19\x48\x6c\xb7\xc9\x60\x42\x81\x27\xc9\xf5\xbd\xe7\xf6\x8c")
+        if failed(method(b,3,hwnd,callback)) { fail("Cannot create WebView2 controller") }
+    }
+    if kind==2 {
+        method(b,1,0,0)
+        store(base()+344,b)
+        fitView()
+        out=alloc(8)
+        if failed(method(b,25,out,0)) { fail("Cannot access WebView2") }
+        view=load(out)
+        cookie=alloc(8)
+        close=handler(5,"\xe0\xe9\x19\x5c\x2f\x09\x6b\x48\xaf\xfa\xca\x82\x31\x91\x30\x39")
+        method(view,59,close,cookie)
+        if load(base()+304) {
+            nav=handler(3,"\xbf\x35\x3a\xd3\x49\x1c\x98\x4f\x93\xab\x00\x6e\x05\x33\xfe\x1c")
+            msg=handler(4,"\x19\x3f\x21\x57\xe6\x00\xfa\x49\x8e\x07\x89\x8e\xa0\x1e\xcb\xd2")
+            if failed(method(view,15,nav,cookie)) or failed(method(view,34,msg,cookie)) { fail("Cannot bind WebView2 events") }
+        }
+        method(b,4,1,0)
+        if failed(method(view,load(base()+360),winString(load(base()+368)),0)) { fail("WebView2 navigation failed") }
+        method(view,2,0,0)
+    }
+    if kind==3 and load(base()+312)==0 {
+        ok=alloc(8)
+        if not failed(method(b,3,ok,0)) and load(ok) and trusted(viewString(a,4)) {
+            store(base()+312,1)
+            evaluate(a,webClient())
+        }
+    }
+    if kind==4 and load(base()+240)==0 and trusted(viewString(b,3)) {
+        evaluate(a,reply(viewString(b,5)))
+        collect()
+    }
+    if kind==5 { user("PostMessageW",hwnd,16,0,0) }
+    return 0
+}
+fn adjacent(file) {
+    path=alloc(65536)
+    n=GetModuleFileNameW(0,path,32768,0,0,0,0,0)
+    if n==0 or n>32730 { fail("Application path too long") }
+    repeat n {
+        if load8(path+2*n-2)==92 and load8(path+2*n-1)==0 {
+            copy(path+2*n,winString(file),2*load(file+8)+2)
+            return path
+        }
+        n=n-1
+    }
+    fail("Missing application directory")
+}
+fn openWindow(id,title,content,width,height) {
+    if platform()!=1 { return unixWindow(id,title,content,width,height) }
+    if load(base()+320)==0 {
+        store(base()+320,library("user32.dll"))
+        store(base()+328,library("ole32.dll"))
+    }
+    if load(base()+392) { dll=winPath(assetPath("WebView2Loader.dll")) } else { dll=adjacent("WebView2Loader.dll") }
+    loader=LoadLibraryExW(dll,0,2304,0,0,0,0,0)
+    if loader==0 { fail("WebView2Loader.dll должен находиться рядом с приложением") }
+    create=proc(loader,"CreateCoreWebView2EnvironmentWithOptions")
+    if failed(ole("CoInitializeEx",0,2)) { fail("Cannot initialize COM") }
+    store(base()+360,5)
+    store(base()+368,content)
+    store(base()+376,content)
+    if id==6 { store(base()+360,6); store(base()+376,"about:blank") }
+    style=0x02cf0000p0
+    rect=alloc(16)
+    store32(rect+8,width)
+    store32(rect+12,height)
+    user("AdjustWindowRect",rect,style,0,0)
+    width=load(rect+8)-load(rect)
+    height=width/65536/65536
+    width=band(width,65535)
+    hwnd=winCall(proc(load(base()+320),"CreateWindowExW"),0,winString("STATIC"),winString(title),style,-2147483648,-2147483648,width,height,0,0,0,0)
+    if hwnd==0 { fail("Cannot create window") }
+    store(base()+336,hwnd)
+    user("ShowWindow",hwnd,5,0,0)
+    callback=handler(1,"\x89\x33\x8a\x4e\xd8\xc9\xd2\x4b\xb6\xb5\x12\x4f\xee\x6c\xc1\x4d")
+    profile=alloc(65536)
+    n=GetEnvironmentVariableW(winString("MITQ_HOME"),profile,32700,0,0,0,0,0)
+    if n==0 {
+        n=GetEnvironmentVariableW(winString("USERPROFILE"),profile,32700,0,0,0,0,0)
+        if n==0 or n>=32700 { fail("Missing profile path") }
+        copy(profile+2*n,winString("/.mitq"),14)
+        n=n+6
+    }
+    if n>=32700 { fail("Invalid profile path") }
+    CreateDirectoryW(profile,0,0,0,0,0,0,0)
+    copy(profile+2*n,winString("/WebView2"),20)
+    if failed(api(create,0,profile,0,callback)) { fail("WebView2 Runtime unavailable") }
+    msg=alloc(64)
+    pump(hwnd,msg)
+    store(base()+336,0)
+    ctrl=load(base()+344)
+    if ctrl { method(ctrl,24,0,0); method(ctrl,2,0,0) }
+    store(base()+344,0)
+    store(base()+352,0)
+    store(base()+368,0)
+    store(base()+376,0)
+    ole("CoUninitialize",0,0)
+    FreeLibrary(loader,0,0,0,0,0,0,0)
+}
+fn pump(hwnd,msg) {
+    repeat 2147483647 {
+        if user("IsWindow",hwnd,0,0,0)==0 { return 0 }
+        if user("GetMessageW",msg,0,0,0)<=0 { return 0 }
+        if load(msg)==hwnd and band(load(msg+8),-1)==16 {
+            user("DestroyWindow",hwnd,0,0,0)
+            return 0
+        }
+        user("TranslateMessage",msg,0,0,0)
+        user("DispatchMessageW",msg,0,0,0)
+        fitView()
+    }
+}

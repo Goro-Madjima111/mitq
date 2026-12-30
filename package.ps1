@@ -14,7 +14,7 @@ try {
         if ($name -match '/\.git(/|$)|^MITQ/examples/check/|^MITQ/dist/testview(-compiler)?\.(exe|rt)$'){continue}
         if ($name -match '__pycache__|\.pyc?$'){throw "Unexpected source $name"}
         $part=[IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive,$file.FullName,$name)
-        if ($name -match '^MITQ/dist/mitq-((linux|darwin)-|native-linux-(amd64|arm64)$)') { $part.ExternalAttributes=493 -shl 16 }
+        if ($name -match '^MITQ/dist/(legacy/)?mitq-((linux|darwin)-|native-(linux|darwin)-(amd64|arm64)$)') { $part.ExternalAttributes=493 -shl 16 }
     }
  }
 } finally {$archive.Dispose()}

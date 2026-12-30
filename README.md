@@ -8,19 +8,11 @@ MITQ — язык для консольных и оконных приложен
 
 **[Руководство по языку](docs/guide.md)** · [Примеры](examples) · [Расширение для Cursor и VS Code](editor/mitq.vsix)
 
-## Самостоятельная консольная версия
+## MITQ Native
 
-[MITQ Native](docs/native.md) для Windows x64, Linux x64 и Linux ARM64 умеет собирать себя и приложения без C, Zig и готовых нативных шаблонов. В [отдельном архиве](MITQ-native.zip) лежат только консольные сборки, исходники для самосборки, примеры и руководство. Эта версия пока не включает WebView и команды менеджера пакетов. Основная версия с поддержкой macOS и WebView остаётся доступна.
+[MITQ Native](docs/native.md) используется по умолчанию на Windows x64, Linux x64 и ARM64, macOS Intel и Apple Silicon. Компилятор, менеджер пакетов и сборщик мусора написаны на MITQ. Сборка приложений и самосборка обходятся без C и Zig. [Скачать архив](MITQ-native.zip) с готовыми программами, исходниками для самосборки и примерами.
 
-В рабочем каталоге Windows выполните
-
-```powershell
-.\dist\mitq-native.exe examples\dispatch.mtq
-.\dist\mitq-native.exe build examples\dispatch.mtq -o Dispatch
-.\Dispatch.exe
-```
-
-Для редактирования генератора используйте [backend.mtq](compiler/native/backend.mtq), [arm64.mtq](compiler/native/arm64.mtq) и [kernel.mtq](compiler/native/kernel.mtq). Сценарий `.\compiler\native\build.ps1` объединяет их с общим парсером и интерпретатором и запускает предыдущий MITQ Native. Параметр `-Target` выбирает Linux x64 (0), Windows x64 (1) или Linux ARM64 (2). При сборке для текущей платформы скрипт сравнивает два поколения. Команда `node tests/freestanding.mjs` проверяет независимость от основной поставки. Для обновления архива выполните `.\compiler\native\package.ps1`.
+Для окон нужен системный веб-движок. На Linux MITQ Native напрямую вызывает GTK 3 и WebKitGTK 4.1 или 4.0. В Ubuntu 24.04 установите `sudo apt install libwebkit2gtk-4.1-0`. Версии macOS экспериментальные. [Требования и команды установки](docs/packages.md).
 
 ## Запуск по имени
 
@@ -32,19 +24,19 @@ MITQ — язык для консольных и оконных приложен
 
 ## Сборка в один файл
 
-Команда `mitq build main.mtq` создаёт рядом с программой `main.exe` на Windows или `main` на Linux и macOS. В версии из `dist` уже есть генератор кода и библиотека времени выполнения. Zig, GCC и заголовки C для сборки программ MITQ не нужны. После установки webview выполните `mitq build examples/estimate/main.mtq -o Estimate`, чтобы собрать пример вместе с HTML, CSS и JavaScript. [Сборка и системные требования](docs/build.md).
+Команда `mitq build main.mtq` создаёт рядом с программой `main.exe` на Windows или `main` на Linux и macOS. MITQ создаёт исполняемый файл напрямую. Zig, GCC и заголовки C для сборки программ MITQ не нужны. После установки webview выполните `mitq build examples/estimate/main.mtq -o Estimate`, чтобы собрать пример вместе с HTML, CSS и JavaScript. [Сборка и системные требования](docs/build.md).
 
 ## Самокомпиляция
 
-[Компилятор написан на MITQ](compiler/compiler.mtq). Готовый `mitqc` может собрать следующую версию из одного файла исходников. На Windows из корня проекта выполните
+[Компилятор написан на MITQ](compiler/native). Готовый `mitqc` может собрать следующую версию из одного файла исходников. На Windows из корня проекта выполните
 
 ```powershell
-.\dist\mitqc.exe build compiler\compiler.mtq -o mitqc-next
+.\dist\mitqc.exe build dist\mitq-native.exe.mtq -o mitqc-next
 .\mitqc-next.exe build examples\functions.mtq -o Functions
 .\Functions.exe
 ```
 
-Для самой первой сборки на любой поддерживаемой платформе используйте `mitq build compiler/compiler.mtq -o mitqc`. [Как проверить самосборку и изменить компилятор](docs/selfhost.md).
+[Как проверить самосборку и изменить компилятор](docs/selfhost.md).
 
 ## Менеджер пакетов и WebView
 
@@ -57,7 +49,7 @@ mitq examples/desktop/main.mtq
 
 [Таймер MITQ Focus](examples/desktop/main.mtq) открывается в отдельном окне. На Windows оставьте WebView2Loader.dll рядом с mitq.exe. Нужен Edge WebView2 Runtime. На macOS используется WKWebView, на Linux — GTK 3 и WebKitGTK. [Установка, API, системные требования и собственные пакеты](docs/packages.md).
 
-[Смета проекта](examples/estimate/main.mtq) показывает, как [вызывать MITQ из JavaScript и получать события](docs/bridge.md). При изменении встроенного клиента `src/webview/client.js` выполните `node src/webview/embed.mjs` перед сборкой интерпретатора.
+[Смета проекта](examples/estimate/main.mtq) показывает, как [вызывать MITQ из JavaScript и получать события](docs/bridge.md). Изменения клиента `src/webview/client.js` подхватываются при пересборке Native.
 
 
 ## Функции
@@ -84,34 +76,18 @@ mitq examples/desktop/main.mtq
 
 Для подсветки откройте палитру команд редактора, выберите **Extensions: Install from VSIX...** и укажите `editor/mitq.vsix`. Если редактор уже показывает MITQ для файлов .mtq, этот шаг можно пропустить.
 
-## Разработчикам MITQ
+## Разработка и проверка
 
-[Исходный код на MITQ](compiler/compiler.mtq) содержит общий лексер и парсер, интерпретатор, генераторы x86-64 и ARM64, сборщик образов приложений и обработчики вызовов из WebView для скриптов. Изменение этого файла можно проверить без C и Zig. Из корня проекта в Windows выполните
-
-```powershell
-.\dist\mitq.exe build compiler/compiler.mtq -o mitq-next
-.\mitq-next.exe examples/order.mtq
-.\mitq-next.exe build examples/functions.mtq -o Functions
-.\Functions.exe
-```
-
-[Самосборка на всех платформах](docs/selfhost.md) описывает передачу готовых шаблонов между поколениями. Файлы из старых выпусков могут не поддерживать новый служебный интерфейс. Используйте исполняемый файл из того же выпуска, что и исходник.
-
-Для обновления исполняемого файла текущей платформы в `dist` запустите `.\build.ps1` из PowerShell 7. Сценарий сравнит два поколения и проверит запуск примера перед заменой файлов. В Linux и macOS сначала выдайте файлу своей платформы право на запуск через `chmod +x`.
-
-### Пересборка системного слоя
-
-В [src/runner.c](src/runner.c) и подключаемых заголовках остаётся код на C для работы с памятью, значениями, файлами, пакетами и системными WebView. Для выпуска пяти вариантов из Windows запустите `.\build.ps1 -RebuildRuntime`. Нужны готовый `dist/mitq.exe` с командой `emit` и [Zig 0.14.1](https://ziglang.org/download/). Сценарий получает машинный код из MITQ, собирает нативные шаблоны и сравнивает два поколения Windows-компилятора.
-
-Для локальной сборки через GCC или Clang см. [команды CI](.github/workflows/test.yml). Команда `emit compiler/compiler.mtq 1 seed.code seed.data` создаёт два файла для встраивания при компоновке. Выберите 0 для x86-64 Linux/macOS, 1 для Windows x64 или 2 для ARM64 Linux/macOS. При локальной сборке без встроенного набора шаблонов держите `mitq.rt` и `mitqc.rt` рядом с программой.
-
-### Проверки
-
-Из корня проекта выполните с Node.js 22+ и укажите исполняемый файл своей платформы.
+В PowerShell 7 из корня проекта выполните
 
 ```powershell
-node tests/test.mjs dist/mitq.exe
-node tests/selfhost.mjs dist/mitq.exe
+.\build.ps1
+node tests/freestanding.mjs
+node tests/native-images.mjs
+node tests/native-https.mjs dist/mitq.exe
+node tests/native-webview.mjs dist/mitq.exe
 ```
 
-Вторая команда проверяет повторяемость самосборки, сравнивает результаты интерпретации и нативных программ, проверяет генерацию кода и заголовки Mach-O. Для проверки графики соберите `testview` с шаблонами по инструкциям CI и передайте путь к нему команде `node tests/webview.mjs`. Тестовые окна закрываются автоматически.
+Для Unix укажите путь к своей сборке из таблицы. Тест HTTPS использует локальный сервер и временный сертификат, для него нужен OpenSSL. Оконные тесты требуют графического сеанса. Node.js используется для тестов.
+
+Команда `.\build.ps1 -All` собирает все пять вариантов. Сценарий `.\compiler\native\package.ps1` выпускает MITQ-native.zip. Сценарий `.\package.ps1` создаёт архив всего проекта, включая историческую версию. Старые бинарники хранятся в `dist/legacy`. Опции `-Legacy` и `-RebuildRuntime` относятся только к этой версии. Они не участвуют в сборке Native.

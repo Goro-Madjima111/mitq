@@ -1,0 +1,134 @@
+// The same asset allowlist as the classic packager. Do not follow links.
+fn isAsset(leaf) {
+    n=load(leaf+8)
+    ext=text(9)
+    i=n
+    repeat n {
+        i=i-1
+        c=load8(leaf+16+i)
+        if n-i>8 { return 0 }
+        if c>=65 and c<=90 { c=c+32 }
+        store8(ext+16+8-n+i,c)
+        if c==46 {
+            s=slice(ext,8-n+i,8)
+            return same(s,".html") or same(s,".htm") or same(s,".css") or same(s,".js") or same(s,".mjs") or same(s,".svg") or same(s,".png") or same(s,".jpg") or same(s,".jpeg") or same(s,".webp") or same(s,".gif") or same(s,".ico") or same(s,".avif") or same(s,".woff") or same(s,".woff2") or same(s,".ttf") or same(s,".otf") or same(s,".wasm")
+        }
+    }
+    return 0
+}
+fn recordAsset(name,file) {
+    length=load(name+8)
+    total=load(base()+408)+16+length
+    if file { total=total+load(file+8) }
+    if length>4096 or total>536870912 or load(base()+416)>=16384 { fail("Too many resources or project too large") }
+    p=alloc(24)
+    store(p,load(base()+400))
+    store(p+8,name)
+    store(p+16,file)
+    store(base()+400,p)
+    store(base()+408,total)
+    store(base()+416,load(base()+416)+1)
+}
+fn packChild(dir,prefix,leaf,folder,depth) {
+    n=load(leaf+8)
+    if n==0 or load8(leaf+16)==46 or (folder and same(leaf,"node_modules")) { return 0 }
+    if not folder and not isAsset(leaf) { return 0 }
+    i=0
+    repeat n {
+        c=load8(leaf+16+i)
+        if c==47 or c==92 or c==58 or (i==n-1 and (c==46 or c==32)) { fail("Invalid asset name") }
+        i=i+1
+    }
+    name=join2(prefix,leaf)
+    path=join2(dir,leaf)
+    if folder {
+        recordAsset(name,0)
+        packDir(join2(path,"/"),join2(name,"/"),depth+1)
+    } else { recordAsset(name,readFile(localPath(path))) }
+}
+fn packDir(dir,prefix,depth) {
+    if depth>32 { fail("Resource depth limit") }
+    data=alloc(65536)
+    if platform()==1 {
+        h=FindFirstFileW(winString(join2(dir,"*")),data,0,0,0,0,0,0)
+        if h<0 { fail("Cannot list project") }
+        repeat 2147483647 {
+            if band(load(data),1026)==0 { packChild(dir,prefix,fromWide(data+44),band(load(data),16)!=0,depth) }
+            if FindNextFileW(h,data,0,0,0,0,0,0)==0 {
+                err=GetLastError(0,0,0,0,0,0,0,0)
+                FindClose(h,0,0,0,0,0,0,0)
+                if err!=18 { fail("Cannot enumerate project") }
+                return 0
+            }
+        }
+    }
+    h=openFile(dir+16)
+    if h<0 { fail("Cannot list project") }
+    offset=alloc(8)
+    repeat 2147483647 {
+        n=unixCall(217,61,344,h,data,65536,offset,0,0)
+        if n<0 { fail("Cannot enumerate project") }
+        if n==0 { closeFile(h); return 0 }
+        pos=0
+        repeat n {
+            if pos<n {
+                row=data+pos
+                len=band(load(row+16),65535)
+                if len<20 or len>n-pos { fail("Invalid directory entry") }
+                entry=row+19
+                if archId()>=3 { entry=row+21 }
+                typ=load8(entry-1)
+                if typ==4 or typ==8 {
+                    k=0
+                    repeat row+len-entry { if load8(entry+k)!=0 { k=k+1 } }
+                    if entry+k>=row+len { fail("Invalid asset name") }
+                    leaf=text(k)
+                    copy(leaf+16,entry,k)
+                    packChild(dir,prefix,leaf,typ==4,depth)
+                }
+                pos=pos+len
+            }
+        }
+    }
+}
+fn packProject() {
+    dir="./"
+    n=load(base()+112)
+    if n {
+        if platform()==1 {
+            buf=alloc(n+2)
+            copy(buf,load(base()+104),n)
+            dir=fromWide(buf)
+        } else {
+            dir=text(n)
+            copy(dir+16,load(base()+104),n)
+        }
+    }
+    packDir(dir,"",0)
+    if platform()==1 {
+        recordAsset("WebView2Loader.dll",readFile(adjacent("WebView2Loader.dll")))
+        recordAsset("WebView2-LICENSE.txt",readFile(adjacent("WebView2-LICENSE.txt")))
+        recordAsset("WebView2-NOTICE.txt",readFile(adjacent("WebView2-NOTICE.txt")))
+    }
+    out=text(load(base()+408)+8)
+    store(out+16,load(base()+416))
+    p=load(base()+400)
+    cursor=out+24+load(base()+408)
+    repeat load(base()+416) {
+        name=load(p+8)
+        file=load(p+16)
+        size=-1
+        if file {
+            size=load(file+8)
+            cursor=cursor-size
+            copy(cursor,file+16,size)
+        }
+        n=load(name+8)
+        cursor=cursor-n-16
+        store(cursor,n)
+        store(cursor+8,size)
+        copy(cursor+16,name+16,n)
+        p=load(p)
+    }
+    return out
+}

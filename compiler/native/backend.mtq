@@ -4,15 +4,9 @@ fn q(x) { return word(x)+word(0) }
 fn zeros(n) { return __io("zeros",n) }
 fn pad(s,n) { return s+zeros(n-size(s)) }
 fn align(n,k) { return div(n+k-1,k)*k }
-fn elf(code) {
-    n=120+size(code)
-    arch=62
-    if os==2 { arch=183 }
-    h="\x7fELF\x02\x01\x01"+zeros(9)+word(2+arch*65536)+word(1)
-    h=h+q(4194424)+q(64)+zeros(12)+word(64+56*65536)+word(1)+word(0)
-    return h+word(1)+word(5)+q(0)+q(4194304)+q(4194304)+q(n)+q(n)+q(4096)+code
-}
-apis=["GetStdHandle","WriteFile","ReadFile","VirtualAlloc","ExitProcess","GetCommandLineW","CreateFileW","CloseHandle","GetConsoleOutputCP","SetConsoleOutputCP","GetLastError","GetConsoleMode","ReadConsoleW","WideCharToMultiByte","GetEnvironmentVariableW"]
+apis=["GetStdHandle","WriteFile","ReadFile","VirtualAlloc","ExitProcess","GetConsoleOutputCP","SetConsoleOutputCP","GetLastError","GetConsoleMode","ReadConsoleW","WideCharToMultiByte"]
+extraApis=["GetEnvironmentVariableW","GetCommandLineW","CreateFileW","CloseHandle","CreateDirectoryW","DeleteFileW","FindFirstFileW","FindNextFileW","FindClose","CreatePipe","SetHandleInformation","GetSystemDirectoryW","CreateProcessW","WaitForSingleObject","GetExitCodeProcess","MultiByteToWideChar","GetModuleFileNameW","GetProcAddress","GetTempPathW","GetFullPathNameW","LoadLibraryExW","RemoveDirectoryW","FreeLibrary"]
+if withWeb { i=0; repeat len(extraApis) { apis=append(apis,extraApis[i]); i=i+1 } }
 fn section(name,addr,n,off,flags) {
     return pad(name,8)+word(n)+word(addr)+word(align(n,512))+word(off)+zeros(12)+word(flags)
 }
@@ -21,21 +15,24 @@ fn pe(code) {
     table=""
     i=0
     repeat len(apis) {
-        table=table+q(4480+size(names))
+        table=table+q(5216+size(names))
         names=names+zeros(2)+apis[i]+chr(0)
         names=pad(names,align(size(names),2))
         i=i+1
     }
-    dll=word(4160)+zeros(8)+word(4448)+word(4288)
-    data=pad(dll,64)+pad(table,128)+pad(table,128)+zeros(32)+pad("KERNEL32.dll",32)+names
+    dll=word(4160)+zeros(8)+word(5184)+word(4672)
+    data=pad(dll,64)+pad(table,512)+pad(table,512)+pad("KERNEL32.dll",32)+names
     header="MZ"+zeros(58)+word(64)+"PE"+zeros(2)+word(0x28664p0)+zeros(12)+word(0x2200f0p0)
-    opt=word(523)+word(align(size(code),512))+word(1024)+word(0)+word(8192)+word(8192)
+    opt=word(523)+word(align(size(code),512))+word(4096)+word(0)+word(8192)+word(8192)
     opt=opt+word(1073741824)+word(1)+word(4096)+word(512)
     opt=opt+word(6)+word(0)+word(6)+word(0)+word(8192+align(size(code),4096))+word(512)+word(0)+word(0x81600003p0)
     opt=opt+q(8388608)+q(4096)+q(1048576)+q(4096)+word(0)+word(16)
-    opt=opt+zeros(8)+word(4096)+word(40)+zeros(80)+word(4288)+word(128)+zeros(24)
-    sections=section(".idata",4096,size(data),512,0xc0000040p0)+section(".text",8192,size(code),1536,0x60000020p0)
-    return pad(header+opt+sections,512)+pad(data,1024)+pad(code,align(size(code),512))
+    opt=opt+zeros(8)+word(4096)+word(40)+zeros(80)+word(4672)+word(512)+zeros(24)
+    sections=section(".idata",4096,size(data),512,0xc0000040p0)+section(".text",8192,size(code),4608,0x60000020p0)
+    if get(state,4)==1 and not get(state,5) {
+        opt=cut(opt,0,68)+chr(2)+cut(opt,69,size(opt))
+    }
+    return pad(header+opt+sections,512)+pad(data,4096)+pad(code,align(size(code),512))
 }
 
 pieces=vec()
@@ -70,6 +67,12 @@ fn osCalls() {
         id=__io("find",symbols,"@"+apis[i])
         if id>=0 {
             mark(fnBase+id)
+            if apis[i]=="CreateProcessW" {
+                // Ten arguments. STARTUPINFO and PROCESS_INFORMATION are the final pair.
+                emitBytes("\x55\x48\x89\xe5\x48\x83\xe4\xf0\x48\x83\xec\x50\x48\x8b\x4f\x48\x48\x8b\x57\x40\x4c\x8b\x47\x38\x4c\x8b\x4f\x30")
+                k=0
+                repeat 6 { emitBytes("\x48\x8b\x47"+chr(40-8*k)+"\x48\x89\x44\x24"+chr(32+8*k)); k=k+1 }
+            } else {
             // (arg1,...,arg8), Windows shadow space and alignment.
             emitBytes("\x55\x48\x89\xe5\x48\x83\xe4\xf0\x48\x83\xec\x40")
             emitBytes("\x48\x8b\x4f\x38\x48\x8b\x57\x30\x4c\x8b\x47\x28\x4c\x8b\x4f\x20")
@@ -78,7 +81,8 @@ fn osCalls() {
                 emitBytes("\x48\x8b\x47"+chr(24-8*k)+"\x48\x89\x44\x24"+chr(32+8*k))
                 k=k+1
             }
-            emitBytes("\xff\x15"+word(4288+8*i-8192-here()-6)+"\xc9\xc3")
+            }
+            emitBytes("\xff\x15"+word(4672+8*i-8192-here()-6)+"\xc9\xc3")
         }
         i=i+1
     }
@@ -88,13 +92,20 @@ fn prim(name,body) {
     if id>=0 { mark(fnBase+id); emitBytes(body+"\xc3") }
 }
 fn primitives() {
+    windows=0
+    if os==1 { windows=1 }
     osCalls()
+    if withWeb { webPrimitives() }
     x="\x48\x8b\x07"
     pair="\x48\x8b\x47\x08\x48\x8b\x0f"
+    prim("mainCount","\x4c\x89\xe0")
+    prim("stackLimit","\x4c\x89\xe8")
+    prim("stackTop","\x48\x89\xe0")
     prim("base","\x4c\x89\xf8")
     prim("setBase","\x4c\x8b\x3f")
     prim("initial","\x4c\x89\xf0")
-    prim("platform","\xb8"+word(os))
+    prim("platform","\xb8"+word(windows))
+    prim("archId","\xb8"+word(os))
     prim("load",x+"\x48\x8b\x00")
     prim("load8",x+"\x0f\xb6\x00")
     prim("store",pair+"\x48\x89\x08")
@@ -113,7 +124,15 @@ fn primitives() {
     prim("fpDiv",fp+"\x5e"+end)
     prim("fpLt","\xf2\x0f\x10\x47\x08\x31\xc0\x66\x0f\x2e\x07\x0f\x92\xc0")
     prim("fpEq","\xf2\x0f\x10\x47\x08\x31\xc0\x66\x0f\x2e\x07\x0f\x94\xc0")
-    prim("sys","\x48\x8b\x47\x30\x48\x8b\x77\x20\x48\x8b\x57\x18\x4c\x8b\x57\x10\x4c\x8b\x47\x08\x4c\x8b\x0f\x48\x8b\x7f\x28\x0f\x05")
+    prim("band",pair+"\x21\xc8")
+    prim("bx",pair+"\x31\xc8")
+    prim("rotr",pair+"\xd3\xc8")
+    if os==3 {
+        prim("posixCall","\x48\x8b\x47\x30\x48\x8b\x77\x20\x48\x8b\x57\x18\x4c\x8b\x57\x10\x4c\x8b\x47\x08\x4c\x8b\x0f\x48\x8b\x7f\x28\x50\x05\x00\x00\x00\x02\x0f\x05\x59\x73\x04\x48\xf7\xd8\xc3\x83\xf9\x02\x75\x07\x85\xd2\x74\x0f\x31\xc0\xc3\x83\xf9\x2a\x75\x07\x89\x07\x89\x57\x04\x31\xc0\xc3")
+    } else {
+        prim("posixCall","\x48\x8b\x47\x30\x48\x8b\x77\x20\x48\x8b\x57\x18\x4c\x8b\x57\x10\x4c\x8b\x47\x08\x4c\x8b\x0f\x48\x8b\x7f\x28\x0f\x05")
+    }
+    prim("linuxCall","\x48\x8b\x47\x30\x48\x8b\x77\x20\x48\x8b\x57\x18\x4c\x8b\x57\x10\x4c\x8b\x47\x08\x4c\x8b\x0f\x48\x8b\x7f\x28\x0f\x05")
 }
 
 fn pushInt(n) { emitBytes("\x68"+word(n)) }
@@ -166,7 +185,7 @@ fn enterFrame(id,pc) {
         }
         if not scanning {
             if total>384 { error(0,"Too many locals") }
-            if os==2 { armFrame(k,total); return locals }
+            if (os==2 or os==4) { armFrame(k,total); return locals }
             emitBytes("\x55\x48\x89\xe5")
             j=0
             repeat k {
@@ -179,6 +198,11 @@ fn enterFrame(id,pc) {
     }
 }
 fn nativeBuiltin(name) {
+    if name=="webview.html" { return 6 }
+    if name=="webview.file" { return 7 }
+    if name=="webview.url" { return 8 }
+    if name=="webview.bind" { return 9 }
+    if name=="webview.emit" { return 10 }
     if name=="len" { return 1 }
     if name=="append" { return 2 }
     if name=="input" { return 3 }
@@ -201,12 +225,15 @@ fn rawBinary(op) {
 fn generate() {
     if size(symbols)>30000 { error(0,"Too many symbols") }
     repeat objBase+size(symbols)+1 { put(labels,-1) }
-    if os==2 { armEntry(); armPrimitives() } else {
-    emitBytes("\x49\x89\xe6\x31\xed\x45\x31\xff")
+    if (os==2 or os==4) { armEntry(); armPrimitives() } else {
+    emitBytes("\x49\x89\xe5\x49\x89\xfc") // save initial RSP and argc
+    if os==3 { emitBytes("\x4c\x8d\x76\xf8\x31\xed\x45\x31\xff") }
+    else { emitBytes("\x49\x89\xe6\x31\xed\x45\x31\xff") }
     helper(kernelId("init"),0)
     rel("\xe9",boundary)
     primitives()
     }
+    if withWeb { linuxPrimitives() }
     locals=false
     pc=0
     call=kernelId("invoke")
@@ -221,12 +248,15 @@ fn generate() {
         op=row[0]
         n=row[1]
         id=row[2]
+        if not raw and (op==14 or op==6) {
+            if (os==2 or os==4) { armCall(kernelId("collect"),0) } else { helper(kernelId("collect"),0) }
+        }
         if op=="begin" {
             mark(fnBase+id)
             locals=enterFrame(id,pc)
         }
         if op=="end" { locals=false }
-        if os==2 { armRow(row,locals,raw) } else {
+        if (os==2 or os==4) { armRow(row,locals,raw) } else {
         if op=="jump" { rel("\xe9",n) }
         if op==0 {
             v=get(values,n)
@@ -328,7 +358,7 @@ fn generate() {
         }
     }
     mark(pc)
-    if os==2 { armConst(0); armCall(kernelId("quit"),1) }
+    if (os==2 or os==4) { armConst(0); armCall(kernelId("quit"),1) }
     else { pushInt(0); helper(kernelId("quit"),1) }
     i=0
     repeat size(values) {
@@ -359,6 +389,16 @@ fn generate() {
         }
         i=i+1
     }
+    // Executable-relative archive, outside the addressable user literals.
+    if withWeb {
+    // Strings and callable names have byte lengths. AArch64 instructions
+    // must start on a four-byte boundary, even after an odd-sized name.
+    if os==2 or os==4 { emitBytes(zeros(mod(4-mod(here(),4),4))) }
+    mark(fnBase+kernelId("assets"))
+    if os==2 or os==4 { emitBytes(word(0x10000040p0)+word(0xd65f03c0p0)) }
+    else { emitBytes("\x48\x8d\x05\x01\x00\x00\x00\xc3") }
+    if get(state,4)==1 { emitBytes(__io("assets")) } else { emitBytes(q(0)) }
+    }
     return finish()
 }
 
@@ -376,14 +416,18 @@ if not running {
 if tool { set(state,4,2) }
 set(state,0,scan(source))
 set(state,1,0)
+if running {
+    packageName=__io("package")
+    set(state,2,packageName)
+    if packageName!="" and peek()=="" { error(1,"Пустая библиотека") }
+}
 program(0)
-if get(state,4)==1 { error(0,"Use the platform build for WebView") }
 if running { interpret() } else {
     fnBase=size(ir)+1
     litBase=fnBase+size(symbols)
     objBase=litBase+size(values)
     code=generate()
-    if os==1 { image=pe(code) } else { image=elf(code) }
+    if os>=3 { image=mach(code) } else { if os==1 { image=pe(code) } else { image=elf(code) } }
     __io("beginFile",image,"",0)
     __io("finishFile","","")
 }

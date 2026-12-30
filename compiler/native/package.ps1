@@ -6,6 +6,8 @@ $temp=Join-Path $root "MITQ-native-$([guid]::NewGuid().ToString('N')).zip"
 $targets=[ordered]@{
     'windows-amd64'='mitq-native.exe'
     'linux-amd64'='mitq-native-linux-amd64'
+    'darwin-arm64'='mitq-native-darwin-arm64'
+    'darwin-amd64'='mitq-native-darwin-amd64'
     'linux-arm64'='mitq-native-linux-arm64'
 }
 $zip=[IO.Compression.ZipFile]::Open($temp,'Create')
@@ -17,6 +19,15 @@ try {
     Add-MITQFile 'docs/native.md' 'README.md'
     foreach ($name in 'hello','greeting','scores','functions','order','contacts','dispatch') {
         Add-MITQFile "examples/$name.mtq" "examples/$name.mtq"
+    }
+    foreach ($name in 'WebView2Loader.dll','WebView2-LICENSE.txt','WebView2-NOTICE.txt') {
+        Add-MITQFile "dist/$name" "windows-amd64/$name"
+    }
+    foreach ($folder in 'desktop','estimate','packages') {
+        foreach ($file in (Get-ChildItem -LiteralPath "$root/examples/$folder" -File)) {
+            $path="examples/$folder/$($file.Name)"
+            Add-MITQFile $path $path
+        }
     }
     foreach ($target in $targets.Keys) {
         $file=$targets[$target]

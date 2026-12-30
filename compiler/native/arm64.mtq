@@ -28,10 +28,17 @@ fn armCall(id,n) {
     armDrop(n)
 }
 fn armEntry() {
+    if os==4 {
+        emitBytes(word(0xaa0003f8p0)) // save argc in x24
+        // argv - 8 in x27. Darwin mmap and mprotect via x16, svc #0x80.
+        emitBytes("\x3b\x20\x00\xd1\x00\x00\x80\xd2\x01\x20\xa0\xd2\x62\x00\x80\xd2\x43\x00\x82\xd2\x04\x00\x80\x92\x05\x00\x80\xd2\xb0\x18\x80\xd2\x01\x10\x00\xd4\xa3\x00\x00\x54\x40\x00\x80\xd2\x30\x00\x80\xd2\x01\x10\x00\xd4\x00\x00\x20\xd4\x01\x20\xa0\xd2\x1a\x00\x01\x8b\x1c\x00\x80\xd2\x21\x00\xa0\xd2\x02\x00\x80\xd2\x50\x09\x80\xd2\x01\x10\x00\xd4")
+    } else {
     // Reserve a separate virtual stack. The lower page is left inaccessible.
     emitBytes(/* mov x27,sp; mov x0,#0; mov x1,#0x1000000; mov x2,#3; mov x3,#34; mov x4,#-1; mov x5,#0; mov x8,#222; svc #0 */ (word(0x910003fbp0)+word(0xd2800000p0)+word(0xd2a02001p0)+word(0xd2800062p0)+word(0xd2800443p0)+word(0x92800004p0)+word(0xd2800005p0)+word(0xd2801bc8p0)+word(0xd4000001p0)))
     emitBytes(/* cmp x0,#0; b.ge #16; mov x0,#2; mov x8,#93; svc #0 */ (word(0xf100001fp0)+word(0x5400008ap0)+word(0xd2800040p0)+word(0xd2800ba8p0)+word(0xd4000001p0)))
     emitBytes(/* mov x1,#0x1000000; add x26,x0,x1; mov x28,#0; mov x1,#0x10000; mov x2,#0; mov x8,#226; svc #0 */ (word(0xd2a02001p0)+word(0x8b01001ap0)+word(0xd280001cp0)+word(0xd2a00021p0)+word(0xd2800002p0)+word(0xd2801c48p0)+word(0xd4000001p0)))
+    }
+    emitBytes(word(0xaa1a03f9p0)) // save top of value stack in x25
     armCall(kernelId("init"),0)
     armLink(0,boundary)
 }
@@ -42,6 +49,20 @@ fn armPrim(name,body) {
 fn armPrimitives() {
     i=0
     repeat len(apis) { armPrim(apis[i],/* mov x0,#0 */ (word(0xd2800000p0))); i=i+1 }
+    stubs=["queryThunk","refThunk","eventThunk","winCall"]
+    j=0
+    repeat len(stubs) { armPrim(stubs[j],word(0xd2800000p0)); j=j+1 }
+    armPrim("mainCount",word(0xaa1803e0p0))
+    if withWeb {
+    mark(fnBase+kernelId("tryDispatch"))
+    emitBytes("\x9a\x7f\x00\xf9\x9d\x83\x00\xf9\x9e\x87\x00\xf9")
+    armCall(kernelId("dispatchPacket"),0)
+    emitBytes("\x9e\x87\x40\xf9\x9f\x7f\x00\xf9\xc0\x03\x5f\xd6")
+    armPrim("abortCall","\x9a\x7f\x40\xf9\x9d\x83\x40\xf9\x9e\x87\x40\xf9\x9f\x7f\x00\xf9\x00\x00\x80\xd2")
+    }
+    armPrim("stackLimit",word(0xaa1903e0p0))
+    armPrim("archId",word(0xd2800000p0+os*32))
+    armPrim("stackTop",word(0xaa1a03e0p0))
     armPrim("base",/* mov x0,x28 */ (word(0xaa1c03e0p0)))
     armPrim("setBase",/* ldr x28,[x9] */ (word(0xf940013cp0)))
     armPrim("initial",/* mov x0,x27 */ (word(0xaa1b03e0p0)))
@@ -67,7 +88,15 @@ fn armPrimitives() {
     map=/* cmp x10,#2; b.ne other; mov x3,x2; mov x2,x1; mov x1,x0; mov x0,#-100; mov x8,#56; svc #0; ret; other: */ (word(0xf100095fp0)+word(0x54000101p0)+word(0xaa0203e3p0)+word(0xaa0103e2p0)+word(0xaa0003e1p0)+word(0x92800c60p0)+word(0xd2800708p0)+word(0xd4000001p0)+word(0xd65f03c0p0))
     map=map+/* mov x8,#93; mov x11,#63; cmp x10,#0; csel x8,x11,x8,eq; mov x11,#64; cmp x10,#1; csel x8,x11,x8,eq */ (word(0xd2800ba8p0)+word(0xd28007ebp0)+word(0xf100015fp0)+word(0x9a880168p0)+word(0xd280080bp0)+word(0xf100055fp0)+word(0x9a880168p0))
     map=map+/* mov x11,#57; cmp x10,#3; csel x8,x11,x8,eq; mov x11,#222; cmp x10,#9; csel x8,x11,x8,eq; svc #0 */ (word(0xd280072bp0)+word(0xf1000d5fp0)+word(0x9a880168p0)+word(0xd2801bcbp0)+word(0xf100255fp0)+word(0x9a880168p0)+word(0xd4000001p0))
-    armPrim("sys",args+map)
+    armPrim("bx",word(0xa9400121p0)+word(0x4a010000p0))
+    armPrim("band",word(0xa9400121p0)+word(0x0a010000p0))
+    armPrim("rotr",word(0xa9400121p0)+word(0x1ac12c00p0))
+    if os==4 {
+        armPrim("posixCall",args+"\xf0\x03\x0a\xaa\xec\x03\x00\xaa\x01\x10\x00\xd4\x63\x00\x00\x54\xe0\x03\x00\xcb\xc0\x03\x5f\xd6\x5f\x09\x00\xf1\x81\x00\x00\x54\x3f\x00\x00\xf1\x00\x00\x9f\x9a\xc0\x03\x5f\xd6\x5f\xa9\x00\xf1\x61\x00\x00\x54\x80\x05\x00\x29\x00\x00\x80\xd2\xc0\x03\x5f\xd6")
+    } else {
+        armPrim("posixCall",args+word(0xaa0a03e8p0)+word(0xd4000001p0))
+    }
+    armPrim("linuxCall",args+map)
 }
 fn armFrame(k,total) {
     emitBytes(/* stp x29,x30,[x26,#-16]!; mov x29,x26 */ (word(0xa9bf7b5dp0)+word(0xaa1a03fdp0)))

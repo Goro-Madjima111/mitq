@@ -42,15 +42,19 @@ print "Окно закрыто"
 
 ## Что требуется на компьютере
 
-MITQ открывает окно через [нативный код на C](../src/webview). Команда `mitq install webview` работает офлайн и регистрирует встроенный пакет в каталоге пользователя. Если webview 1.0.0 уже был включён, повторная установка не требуется. Движок загружается при первом открытии окна. Для консольных скриптов графические библиотеки не нужны.
+[MITQ Native](native.md) управляет окном и мостом через [код на MITQ](../compiler/native/bridge.mtq). Команда `mitq install webview` работает офлайн и регистрирует встроенный пакет в каталоге пользователя. Если webview 1.0.0 уже был включён, повторная установка не требуется. Движок загружается при первом открытии окна. Для консольных скриптов графические библиотеки не нужны.
 
 | Система | Как запустить окно |
 |---|---|
 | Windows x64 | Оставьте `WebView2Loader.dll` из dist рядом с `mitq.exe`. Нужен [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/). |
-| macOS Intel и Apple Silicon | Окна используют системные AppKit и WKWebView через интерфейс C среды Objective-C. Запускайте из графического сеанса. |
-| Linux x64 и ARM64 | Сборки рассчитаны на glibc 2.28 или новее. Нужны GTK 3 и WebKitGTK 4.1 либо 4.0, графический сеанс X11 или Wayland. |
+| macOS Intel и Apple Silicon | Окна используют системные AppKit и WKWebView через системный osascript и JavaScript for Automation. Запускайте из графического сеанса. |
+| Linux x64 и ARM64 | Нужны системный загрузчик glibc, GTK 3, WebKitGTK 4.1 либо 4.0 и графический сеанс X11 или Wayland. |
 
-В Ubuntu 24.04 для системного движка можно выполнить `sudo apt install libwebkit2gtk-4.1-0`. В других дистрибутивах имена пакетов могут отличаться. Сборки Linux из dist не предназначены для систем только с musl.
+В Ubuntu 24.04 для системного движка можно выполнить `sudo apt install libwebkit2gtk-4.1-0`. В других дистрибутивах имена пакетов могут отличаться.
+
+В Linux [обработчики GTK и WebKitGTK](../compiler/native/linux.mtq) выполняются в процессе MITQ. При открытии окна MITQ загружает `libgtk-3.so.0` и ищет `libwebkit2gtk-4.1.so.0`, затем `libwebkit2gtk-4.0.so.37`. Отдельный процесс GJS не запускается. JavaScript самой страницы выполняется в WebKit. Установка `mitq install webview` регистрирует пакет MITQ и не устанавливает библиотеки ОС.
+
+Если при запуске появляется сообщение `WebView requires an X11 or Wayland display`, запустите приложение в графическом сеансе. Для тестов без физического дисплея можно использовать `xvfb-run -a mitq examples/desktop/main.mtq`. Приложение останется открытым до закрытия окна.
 
 ### Перенос на другой компьютер
 
@@ -64,7 +68,7 @@ MITQ открывает окно через [нативный код на C](../
 |---|---|
 | `mitq install webview` | Регистрирует нативную библиотеку без скачивания |
 | `mitq install examples/packages/geometry.mtq` | Проверяет и копирует однофайловую библиотеку |
-| `mitq install https://example.org/geometry.mtq` | Образец команды загрузки. Укажите реальную прямую HTTPS-ссылку на свой файл. Нужен curl в PATH |
+| `mitq install https://example.org/geometry.mtq` | Образец команды загрузки. Укажите реальную прямую HTTPS-ссылку на свой файл. Используется системный curl |
 | `mitq list` | Показывает установленные пакеты |
 | `mitq remove geometry` | Удаляет установленную копию geometry |
 | `mitq remove webview` | Отключает импорт webview. Не удаляет системный движок и данные профиля |

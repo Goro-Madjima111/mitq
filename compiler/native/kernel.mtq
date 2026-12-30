@@ -1,5 +1,18 @@
 // Internal word-sized MITQ routines. Never addressable from a user module.
 // Process state (R15) is separate from the user globals starting at byte 4096.
+fn sys(op,a,b,c,d,e,f) {
+    if archId()>=3 {
+        if op==9 { return posixCall(197,a,b,c,4098,e,f) }
+        if op==60 { return posixCall(1,a,b,c,d,e,f) }
+        if op==2 and b==193 { b=2561 }
+        return posixCall(op+3,a,b,c,d,e,f)
+    }
+    return linuxCall(op,a,b,c,d,e,f)
+}
+fn argCount() {
+    if archId()>=3 { return mainCount() }
+    return load(initial())
+}
 fn pages(n) {
     if platform()==1 { return VirtualAlloc(0,n,12288,4,0,0,0,0) }
     p=sys(9,0,n,3,34,-1,0)
@@ -7,15 +20,23 @@ fn pages(n) {
     return p
 }
 fn quit(status) {
+    if base()!=0 and load(base()+384)!=0 { tidy() } // web-only
     if platform()==1 {
         if base()!=0 and load(base()+40)!=0 { SetConsoleOutputCP(load(base()+40),0,0,0,0,0,0,0) }
         ExitProcess(status,0,0,0,0,0,0,0)
+    }
+    // WebKit may have created threads. Terminate the whole Linux process.
+    if base()!=0 and load(base()+456)!=0 {
+        if archId()==0 { posixCall(231,status,0,0,0,0,0) }
+        if archId()==2 { posixCall(94,status,0,0,0,0,0) }
     }
     sys(60,status,0,0,0,0,0)
 }
 fn init() {
     setBase(pages(1048576))
     if base()==0 { quit(2) }
+    store(base()+136,stackLimit())
+    store(base()+160,8388608)
     if platform()==1 {
         store(base()+16,GetStdHandle(-11,0,0,0,0,0,0,0))
         store(base()+24,GetStdHandle(-10,0,0,0,0,0,0,0))
@@ -42,6 +63,7 @@ fn alloc(n) {
     return p
 }
 fn writeAll(h,s,n) {
+    if load(base()+296) { addBytes(load(base()+296),s,n); return 0 } // web-only
     repeat n {
         if n==0 { return 0 }
         if platform()==1 {
@@ -55,6 +77,7 @@ fn writeAll(h,s,n) {
     return 0
 }
 fn fail(msg) {
+    if load(base()+248) { abortCall() } // web-only
     writeAll(load(base()+32),msg+16,load(msg+8))
     writeAll(load(base()+32),"\n"+16,1)
     quit(1)
@@ -74,7 +97,7 @@ fn expect(v,kind) {
     return load(v+8)
 }
 fn box(kind,x) {
-    v=alloc(16)
+    v=heap(16)
     store(v,kind)
     store(v+8,x)
     return v
@@ -114,7 +137,7 @@ fn repeatCount(v) {
     return n
 }
 fn text(n) {
-    s=alloc(n+17)
+    s=heap(n+17)
     store(s,3)
     store(s+8,n)
     return s
@@ -155,6 +178,7 @@ fn binary(a,b,op,line) {
     if op==18 { return number(fpMul(x,y)) }
     if op==19 {
         if fpEq(y,0) {
+            if load(base()+240) { fail("Деление на ноль") }
             store(base()+16,load(base()+32))
             say("Строка ")
             digits(line)
@@ -168,7 +192,7 @@ fn binary(a,b,op,line) {
     return truth(1-fpLt(x,y))
 }
 fn array(n) {
-    a=alloc(16+8*n)
+    a=heap(16+8*n)
     store(a,4)
     store(a+8,n)
     return a
@@ -516,7 +540,7 @@ fn pathChar(path) {
 }
 fn consoleLine(h) {
     cap=1024
-    buf=alloc(2*cap)
+    buf=text(2*cap)+16
     n=0
     repeat 524288 {
         if ReadConsoleW(h,buf+2*n,cap-n,base()+48,0,0,0,0)==0 { fail("Ошибка ввода") }
@@ -534,7 +558,7 @@ fn consoleLine(h) {
         }
         if n==cap {
             cap=cap*2
-            larger=alloc(2*cap)
+            larger=text(2*cap)+16
             copy(larger,buf,n*2)
             buf=larger
         }
@@ -581,7 +605,7 @@ fn readText(h,line) {
 }
 fn pathArg(wanted) {
     if platform()==0 {
-        if load(initial())<=wanted { return 0 }
+        if argCount()<=wanted { return 0 }
         return load(initial()+8+8*wanted)
     }
     p=GetCommandLineW(0,0,0,0,0,0,0,0)
@@ -639,16 +663,19 @@ fn appendPath(dest,s) {
 fn configure() {
     cmd=pathArg(1)
     if cmd==0 or pathMatches(cmd,"--help") {
-        say("mitq-native file.mtq | mitq-native - | mitq-native build file.mtq [-o output]\n")
+        say("mitq file.mtq | mitq - | mitq build file.mtq [-o output]\nmitq install webview | mitq install <file.mtq|HTTPS> | mitq list | mitq remove <name>\n")
         quit(0)
     }
+    if pathMatches(cmd,"list") or pathMatches(cmd,"install") or pathMatches(cmd,"remove") { return packageCommand(cmd) }
     building=pathMatches(cmd,"build")
+    store(base()+168,building)
     if building {
         cmd=pathArg(2)
         opt=pathArg(3)
         if cmd==0 or (opt!=0 and not pathMatches(opt,"-o")) or pathArg(5)!=0 { fail("Usage: mitq-native build file.mtq [-o output]") }
     } else {
         if pathArg(2)!=0 { fail("Expected a single script path") }
+        linuxPrepare() // linux-only
     }
     store(base()+104,cmd)
     stride=platform()+1
@@ -695,7 +722,7 @@ fn environment(name) {
         n=GetEnvironmentVariableW(key,path,32768,0,0,0,0,0)
         if n>0 and n<32768 { return path }
     } else {
-        entry=initial()+16+load(initial())*8
+        entry=initial()+16+argCount()*8
         n=load(name+8)
         repeat 65536 {
             path=load(entry)
@@ -742,7 +769,11 @@ fn moduleFile(path) {
 fn readModule(name) {
     n=expect(name,3)
     if n==0 or n>64 { fail("Invalid module name") }
-    if same(name,"webview") { fail("WebView requires the platform edition of MITQ") }
+    if same(name,"webview") {
+        marker=moduleFile(moduleHome(name))
+        if marker==0 { fail("Модуль не установлен") }
+        return marker
+    }
     i=0
     repeat n {
         c=load8(name+16+i)
@@ -782,13 +813,21 @@ fn publishFile(image) {
     if h<0 { fail("Cannot create output file") }
     writeAll(h,image+16,expect(image,3))
     closeFile(h)
+    say("Built ")
+    if platform()==1 { say(fromWide(path)) }
+    else {
+        n=0
+        repeat 32768 { if load8(path+n)!=0 { n=n+1 } }
+        writeAll(load(base()+16),path,n)
+    }
+    say("\n")
 }
 // Growable compiler buffers are distinct from immutable user arrays.
 fn vecAdd(v,x) {
     n=expect(v,7)
     if n==load(v+16) {
         cap=16+n*2
-        p=alloc(cap*8)
+        p=array(cap)+16
         if n { copy(p,load(v+24),n*8) }
         store(v+16,cap)
         store(v+24,p)
@@ -804,7 +843,7 @@ fn symbol(name,user) {
     addr=base()+128
     count=load(addr)
     if count>=16384 { fail("Too many symbols") }
-    if user or same(name,"num") or same(name,"len") or same(name,"input") or same(name,"append") {
+    if user or webId(name)!=0 or same(name,"num") or same(name,"len") or same(name,"input") or same(name,"append") {
         v=alloc(32+n)
         store(v,6)
         store(v+8,-1)
@@ -833,7 +872,7 @@ fn vmHost(name,args,n,a,b) {
         if count!=load(base()+128) or expect(a,7)!=0 { fail("Invalid local frame") }
         store(a+8,count)
         store(a+16,count)
-        store(a+24,alloc(count*8))
+        store(a+24,array(count)+16)
         return box(5,0)
     }
     if same(name,"step") { return load(at(a,value(b))) }
@@ -859,7 +898,7 @@ fn vmHost(name,args,n,a,b) {
         if count>0 {
             old=load(dest)
             if old==0 { old=load(base()+300000+8*id) }
-            keys=alloc((count+1)*8)
+            keys=array(count+1)+16
             j=0
             repeat count+1 {
                 store(keys+8*j,load(at(stack,i+count-j)))
@@ -890,17 +929,20 @@ fn host(args,n) {
     name=arg(args,n,0)
     expect(name,3)
     if n==1 {
+        if same(name,"assets") { return packProject() }
         if same(name,"source") {
+            if load(base()+176) { return load(base()+184) }
             path=load(base()+104)
             if path==0 { fail("Missing source file") }
             if pathMatches(path,"-") { return readText(load(base()+24),0) }
             return readFile(path)
         }
-        if same(name,"callback") { return truth(0) }
+        if same(name,"package") { if load(base()+176) { return load(base()+176) }; return "" }
+        if same(name,"callback") { return truth(load(base()+240)) }
         if same(name,"nil") { return box(5,0) }
         if same(name,"run") { return configure() }
         if same(name,"vector") {
-            v=alloc(32)
+            v=heap(32)
             store(v,7)
             return v
         }
@@ -908,8 +950,10 @@ fn host(args,n) {
     }
     a=arg(args,n,1)
     if n==2 {
+        if same(name,"clear") { expect(a,7); store(a+8,0); return box(5,0) }
+        if same(name,"bind") { store(base()+232,a); return box(5,0) }
         if same(name,"release") { return box(5,0) }
-        if same(name,"web") { return box(5,0) }
+        if same(name,"web") { if load(base()+176) { savePackage(load(base()+176),load(base()+184)) }; return box(5,0) }
         if same(name,"read") { return readText(load(base()+24),1) }
         if same(name,"write") { display(a,0); return box(5,0) }
         if same(name,"size") { return integer(load(check(a)+8)) }
@@ -953,6 +997,18 @@ fn host(args,n) {
         store(p,arg(args,n,3))
         return box(5,0)
     }
+    if same(name,"window") { return windowCall(webId(a),b) }
+    if same(name,"locate") {
+        i=value(arg(args,n,3))
+        m=expect(b,3)
+        if i<0 { fail("Invalid offset") }
+        repeat expect(a,3)-i-m+1 {
+            if equalBytes(a+16+i,b+16,m) { return integer(i) }
+            i=i+1
+        }
+        return integer(-1)
+    }
+    if same(name,"digest") { return digestPage(a,value(b)) }
     if same(name,"module") { return readModule(a) }
     if same(name,"push") { return vecAdd(a,b) }
     if same(name,"byte") {
@@ -981,7 +1037,9 @@ fn host(args,n) {
 fn invoke(fnValue,args,n) {
     arity=expect(fnValue,6)
     if arity==65541 { return host(args,n) }
+    if arity>=65542 and arity<=65546 { return windowCall(arity-65536,arrayOf(args,n)) } // web-only
     if arity==65539 {
+        if load(base()+240) { fail("input недоступен в обработчике") }
         if n>1 { fail("Неверное число аргументов") }
         if n==1 { display(load(args),0) }
         return readText(load(base()+24),1)

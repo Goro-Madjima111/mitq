@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 
 const root=fileURLToPath(new URL('../',import.meta.url));
 const ext=process.platform==='win32'?'.exe':'';
-const seed=resolve(process.argv[2]||join(root,'dist','mitq'+ext));
+const seed=resolve(process.argv[2]||join(root,'dist','legacy','mitq'+ext));
 const dir=mkdtempSync(join(tmpdir(),'mitq-self-'));
 const source=readFileSync(join(root,'compiler/compiler.mtq'),'utf8');
 const env={...process.env,PATH:'',MITQ_HOME:join(dir,'empty'),MITQ_CC:'invalid',MITQ_SDK:'missing'};
