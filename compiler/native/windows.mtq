@@ -1,31 +1,5 @@
 // WebView2 COM interfaces. KERNEL32 is the only static import.
 // The callback thunk restores the MITQ base from the handler object.
-fn winString(s) {
-    n=expect(s,3)
-    out=text(2*n+2)
-    if n and MultiByteToWideChar(65001,8,s+16,n,out+16,n,0,0)==0 { fail("Invalid UTF-8") }
-    return out+16
-}
-fn fromWide(p) {
-    n=WideCharToMultiByte(65001,0,p,-1,0,0,0,0)
-    if n<=0 or n>16777216 { fail("Invalid WebView string") }
-    s=text(n-1)
-    if WideCharToMultiByte(65001,0,p,-1,s+16,n,0,0)!=n { fail("Invalid WebView string") }
-    return s
-}
-fn library(name) {
-    dll=LoadLibraryExW(winString(name),0,2048,0,0,0,0,0)
-    if dll==0 { fail("Cannot load system library") }
-    return dll
-}
-fn proc(dll,name) {
-    address=GetProcAddress(dll,name+16,0,0,0,0,0,0)
-    if address==0 { fail("Missing WebView API") }
-    return address
-}
-fn api(address,a,b,c,d) {
-    return winCall(address,a,b,c,d,0,0,0,0,0,0,0,0)
-}
 fn user(name,a,b,c,d) {
     return api(proc(load(base()+320),name),a,b,c,d)
 }
@@ -184,7 +158,7 @@ fn adjacent(file) {
     fail("Missing application directory")
 }
 fn openWindow(id,title,content,width,height) {
-    if platform()!=1 { return unixWindow(id,title,content,width,height) }
+    return unixWindow(id,title,content,width,height) // unix-only
     if load(base()+320)==0 {
         store(base()+320,library("user32.dll"))
         store(base()+328,library("ole32.dll"))

@@ -1,0 +1,66 @@
+// Local snapshots are scoped to the server's working directory. Never
+// interpret a request path as a filesystem path or truncate the live file.
+fn statePath(temp) {
+    if temp { return "mitq-data.json.tmp" }
+    return "mitq-data.json"
+}
+fn loadState(fallback) {
+    name=statePath(0)
+    if platform()==1 {
+        h=CreateFileW(winString(name),-2147483648,1,0,3,128,0,0)
+        if h<0 and GetLastError(0,0,0,0,0,0,0,0)==2 { return fallback }
+    } else {
+        h=sys(2,name+16,0,0,0,0,0)
+        if h== -2 { return fallback }
+    }
+    if h<0 { fail("Cannot read mitq-data.json") }
+    data=text(1048577)
+    n=0
+    repeat 1048577 {
+        count=readSome(h,data+16+n,1048577-n)
+        if count==0 {
+            if platform()==1 { CloseHandle(h,0,0,0,0,0,0,0) } else { sys(3,h,0,0,0,0,0) }
+            p=data+16
+            cursor=base()+632
+            result=jsonValue(cursor,jsonSpace(p,p+n),p+n,0)
+            if result==0 or jsonSpace(load(cursor),p+n)!=p+n or not validUtf8(p,n) { fail("Invalid mitq-data.json") }
+            return result
+        }
+        if count<0 { fail("Cannot read mitq-data.json") }
+        n=n+count
+        if n>1048576 { fail("Snapshot exceeds 1 MiB") }
+    }
+    fail("Snapshot exceeds 1 MiB")
+}
+fn saveState(data) {
+    body=jsonEncode(data)
+    n=load(body+8)
+    temp=statePath(1)
+    dest=statePath(0)
+    if platform()==1 {
+        from=winString(temp)
+        h=CreateFileW(from,1073741824,0,0,1,128,0,0)
+        if h<0 { return truth(0) }
+        ok=WriteFile(h,body+16,n,base()+48,0,0,0,0)!=0 and load(base()+48)==n
+        if CloseHandle(h,0,0,0,0,0,0,0)==0 { ok=0 }
+        if ok {
+            if load(base()+624)==0 { store(base()+624,library("kernel32.dll")) }
+            ok=api(proc(load(base()+624),"MoveFileExW"),from,winString(dest),9,0)!=0
+        }
+        if not ok { DeleteFileW(from,0,0,0,0,0,0,0) }
+    } else {
+        h=sys(2,temp+16,193,384,0,0,0)
+        if h<0 { return truth(0) }
+        ok=sys(1,h,body+16,n,0,0,0)==n
+        if sys(3,h,0,0,0,0,0)!=0 { ok=0 }
+        if ok {
+            if archId()==2 { ok=posixCall(38,-100,temp+16,-100,dest+16,0,0)==0 }
+            else { ok=unixCall(82,0,128,temp+16,dest+16,0,0,0,0)==0 }
+        }
+        if not ok {
+            if archId()==2 { posixCall(35,-100,temp+16,0,0,0,0) }
+            else { unixCall(87,0,10,temp+16,0,0,0,0,0) }
+        }
+    }
+    return truth(ok)
+}

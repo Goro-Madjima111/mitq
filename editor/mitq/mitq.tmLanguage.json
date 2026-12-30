@@ -36,6 +36,10 @@
     },
     {
       "name": "support.function.mitq",
+      "match": "(?<=http\\.)(listen|accept|respond|close|json|field|load|save|size)\\b"
+    },
+    {
+      "name": "support.function.mitq",
       "match": "(?<=webview\\.)(file|url|html|bind|emit)\\b"
     },
     {

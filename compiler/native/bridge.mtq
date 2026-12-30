@@ -19,7 +19,6 @@ fn plain(s) {
     }
     return s
 }
-fn join2(a,b) { return binary(a,b,16,0) }
 fn prefix(s,p) {
     return load(s+8)>=load(p+8) and equalBytes(s+16,p+16,load(p+8))
 }
@@ -182,13 +181,6 @@ fn decode(depth) {
     }
     fail("Invalid packet")
 }
-fn addBytes(out,p,n) {
-    size=load(out+8)
-    if n>1048576-size { fail("Response too large") }
-    copy(out+16+size,p,n)
-    store(out+8,size+n)
-}
-fn addText(out,s) { addBytes(out,s+16,load(s+8)) }
 fn encode(out,v,depth) {
     if depth>32 { fail("Nesting limit") }
     kind=load(v)

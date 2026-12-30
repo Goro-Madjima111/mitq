@@ -20,6 +20,10 @@ fn showPackage(path) {
     if name {
         say(name)
         if same(name,"webview") { say(" 1.0.0") }
+        if same(name,"http") {
+            marker=moduleFile(moduleHome(name))
+            if marker and same(marker,"http 1.0.0\n") { say(" 1.0.0") }
+        }
         say("\n")
     }
 }
@@ -135,6 +139,7 @@ fn packageCommand(cmd) {
         say("\n")
         quit(0)
     }
+    if pathMatches(path,"http") { savePackage("http","http 1.0.0\n") }
     if pathMatches(path,"webview") { savePackage("webview","webview 1.0.0\n") }
     stride=platform()+1
     leaf=path

@@ -72,11 +72,13 @@ export function checkMach(image,arch) {
   assert.equal(le(0),0xfeedfacf);
   assert.equal(le(4),arch==='arm64'?0x100000c:0x1000007);
   assert.equal(le(12),2);
-  let p=32,signature,entry,link;
+  let p=32,signature,entry,link,data,info;
   for(let i=0;i<le(16);i++){
     const op=le(p),length=le(p+4);
     assert.ok(length>=8&&length%8===0&&p+length<=image.length);
     if(op===25&&image.toString('ascii',p+8,p+18)==='__LINKEDIT')link=p;
+    if(op===25&&image.toString('ascii',p+8,p+14)==='__DATA')data=p;
+    if(op===0x80000022)info=p;
     if(op===0x80000028)entry=le(p+8);
     if(op===29){
       signature=le(p+8);
@@ -87,6 +89,29 @@ export function checkMach(image,arch) {
   assert.equal(p,32+le(20));
   assert.ok(entry>=p&&entry<le(link+40));
   assert.equal(le(link+40)+le(link+48),image.length);
+  assert.ok(!image.includes(Buffer.from('/usr/bin/osascript')));
+  if(image.includes(Buffer.from('webview.file'))){
+    assert.ok(data && info);
+    assert.equal(le(data+60),3); // writable data, no execute
+    const slots=le(data+40);
+    assert.equal(slots+le(data+48),le(link+40));
+    const bind=le(info+16);
+    assert.equal(bind,le(link+40));
+    assert.equal(image.subarray(bind,bind+le(info+20)).toString('latin1'),
+      '\x11\x51\x72\x00\x40_dlopen\x00\x90\x40_dlsym\x00\x90\x00');
+    for(const name of ['AppKit.framework/AppKit','WebKit.framework/WebKit','objc_msgSend',
+      'WKWebViewConfiguration','userContentController:didReceiveScriptMessage:','windowWillClose:'])
+      assert.ok(image.includes(Buffer.from(name)),name);
+    // Verify that the emitted PC-relative accessor points to the dyld slots.
+    const arm=arch==='arm64';
+    const op=Buffer.from(arm?'a0000010610000980000018bc0035fd6':'488d05','hex');
+    let found=false;
+    for(let at=entry;(at=image.indexOf(op,at))>=0 && at<slots;at+=op.length){
+      const off=at+op.length;
+      if(off+4+image.readInt32LE(off)===slots){found=true;break;}
+    }
+    assert.ok(found,'WebView dyld slot address');
+  }
   if(arch==='arm64' && image.includes(Buffer.from('webview.file')))checkArmAssets(image,le(link+40));
   assert.equal(be(signature),0xfade0cc0);
   assert.equal(be(signature+4),image.length-signature);

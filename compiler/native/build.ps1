@@ -10,17 +10,22 @@ try {
     $frontend=$frontend.Substring(0,$frontend.IndexOf('target=__io("target")'))
     $kernel=[IO.File]::ReadAllLines("$PSScriptRoot/gc.mtq")+[IO.File]::ReadAllLines("$PSScriptRoot/kernel.mtq")
     $client=[IO.File]::ReadAllText("$PWD/src/webview/client.js").Replace("`r","").Replace('\','\\').Replace('"','\"').Replace("`n",'\n')
-    $macAdapter=[IO.File]::ReadAllText("$PWD/compiler/native/darwin.js").Replace("`r","").Replace('\','\\').Replace('"','\"').Replace("`n",'\n')
     $kernel=foreach ($line in $kernel) {
         if ($line.StartsWith("fn pathArg(")) {
+            "// begin common"
+            [IO.File]::ReadAllLines("$PSScriptRoot/common.mtq")
+            "// end feature"
+            "// begin http"
+            foreach ($part in "http","json","storage") { [IO.File]::ReadAllLines("$PSScriptRoot/$part.mtq") }
+            "// end feature"
             "// begin WebView"
             foreach ($file in "bridge","windows","unix","bundle") {
-                foreach ($row in [IO.File]::ReadAllLines("$PSScriptRoot/$file.mtq")) { $row.Replace("@CLIENT@",$client).Replace("@DARWIN@",$macAdapter) }
+                foreach ($row in [IO.File]::ReadAllLines("$PSScriptRoot/$file.mtq")) { $row.Replace("@CLIENT@",$client) }
             }
             "// choose Unix adapter"
             [IO.File]::ReadAllLines("$PSScriptRoot/linux.mtq")
             "// choose Darwin adapter"
-            foreach ($row in [IO.File]::ReadAllLines("$PSScriptRoot/darwin.mtq")) { $row.Replace("@DARWIN@",$macAdapter) }
+            [IO.File]::ReadAllLines("$PSScriptRoot/darwin.mtq")
             "// end Unix adapter"
             "// end WebView"
         }
@@ -29,20 +34,27 @@ try {
     }
     # Include file access and compiler buffers only for compiler sources.
     $lines=foreach ($line in $kernel) {
+        if ($line -eq "// begin common") { 'if withWeb or withHttp {'; continue }
+        if ($line -eq "// begin http") { 'if withHttp {'; continue }
+        if ($line -eq "// end feature") { '}'; continue }
         if ($line -eq "// begin WebView") { 'if withWeb {'; continue }
         if ($line -eq "// end WebView") { '}'; continue }
         if ($line -eq "// choose Unix adapter") { 'if os==0 or os==2 {'; continue }
-        if ($line -eq "// choose Darwin adapter") { '} else {'; continue }
-        if ($line -eq "// end Unix adapter") { '}'; continue }
+        if ($line -eq "// choose Darwin adapter") { '} else { if os>=3 {'; continue }
+        if ($line -eq "// end Unix adapter") { '} }'; continue }
+        $unixOnly = $line.EndsWith('// unix-only')
+        if ($unixOnly) { 'if os!=1 {' }
         if ($line.EndsWith('// linux-only')) { 'if os==0 or os==2 {' }
         $webOnly = $line.EndsWith('// web-only')
+        if ($line.EndsWith("// http-only")) { 'if withHttp {' }
+        if ($line.EndsWith("// common-only")) { 'if withWeb or withHttp {' }
         if ($webOnly) { 'if withWeb {' }
         if ($line.StartsWith('fn pathArg(') -or $line.Contains('if arity==65541')) { 'if tool {' }
         if ($line.StartsWith('fn invoke(')) { '}' }
         'put(kernel,"'+$line.Replace('\','\\').Replace('"','\"')+'\n")'
-        if ($webOnly -or $line.EndsWith('// linux-only') -or $line.Contains('if arity==65541')) { '}' }
+        if ($webOnly -or $unixOnly -or $line.EndsWith("// http-only") -or $line.EndsWith("// common-only") -or $line.EndsWith('// linux-only') -or $line.Contains('if arity==65541')) { '}' }
     }
-    $asm=[IO.File]::ReadAllText("$PSScriptRoot/elf.mtq").Replace("`r","") + "`n" + [IO.File]::ReadAllText("$PSScriptRoot/thunks.mtq").Replace("`r","") + "`n" + [IO.File]::ReadAllText("$PSScriptRoot/macho.mtq").Replace("`r","") + "`n" + [IO.File]::ReadAllText("$PSScriptRoot/backend.mtq").Replace("`r","")
+    $asm=[IO.File]::ReadAllText("$PSScriptRoot/elf.mtq").Replace("`r","") + "`n" + [IO.File]::ReadAllText("$PSScriptRoot/thunks.mtq").Replace("`r","") + "`n" + [IO.File]::ReadAllText("$PSScriptRoot/macho.mtq").Replace("`r","") + "`n" + [IO.File]::ReadAllText("$PSScriptRoot/cocoa.mtq").Replace("`r","") + "`n" + [IO.File]::ReadAllText("$PSScriptRoot/backend.mtq").Replace("`r","")
     $arm=[IO.File]::ReadAllText("$PSScriptRoot/arm64.mtq").Replace("`r","")
     $tool=@'
 source=__io("source")
@@ -54,6 +66,7 @@ if not running and size(source)>=size(marker) and cut(source,0,size(marker))==ma
     tool=endMarker==10 or endMarker==13 or endMarker<0
 }
 // A valid import always includes the literal identifier webview.
+withHttp=tool or (not running and __io("locate",source,"http",0)>=0)
 withWeb=tool or (not running and __io("locate",source,"webview",0)>=0)
 '@
     $source=$frontend+"entries=vec()`n"+$vm+"`n"+$tool+"`nos=$Target`nkernel=vec()`n"+($lines -join "`n")+"`n"+$arm+"`n"+$asm

@@ -1,6 +1,6 @@
 // Only the OS web engine and a single MITQ Native seed are present.
 import {setTimeout as delay} from 'node:timers/promises';
-import {checkLinux} from './native-images.mjs';
+import {checkLinux,checkMach} from './native-images.mjs';
 import {createServer} from 'node:http';
 import {promisify} from 'node:util';
 import {execFile,spawnSync} from 'node:child_process';
@@ -68,6 +68,7 @@ try {
   }
   run(exe,['build',src,'-o',app]);
   if(process.platform==='linux')checkLinux(readFileSync(app),process.arch,'gui');
+  if(process.platform==='darwin')checkMach(readFileSync(app),process.arch);
   assert.ok(!readFileSync(app).includes(Buffer.from('fn report(x)')));
   rmSync(project,{recursive:true});
   rmSync(join(env.MITQ_HOME,'webview.mtq'));

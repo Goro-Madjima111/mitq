@@ -1,0 +1,41 @@
+// Native helpers shared by the WebView and HTTP packages.
+fn winString(s) {
+    n=expect(s,3)
+    out=text(2*n+2)
+    if n and MultiByteToWideChar(65001,8,s+16,n,out+16,n,0,0)==0 { fail("Invalid UTF-8") }
+    return out+16
+}
+fn fromWide(p) {
+    n=WideCharToMultiByte(65001,0,p,-1,0,0,0,0)
+    if n<=0 or n>16777216 { fail("Invalid WebView string") }
+    s=text(n-1)
+    if WideCharToMultiByte(65001,0,p,-1,s+16,n,0,0)!=n { fail("Invalid WebView string") }
+    return s
+}
+fn library(name) {
+    dll=LoadLibraryExW(winString(name),0,2048,0,0,0,0,0)
+    if dll==0 { fail("Cannot load system library") }
+    return dll
+}
+fn proc(dll,name) {
+    address=GetProcAddress(dll,name+16,0,0,0,0,0,0)
+    if address==0 { fail("Missing WebView API") }
+    return address
+}
+fn api(address,a,b,c,d) {
+    return winCall(address,a,b,c,d,0,0,0,0,0,0,0,0)
+}
+fn unixCall(x64,arm,mac,a,b,c,d,e,f) {
+    op=x64
+    if archId()==2 { op=arm }
+    if archId()>=3 { op=mac }
+    return posixCall(op,a,b,c,d,e,f)
+}
+fn join2(a,b) { return binary(a,b,16,0) }
+fn addBytes(out,p,n) {
+    size=load(out+8)
+    if n>1048576-size { fail("Response too large") }
+    copy(out+16+size,p,n)
+    store(out+8,size+n)
+}
+fn addText(out,s) { addBytes(out,s+16,load(s+8)) }

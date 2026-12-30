@@ -9,29 +9,41 @@ fn mach(code) {
     subtype=3
     if os==4 { cpu=16777228; subtype=0 }
     limit=align(4096+size(code),16384)
+    textLimit=limit
+    commands=11
+    bindings=""
+    if withWeb {
+        // LC_DYLD_INFO_ONLY: libSystem (ordinal 1), pointer binds in segment 2.
+        bindings="\x11\x51\x72\x00\x40_dlopen\x00\x90\x40_dlsym\x00\x90\x00"
+        commands=12
+        limit=limit+16384
+    }
     count=div(limit,4096)+1
     sigSize=20+96+32*count
     linkBytes=4096+sigSize
     baseAddress=word(0)+word(1)
     cmds=machSegment("__PAGEZERO",q(0),baseAddress,0,0,0,0)
-    cmds=cmds+machSegment("__TEXT",baseAddress,q(limit),0,limit,5,1)
+    cmds=cmds+machSegment("__TEXT",baseAddress,q(textLimit),0,textLimit,5,1)
     cmds=cmds+pad("__text",16)+pad("__TEXT",16)+word(4096)+word(1)+q(size(code))+word(4096)+word(4)+q(0)+word(0x80000400p0)+zeros(12)
+    if withWeb { cmds=cmds+machSegment("__DATA",word(textLimit)+word(1),q(16384),textLimit,16384,3,0) }
     cmds=cmds+machSegment("__LINKEDIT",word(limit)+word(1),q(align(linkBytes,16384)),limit,linkBytes,1,0)
-    cmds=cmds+word(0x80000022p0)+word(48)+zeros(40)
-    cmds=cmds+word(2)+word(24)+word(limit)+word(0)+word(limit)+word(16)
+    info=zeros(40)
+    if withWeb { info=zeros(8)+word(limit)+word(size(bindings))+zeros(24) }
+    cmds=cmds+word(0x80000022p0)+word(48)+info
+    cmds=cmds+word(2)+word(24)+word(limit+64)+word(0)+word(limit+64)+word(16)
     cmds=cmds+word(11)+word(80)+zeros(72)
     cmds=cmds+word(14)+word(32)+word(12)+pad("/usr/lib/dyld",20)
     cmds=cmds+word(50)+word(24)+word(1)+word(720896)+word(720896)+word(0)
     cmds=cmds+word(0x80000028p0)+word(24)+q(4096)+q(8388608)
     cmds=cmds+word(12)+word(56)+word(24)+word(2)+word(65536)+word(65536)+pad("/usr/lib/libSystem.B.dylib",32)
     cmds=cmds+word(29)+word(16)+word(limit+4096)+word(sigSize)
-    header=word(0xfeedfacfp0)+word(cpu)+word(subtype)+word(2)+word(11)+word(size(cmds))+word(0x200085p0)+word(0)
-    image=pad(pad(header+cmds,4096)+code,limit+4096)
+    header=word(0xfeedfacfp0)+word(cpu)+word(subtype)+word(2)+word(commands)+word(size(cmds))+word(0x200085p0)+word(0)
+    image=pad(pad(pad(header+cmds,4096)+code,limit)+bindings,limit+4096)
     // CodeDirectory version 0x20400, CS_ADHOC | CS_LINKER_SIGNED.
     sig=big(0xfade0cc0p0)+big(sigSize)+big(1)+big(0)+big(20)
     sig=sig+big(0xfade0c02p0)+big(sigSize-20)+big(0x20400p0)+big(131074)
     sig=sig+big(96)+big(88)+big(0)+big(count)+big(limit+4096)
-    sig=sig+"\x20\x02\x00\x0c"+zeros(32)+big(0)+big(limit)+big(0)+big(1)+pad("mitq",8)
+    sig=sig+"\x20\x02\x00\x0c"+zeros(32)+big(0)+big(textLimit)+big(0)+big(1)+pad("mitq",8)
     hashes=vec()
     i=0
     repeat count { put(hashes,__io("digest",image,i)); i=i+4096 }

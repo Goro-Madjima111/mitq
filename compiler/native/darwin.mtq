@@ -1,98 +1,152 @@
-// Two anonymous pipes. The host receives a fixed adapter, never source
-// interpolated with document content, filenames or user arguments.
-fn sendField(fd,s) {
-    n=expect(s,3)
-    if n>67108864 { fail("WebView input exceeds 64 MiB") }
-    buf=text(3*n+1)
+// AppKit and WKWebView on the process main thread. dyld resolves two
+// libSystem imports. The GUI frameworks are opened only on first use.
+// +448 saved x26, +456..480 Objective-C runtime, +488 delegate class,
+// +496 app, +504 window, +512 view, +520 delegate, +528 trusted URL.
+fn macLoad(path) {
+    h=macCall(load(macSlots()),path+16,2,0,0,0,0)
+    if h==0 { fail(join2("Cannot load ",path)) }
+    return h
+}
+fn macSymbol(name) {
+    p=macCall(load(macSlots()+8),load(base()+456),name+16,0,0,0,0)
+    if p==0 { fail(join2("Missing Objective-C function ",name)) }
+    return p
+}
+fn macClass(name) {
+    cls=macCall(load(base()+464),name+16,0,0,0,0,0)
+    if cls==0 { fail(join2("Missing Cocoa class ",name)) }
+    return cls
+}
+fn sel(name) { return macCall(load(base()+472),name+16,0,0,0,0,0) }
+fn send(obj,name,a,b) { return macCall(load(base()+480),obj,sel(name),a,b,0,0) }
+fn getObj(obj,name) { return send(obj,name,0,0) }
+fn ns(s) {
+    obj=send(macClass("NSString"),"stringWithUTF8String:",s+16,0)
+    if obj==0 { fail("Invalid UTF-8 in WebView") }
+    return obj
+}
+fn macMethod(cls,name,types) {
+    ok=macCall(macSymbol("class_addMethod"),cls,sel(name),macHandler(),types+16,0,0)
+    if band(ok,255)==0 { fail("Cannot add WebView delegate method") }
+}
+fn macInit() {
+    if load(base()+488) { return 0 }
+    store(base()+456,macLoad("/usr/lib/libobjc.A.dylib"))
+    store(base()+464,macSymbol("objc_getClass"))
+    store(base()+472,macSymbol("sel_registerName"))
+    store(base()+480,macSymbol("objc_msgSend"))
+    macLoad("/System/Library/Frameworks/AppKit.framework/AppKit")
+    macLoad("/System/Library/Frameworks/WebKit.framework/WebKit")
+    parent=macClass("NSObject")
+    if macCall(macSymbol("class_getInstanceSize"),parent,0,0,0,0,0)!=8 { fail("Unexpected NSObject layout") }
+    cls=macCall(macSymbol("objc_allocateClassPair"),parent,"MITQNativeDelegate"+16,0,0,0,0)
+    if cls==0 { fail("Cannot allocate Cocoa delegate") }
+    ok=macCall(macSymbol("class_addIvar"),cls,"mitqState"+16,8,3,"^v"+16,0)
+    if band(ok,255)==0 { fail("Cannot allocate Cocoa state") }
+    macMethod(cls,"userContentController:didReceiveScriptMessage:","v@:@@")
+    macMethod(cls,"webView:didFinishNavigation:","v@:@@")
+    macMethod(cls,"webViewDidClose:","v@:@")
+    macMethod(cls,"windowWillClose:","v@:@")
+    macCall(macSymbol("objc_registerClassPair"),cls,0,0,0,0,0)
+    store(base()+488,cls)
+}
+fn macTrusted(view) {
+    if view==0 or view!=load(base()+512) or load(base()+304)==0 or load(base()+528)==0 { return 0 }
+    url=getObj(getObj(view,"URL"),"absoluteString")
+    return band(send(url,"isEqualToString:",load(base()+528),0),255)
+}
+fn macEval(view,js) {
+    if js and macTrusted(view) { send(view,"evaluateJavaScript:completionHandler:",ns(js),0) }
+}
+fn macMessage(view,msg) {
+    if load(base()+312)==0 or load(base()+240) or not macTrusted(view) { return 0 }
+    if getObj(msg,"webView")!=view or band(getObj(getObj(msg,"frameInfo"),"isMainFrame"),255)==0 { return 0 }
+    body=getObj(msg,"body")
+    if band(send(body,"isKindOfClass:",macClass("NSString"),0),255)==0 { return 0 }
+    n=getObj(body,"length")
+    if n<1 or n>1048576 { return 0 }
+    p=getObj(body,"UTF8String")
+    if p==0 { return 0 }
     i=0
-    p=buf+16
     repeat n {
-        c=load8(s+16+i)
-        store8(p,37)
-        store8(p+1,hexDigit(c/16))
-        store8(p+2,hexDigit(c-c/16*16))
+        c=load8(p+i)
+        if c<32 or c>126 { return 0 }
         i=i+1
-        p=p+3
     }
-    store8(p,10)
-    writeAll(fd,buf+16,3*n+1)
+    packet=text(n)
+    copy(packet+16,p,n)
+    macEval(view,reply(packet))
+    collect()
 }
-fn sendNumber(fd,n) {
-    s=text(16)
-    store(s+8,0)
-    store(base()+296,s)
-    digits(n)
-    store(base()+296,0)
-    sendField(fd,s)
-}
-fn hostLine(fd) {
-    out=text(1048577)
-    n=0
-    repeat 1048577 {
-        count=readSome(fd,out+16+n,1048577-n)
-        if count==0 { return 0 }
-        if load8(out+15+n+count)==10 {
-            store(out+8,n+count-1)
-            return out
-        }
-        n=n+count
+fn macEvent(delegate,methodId,obj,detail) {
+    win=load(base()+504)
+    view=load(base()+512)
+    if win==0 or load(base()+520)!=delegate { return 0 }
+    if methodId==sel("windowWillClose:") {
+        store(base()+504,0)
+        app=load(base()+496)
+        send(app,"stop:",0,0)
+        // stop: is checked after dispatching an event, even for JS close().
+        event=macWake(load(base()+480),macClass("NSEvent"),sel("otherEventWithType:location:modifierFlags:timestamp:windowNumber:context:subtype:data1:data2:"))
+        if event { send(app,"postEvent:atStart:",event,1) }
     }
-    fail("WebView packet exceeds 1 MiB")
+    if methodId==sel("webViewDidClose:") and obj==view { getObj(win,"close") }
+    if methodId==sel("webView:didFinishNavigation:") and obj==view and load(base()+312)==0 and macTrusted(view) {
+        store(base()+312,1)
+        macEval(view,webClient())
+    }
+    if methodId==sel("userContentController:didReceiveScriptMessage:") { macMessage(view,detail) }
+    return 0
 }
 fn unixWindow(id,title,content,width,height) {
-    args=alloc(48)
-    store(args,"/usr/bin/osascript"+16)
-    store(args+8,"-l"+16)
-    store(args+16,"JavaScript"+16)
-    store(args+24,"-e"+16)
-    store(args+32,"@DARWIN@"+16)
-
-    pipes=alloc(16)
-    if unixCall(293,59,42,pipes,0,0,0,0,0)<0 or unixCall(293,59,42,pipes+8,0,0,0,0,0)<0 { fail("WebView pipe") }
-    input=band(load(pipes),-1)
-    send=load(pipes)/65536/65536
-    receive=band(load(pipes+8),-1)
-    output=load(pipes+8)/65536/65536
-    child=unixCall(56,220,2,17,0,0,0,0,0)
-    if child<0 { fail("WebView fork") }
-    if child==0 {
-        sys(3,send,0,0,0,0,0)
-        sys(3,receive,0,0,0,0,0)
-        if unixCall(292,24,90,input,0,0,0,0,0)<0 or unixCall(292,24,90,output,1,0,0,0,0)<0 { quit(1) }
-        sys(3,input,0,0,0,0,0)
-        sys(3,output,0,0,0,0,0)
-        unixCall(59,221,59,load(args),args,initial()+16+argCount()*8,0,0,0)
-        quit(1)
+    macInit()
+    pool=getObj(macClass("NSAutoreleasePool"),"new")
+    app=getObj(macClass("NSApplication"),"sharedApplication")
+    store(base()+496,app)
+    send(app,"setActivationPolicy:",0,0)
+    delegate=getObj(load(base()+488),"new")
+    if delegate==0 { fail("Cannot create Cocoa delegate") }
+    store(delegate+8,base())
+    win=macFrame(load(base()+480),getObj(macClass("NSWindow"),"alloc"),sel("initWithContentRect:styleMask:backing:defer:"),asFloat(width),asFloat(height),15,2,0)
+    config=getObj(macClass("WKWebViewConfiguration"),"new")
+    manager=getObj(config,"userContentController")
+    url=send(macClass("NSURL"),"URLWithString:",ns("about:blank"),0)
+    if id==7 { url=getObj(send(macClass("NSURL"),"fileURLWithPath:",ns(content),0),"standardizedURL") }
+    if id==8 { url=send(macClass("NSURL"),"URLWithString:",ns(content),0) }
+    if url==0 { fail("Invalid WebView URL") }
+    if id!=8 and load(base()+304) {
+        store(base()+528,getObj(url,"absoluteString"))
+        send(manager,"addScriptMessageHandler:name:",delegate,ns("mitq"))
     }
-    sys(3,input,0,0,0,0,0)
-    sys(3,output,0,0,0,0,0)
-    ready=hostLine(receive)
-    if ready!=0 and same(ready,"ready") {
-        sendNumber(send,id)
-        sendField(send,title)
-        sendField(send,content)
-        sendNumber(send,width)
-        sendNumber(send,height)
-        if load(base()+304) {
-            store(base()+312,1)
-            sendField(send,webClient())
-            unixBridge(receive,send)
-        } else { sendField(send,"") }
-    }
-    sys(3,send,0,0,0,0,0)
-    sys(3,receive,0,0,0,0,0)
-    status=alloc(8)
-    if unixCall(61,260,7,child,status,0,0,0,0)!=child or load(status)!=0 or ready==0 {
-        fail("WKWebView requires osascript and an active macOS desktop")
-    }
-}
-fn unixBridge(receive,send) {
-    repeat 2147483647 {
-        packet=hostLine(receive)
-        if packet==0 { return 0 }
-        js=reply(packet)
-        if js==0 { js="" }
-        sendField(send,js)
-        collect()
-    }
+    view=macFrame(load(base()+480),getObj(macClass("WKWebView"),"alloc"),sel("initWithFrame:configuration:"),asFloat(width),asFloat(height),config,0,0)
+    if win==0 or view==0 { fail("Cannot create WKWebView") }
+    store(base()+504,win)
+    store(base()+512,view)
+    store(base()+520,delegate)
+    send(win,"setReleasedWhenClosed:",0,0)
+    send(win,"setTitle:",ns(title),0)
+    send(win,"setDelegate:",delegate,0)
+    send(view,"setNavigationDelegate:",delegate,0)
+    send(view,"setUIDelegate:",delegate,0)
+    send(win,"setContentView:",view,0)
+    getObj(win,"center")
+    send(win,"makeKeyAndOrderFront:",0,0)
+    send(app,"activateIgnoringOtherApps:",1,0)
+    if id==6 { send(view,"loadHTMLString:baseURL:",ns(content),0) }
+    if id==7 { send(view,"loadFileURL:allowingReadAccessToURL:",url,getObj(url,"URLByDeletingLastPathComponent")) }
+    if id==8 { send(view,"loadRequest:",send(macClass("NSURLRequest"),"requestWithURL:",url,0),0) }
+    getObj(app,"run")
+    store(base()+504,0)
+    store(base()+512,0)
+    store(base()+520,0)
+    if load(base()+528) { send(manager,"removeScriptMessageHandlerForName:",ns("mitq"),0) }
+    store(base()+528,0)
+    send(view,"setNavigationDelegate:",0,0)
+    send(view,"setUIDelegate:",0,0)
+    send(win,"setDelegate:",0,0)
+    getObj(view,"release")
+    getObj(win,"release")
+    getObj(config,"release")
+    getObj(delegate,"release")
+    getObj(pool,"drain")
 }

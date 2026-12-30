@@ -1,0 +1,43 @@
+// Darwin ABI. Only the internal WebView adapter can call these primitives.
+fn cocoaPrimitives() {
+    slots=objBase+size(symbols)
+    mark(fnBase+kernelId("macSlots"))
+    if os==3 {
+        rel("\x48\x8d\x05",slots)
+        emitBytes("\xc3")
+        // System V integer arguments. CGRect is passed by value on the stack.
+        enter="\x55\x48\x89\xe5\x48\x83\xe4\xf0"
+        prim("macCall",enter+"\x4c\x8b\x5f\x30\x4c\x8b\x0f\x4c\x8b\x47\x08\x48\x8b\x4f\x10\x48\x8b\x57\x18\x48\x8b\x77\x20\x48\x8b\x7f\x28\x31\xc0\x41\xff\xd3\xc9")
+        rect="\xff\x77\x18\xff\x77\x20\x6a\x00\x6a\x00"
+        prim("macFrame",enter+rect+"\x4c\x8b\x5f\x38\x4c\x8b\x07\x48\x8b\x4f\x08\x48\x8b\x57\x10\x48\x8b\x77\x28\x48\x8b\x7f\x30\x41\xff\xd3\xc9")
+        // NSEventTypeApplicationDefined, CGPointZero, zero timestamp and payload.
+        wake="\x6a\x00\x6a\x00\x6a\x00\x6a\x00\x66\x0f\xef\xc0\x66\x0f\xef\xc9\x66\x0f\xef\xd2"
+        prim("macWake",enter+wake+"\x4c\x8b\x5f\x10\x48\x8b\x37\x48\x8b\x7f\x08\xba\x0f\x00\x00\x00\x31\xc9\x45\x31\xc0\x45\x31\xc9\x41\xff\xd3\xc9")
+        mark(fnBase+kernelId("macHandler"))
+        // IMP(self, _cmd, arg1, arg2). The delegate owns one pointer ivar.
+        emitBytes("\x48\x8d\x05\x01\x00\x00\x00\xc3\x41\x57\x4c\x8b\x7f\x08\x57\x56\x52\x51")
+        helper(kernelId("macEvent"),4)
+        emitBytes("\x41\x5f\xc3")
+    } else {
+        // ADR past the literal, LDRSW the signed relative offset (large bundles).
+        emitBytes(word(0x100000a0p0)+word(0x98000061p0)+word(0x8b010000p0)+word(0xd65f03c0p0))
+        rel("",slots)
+        // Publish the current MITQ value stack to allow synchronous re-entry.
+        enter="\xfd\x7b\xbe\xa9\x8a\xe3\x40\xf9\xea\x0b\x00\xf9\x9a\xe3\x00\xf9"
+        leave="\x00\x02\x3f\xd6\xea\x0b\x40\xf9\x8a\xe3\x00\xf9\xfd\x7b\xc2\xa8"
+        armPrim("macCall",enter+"\x30\x19\x40\xf9\x21\x01\x42\xa9\x23\x09\x41\xa9\x25\x11\x40\xa9"+leave)
+        // Homogeneous aggregate: d0,d1 = 0; d2,d3 = width,height. x2..4 follow.
+        rect=word(0x9e6703e0p0)+word(0x9e6703e1p0)+word(0xfd401122p0)+word(0xfd400d23p0)
+        armPrim("macFrame",enter+word(0xf9401d30p0)+word(0xf9401920p0)+word(0xf9401521p0)+word(0xf9400922p0)+word(0xf9400523p0)+word(0xf9400124p0)+rect+leave)
+        wake=word(0xf9400930p0)+word(0xf9400520p0)+word(0xf9400121p0)+word(0xd28001e2p0)
+        wake=wake+word(0x9e6703e0p0)+word(0x9e6703e1p0)+word(0x9e6703e2p0)
+        wake=wake+word(0xaa1f03e3p0)+word(0xaa1f03e4p0)+word(0xaa1f03e5p0)+word(0xaa1f03e6p0)+word(0xaa1f03e7p0)
+        armPrim("macWake",enter+wake+word(0xf81f0fffp0)+word(0xd63f0200p0)+word(0x910043ffp0)+cut(leave,4,size(leave)))
+        mark(fnBase+kernelId("macHandler"))
+        emitBytes(word(0x10000040p0)+word(0xd65f03c0p0))
+        emitBytes("\xfd\x7b\xbe\xa9\xfa\x73\x01\xa9"+word(0xf940041cp0)+word(0xf940e39ap0))
+        emitBytes(word(0xf81f8f40p0)+word(0xf81f8f41p0)+word(0xf81f8f42p0)+word(0xf81f8f43p0))
+        armCall(kernelId("macEvent"),4)
+        emitBytes("\xfa\x73\x41\xa9\xfd\x7b\xc2\xa8\xc0\x03\x5f\xd6")
+    }
+}

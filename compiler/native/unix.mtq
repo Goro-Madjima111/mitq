@@ -1,10 +1,4 @@
 // Unix system calls and local WebView resources.
-fn unixCall(x64,arm,mac,a,b,c,d,e,f) {
-    op=x64
-    if archId()==2 { op=arm }
-    if archId()>=3 { op=mac }
-    return posixCall(op,a,b,c,d,e,f)
-}
 fn unixFile(name) {
     path=name
     if load8(name+16)!=47 and load(base()+112) {

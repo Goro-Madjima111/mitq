@@ -1,0 +1,100 @@
+import http
+
+// State is [nextId, tasks]. Each task is [id, title, done].
+fn taskJson(task) {
+    return "{\"id\":" + http.json(task[0]) + ",\"title\":" + http.json(task[1]) + ",\"done\":" + http.json(task[2]) + "}"
+}
+
+fn listJson(tasks) {
+    result = "["
+    i = 0
+    repeat len(tasks) {
+        if i > 0 { result = result + "," }
+        result = result + taskJson(tasks[i])
+        i = i + 1
+    }
+    return result + "]"
+}
+
+fn commitChange(oldState, newState, status, body) {
+    if not http.save(newState) {
+        http.respond(500, "{\"error\":\"Could not save tasks\"}")
+        return oldState
+    }
+    http.respond(status, body)
+    return newState
+}
+
+fn route(state, request) {
+    method = request[0]
+    path = request[1]
+    body = request[3]
+    tasks = state[1]
+    if path == "/health" and method == "GET" {
+        http.respond(200, "{\"status\":\"ok\"}")
+        return state
+    }
+    if path == "/tasks" {
+        if method == "GET" {
+            http.respond(200, listJson(tasks))
+            return state
+        }
+        if method == "POST" {
+            title = http.field(body, "title", "")
+            if title == "" or http.size(title) > 512 {
+                http.respond(400, "{\"error\":\"Expected title (1-512 UTF-8 bytes)\"}")
+                return state
+            }
+            if len(tasks) >= 200 {
+                http.respond(409, "{\"error\":\"Task limit reached\"}")
+                return state
+            }
+            task = [state[0], title, false]
+            return commitChange(state, [state[0] + 1, append(tasks, task)], 201, taskJson(task))
+        }
+        http.respond(405, "{\"error\":\"Use GET or POST\"}")
+        return state
+    }
+    i = 0
+    repeat len(tasks) {
+        task = tasks[i]
+        if path == "/tasks/" + http.json(task[0]) {
+            if method == "GET" {
+                http.respond(200, taskJson(task))
+                return state
+            }
+            if method == "PATCH" {
+                done = http.field(body, "done", false)
+                if done != http.field(body, "done", true) {
+                    http.respond(400, "{\"error\":\"Expected boolean done\"}")
+                    return state
+                }
+                tasks[i][2] = done
+                return commitChange(state, [state[0], tasks], 200, taskJson(tasks[i]))
+            }
+            if method == "DELETE" {
+                next = []
+                j = 0
+                repeat len(tasks) {
+                    if j != i { next = append(next, tasks[j]) }
+                    j = j + 1
+                }
+                return commitChange(state, [state[0], next], 204, "")
+            }
+            http.respond(405, "{\"error\":\"Use GET, PATCH or DELETE\"}")
+            return state
+        }
+        i = i + 1
+    }
+    http.respond(404, "{\"error\":\"Not found\"}")
+    return state
+}
+
+http.listen(8080)
+state = http.load([1, []])
+print "MITQ Tasks API  http://127.0.0.1:8080/tasks"
+repeat 2147483647 {
+    request = http.accept()
+    state = route(state, request)
+}
+http.close()

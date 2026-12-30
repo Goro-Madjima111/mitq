@@ -199,7 +199,7 @@ fn scan(s) {
 
 // Parser state: token stream, cursor, module, function, output kind, console.
 state=vec()
-put(state,0); put(state,0); put(state,""); put(state,false); put(state,0); put(state,false)
+put(state,0); put(state,0); put(state,""); put(state,false); put(state,0); put(state,false); put(state,false)
 symbols=vec()
 parameters=vec()
 imports=vec()
@@ -227,7 +227,11 @@ fn identifier() {
     advance()
     return t
 }
+fn httpName(t) {
+    return t=="http.listen" or t=="http.accept" or t=="http.respond" or t=="http.close" or t=="http.json" or t=="http.field" or t=="http.load" or t=="http.save" or t=="http.size"
+}
 fn builtinName(t) {
+    if get(state,6) and httpName(t) { return true }
     if t=="input" or t=="num" or t=="append" or t=="len" { return true }
     if get(state,4)==2 and t=="__io" { return true }
     if get(state,4)!=1 { return false }
@@ -414,6 +418,11 @@ fn module(at) {
     if __io("find",imports,name)>=0 { return }
     s=__io("module",name,at)
     put(imports,name)
+    if name=="http" and s=="http 1.0.0\n" {
+        if get(state,4)==2 { error(at,"HTTP недоступен в компиляторе") }
+        set(state,6,true)
+        return
+    }
     if name=="webview" {
         if s!="webview 1.0.0\n" { error(at,"Выполните mitq install webview") }
         if get(state,4)==2 { error(at,"Нельзя подключить WebView к компилятору") }
@@ -1640,6 +1649,7 @@ fn bridgeCall(name,args,at) {
     return __io("bind",webDispatch)
 }
 fn systemCall(name,args,at) {
+    if get(state,6) and httpName(name) { return __io("http",name,args) }
     if name=="input" {
         if __io("callback") { error(at,"input недоступен в обработчике") }
         if len(args)>1 { error(at,"input принимает не более одного аргумента") }

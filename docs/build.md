@@ -68,7 +68,7 @@ MITQ формирует PE, ELF или Mach-O с нуля. Ввод пользо
 |---|---|---|
 | Windows x64 | PE, `.exe` | Edge WebView2 Runtime |
 | Linux x64 и ARM64 | ELF | Загрузчик glibc, GTK 3 и WebKitGTK 4.1 либо 4.0 |
-| macOS Intel и Apple Silicon | Mach-O | Системный WKWebView и osascript |
+| macOS Intel и Apple Silicon | Mach-O | Системные AppKit и WKWebView через Objective-C runtime |
 
 В Linux сборщик создаёт статический ELF для консольных программ. Для приложений с `import webview` он добавляет загрузчик ELF и таблицу импорта `dlopen` и `dlsym`. Библиотеки интерфейса загружаются по требованию. Собирать графическое приложение можно без графического сеанса.
 

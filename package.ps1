@@ -11,6 +11,7 @@ try {
     $files=if($entry.PSIsContainer){Get-ChildItem -LiteralPath $entry.FullName -Recurse -File -Force}else{$entry}
     foreach($file in $files) {
         $name='MITQ/'+[IO.Path]::GetRelativePath($root,$file.FullName).Replace('\','/')
+        if ($file.Name -in 'mitq-data.json','mitq-data.json.tmp'){continue}
         if ($name -match '/\.git(/|$)|^MITQ/examples/check/|^MITQ/dist/testview(-compiler)?\.(exe|rt)$'){continue}
         if ($name -match '__pycache__|\.pyc?$'){throw "Unexpected source $name"}
         $part=[IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive,$file.FullName,$name)

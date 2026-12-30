@@ -96,5 +96,23 @@
   "WebView url": {
     "prefix": "wvurl",
     "body": "webview.url(\"${1:MITQ}\", \"${2:https://example.org}\")$0"
+  },
+  "MITQ HTTP API": {
+    "prefix": "httpapi",
+    "body": [
+      "import http",
+      "",
+      "http.listen(${1:8080})",
+      "repeat 2147483647 {",
+      "    request = http.accept()",
+      "    if request[0] == \"GET\" and request[1] == \"${2:/health}\" {",
+      "        http.respond(200, http.json(\"${3:ok}\"))",
+      "    } else {",
+      "        http.respond(404, http.json(\"Not found\"))",
+      "    }",
+      "}",
+      "http.close()"
+    ],
+    "description": "Local HTTP API (mitq install http)"
   }
 }

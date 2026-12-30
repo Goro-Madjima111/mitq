@@ -6,7 +6,7 @@ fn pad(s,n) { return s+zeros(n-size(s)) }
 fn align(n,k) { return div(n+k-1,k)*k }
 apis=["GetStdHandle","WriteFile","ReadFile","VirtualAlloc","ExitProcess","GetConsoleOutputCP","SetConsoleOutputCP","GetLastError","GetConsoleMode","ReadConsoleW","WideCharToMultiByte"]
 extraApis=["GetEnvironmentVariableW","GetCommandLineW","CreateFileW","CloseHandle","CreateDirectoryW","DeleteFileW","FindFirstFileW","FindNextFileW","FindClose","CreatePipe","SetHandleInformation","GetSystemDirectoryW","CreateProcessW","WaitForSingleObject","GetExitCodeProcess","MultiByteToWideChar","GetModuleFileNameW","GetProcAddress","GetTempPathW","GetFullPathNameW","LoadLibraryExW","RemoveDirectoryW","FreeLibrary"]
-if withWeb { i=0; repeat len(extraApis) { apis=append(apis,extraApis[i]); i=i+1 } }
+if withWeb or withHttp { i=0; repeat len(extraApis) { apis=append(apis,extraApis[i]); i=i+1 } }
 fn section(name,addr,n,off,flags) {
     return pad(name,8)+word(n)+word(addr)+word(align(n,512))+word(off)+zeros(12)+word(flags)
 }
@@ -54,7 +54,10 @@ fn finish() {
     repeat size(fixes) {
         r=get(fixes,i)
         dest=get(labels,r[1])
-        if dest<0 { error(0,"Missing native label") }
+        if dest<0 {
+            if r[1]>=fnBase and r[1]<litBase { error(0,"Missing native routine "+get(symbols,r[1]-fnBase)) }
+            error(0,"Missing native label")
+        }
         if len(r)==4 { set(pieces,r[0],armPatch(r[3],dest-r[2])) }
         else { set(pieces,r[0],word(dest-r[2])) }
         i=i+1
@@ -95,6 +98,7 @@ fn primitives() {
     windows=0
     if os==1 { windows=1 }
     osCalls()
+    if withWeb or withHttp { winPrimitive() }
     if withWeb { webPrimitives() }
     x="\x48\x8b\x07"
     pair="\x48\x8b\x47\x08\x48\x8b\x0f"
@@ -198,6 +202,17 @@ fn enterFrame(id,pc) {
     }
 }
 fn nativeBuiltin(name) {
+    if get(state,6) {
+        if name=="http.listen" { return 11 }
+        if name=="http.accept" { return 12 }
+        if name=="http.respond" { return 13 }
+        if name=="http.close" { return 14 }
+        if name=="http.json" { return 15 }
+        if name=="http.field" { return 16 }
+        if name=="http.load" { return 17 }
+        if name=="http.save" { return 18 }
+        if name=="http.size" { return 19 }
+    }
     if name=="webview.html" { return 6 }
     if name=="webview.file" { return 7 }
     if name=="webview.url" { return 8 }
@@ -233,7 +248,7 @@ fn generate() {
     rel("\xe9",boundary)
     primitives()
     }
-    if withWeb { linuxPrimitives() }
+    if withWeb { linuxPrimitives(); if os>=3 { cocoaPrimitives() } }
     locals=false
     pc=0
     call=kernelId("invoke")
@@ -399,6 +414,7 @@ fn generate() {
     else { emitBytes("\x48\x8d\x05\x01\x00\x00\x00\xc3") }
     if get(state,4)==1 { emitBytes(__io("assets")) } else { emitBytes(q(0)) }
     }
+    if withWeb and os>=3 { set(labels,objBase+size(symbols),align(4096+here(),16384)-4096) }
     return finish()
 }
 

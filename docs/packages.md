@@ -47,7 +47,7 @@ print "Окно закрыто"
 | Система | Как запустить окно |
 |---|---|
 | Windows x64 | Оставьте `WebView2Loader.dll` из dist рядом с `mitq.exe`. Нужен [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/). |
-| macOS Intel и Apple Silicon | Окна используют системные AppKit и WKWebView через системный osascript и JavaScript for Automation. Запускайте из графического сеанса. |
+| macOS Intel и Apple Silicon | MITQ Native напрямую вызывает AppKit и WKWebView через Objective-C runtime. Запускайте из графического сеанса. |
 | Linux x64 и ARM64 | Нужны системный загрузчик glibc, GTK 3, WebKitGTK 4.1 либо 4.0 и графический сеанс X11 или Wayland. |
 
 В Ubuntu 24.04 для системного движка можно выполнить `sudo apt install libwebkit2gtk-4.1-0`. В других дистрибутивах имена пакетов могут отличаться.
@@ -66,6 +66,7 @@ print "Окно закрыто"
 
 | Команда | Действие |
 |---|---|
+| `mitq install http` | Устанавливает встроенный [пакет для HTTP API](../examples/backend/README.md) без скачивания |
 | `mitq install webview` | Регистрирует нативную библиотеку без скачивания |
 | `mitq install examples/packages/geometry.mtq` | Проверяет и копирует однофайловую библиотеку |
 | `mitq install https://example.org/geometry.mtq` | Образец команды загрузки. Укажите реальную прямую HTTPS-ссылку на свой файл. Используется системный curl |

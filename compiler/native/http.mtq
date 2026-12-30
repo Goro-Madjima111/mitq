@@ -1,0 +1,319 @@
+fn httpId(name) {
+    if same(name,"http.listen") { return 11 }
+    if same(name,"http.accept") { return 12 }
+    if same(name,"http.respond") { return 13 }
+    if same(name,"http.close") { return 14 }
+    if same(name,"http.json") { return 15 }
+    if same(name,"http.field") { return 16 }
+    if same(name,"http.load") { return 17 }
+    if same(name,"http.save") { return 18 }
+    if same(name,"http.size") { return 19 }
+    return 0
+}
+// One loopback listener per process. +544 Winsock library, +552/+560
+// listener and active socket (stored as descriptor + 1 to allow fd zero).
+fn ws(name,a,b,c,d) { return api(proc(load(base()+544),name),a,b,c,d) }
+fn socketOption(fd,key,data,n) {
+    if platform()==1 { return winCall(proc(load(base()+544),"setsockopt"),fd,65535,key,data,n,0,0,0,0,0,0,0)==0 }
+    level=1
+    if archId()>=3 { level=65535 }
+    return unixCall(54,208,105,fd,level,key,data,n,0)==0
+}
+fn dropSocket(slot) {
+    fd=load(slot)-1
+    if fd>=0 {
+        if platform()==1 { ws("closesocket",fd,0,0,0) } else { sys(3,fd,0,0,0,0,0) }
+        store(slot,0)
+    }
+}
+fn listenLocal(port) {
+    if load(base()+552) { fail("HTTP listener already open") }
+    if port<1 or port>65535 { fail("Expected a port in 1..65535") }
+    if platform()==1 {
+        if load(base()+544)==0 {
+            store(base()+544,library("ws2_32.dll"))
+            if ws("WSAStartup",514,alloc(512),0,0)!=0 { fail("Cannot initialize Winsock") }
+        }
+        fd=ws("socket",2,1,6,0)
+    } else { fd=unixCall(41,198,97,2,1,6,0,0,0) }
+    if fd<0 { fail("Cannot create TCP socket") }
+    addr=base()+576
+    store(addr,0)
+    store(addr+8,0)
+    store8(addr,2)
+    if archId()>=3 { store8(addr,16); store8(addr+1,2) }
+    store8(addr+2,port/256)
+    store8(addr+3,port)
+    store8(addr+4,127)
+    store8(addr+7,1)
+    store(base()+592,1)
+    if platform()==1 {
+        socketOption(fd,-5,base()+592,4)
+        ok=ws("bind",fd,addr,16,0)==0 and ws("listen",fd,32,0,0)==0
+    } else {
+        opt=2
+        if archId()>=3 { opt=4 }
+        socketOption(fd,opt,base()+592,4)
+        ok=unixCall(49,200,104,fd,addr,16,0,0,0)==0 and unixCall(50,201,106,fd,32,0,0,0,0)==0
+    }
+    if not ok { fail("Cannot listen on 127.0.0.1. Check the port.") }
+    store(base()+552,fd+1)
+    store(base()+608,port)
+    return truth(1)
+}
+fn clientSocket() {
+    fd=load(base()+552)-1
+    if fd<0 { fail("Call http.listen first") }
+    if load(base()+560) { fail("Call http.respond before accepting the next request") }
+    if platform()==1 { client=ws("accept",fd,0,0,0) }
+    else { client=unixCall(43,202,30,fd,0,0,0,0,0) }
+    if client<0 { fail("HTTP accept failed") }
+    store(base()+560,client+1)
+    duration=base()+592
+    store(duration,5)
+    store(duration+8,0)
+    n=16
+    if platform()==1 { store(duration,5000); n=4 }
+    if archId()>=3 {
+        store(base()+616,1)
+        if not socketOption(client,4130,base()+616,4) { fail("Cannot suppress SIGPIPE") }
+    }
+    readKey=20
+    writeKey=21
+    if platform()==1 or archId()>=3 { readKey=4102; writeKey=4101 }
+    if not socketOption(client,readKey,duration,n) or not socketOption(client,writeKey,duration,n) { fail("Cannot set socket timeout") }
+    return client
+}
+fn receiveBytes(fd,p,n) {
+    if platform()==1 {
+        count=ws("recv",fd,p,n,0)
+        if count>n { return -1 }
+        return count
+    }
+    return unixCall(45,207,29,fd,p,n,0,0,0)
+}
+fn sendBytes(fd,s) {
+    left=expect(s,3)
+    p=s+16
+    flags=16384
+    if archId()>=3 { flags=0 }
+    repeat left {
+        if left==0 { return 1 }
+        if platform()==1 { n=ws("send",fd,p,left,0) }
+        else { n=unixCall(44,206,133,fd,p,left,flags,0,0) }
+        if n<=0 or n>left { return 0 }
+        left=left-n
+        p=p+n
+    }
+    return left==0
+}
+fn httpStatus(code) {
+    if code==200 { return "200 OK" }
+    if code==201 { return "201 Created" }
+    if code==202 { return "202 Accepted" }
+    if code==204 { return "204 No Content" }
+    if code==400 { return "400 Bad Request" }
+    if code==401 { return "401 Unauthorized" }
+    if code==403 { return "403 Forbidden" }
+    if code==404 { return "404 Not Found" }
+    if code==405 { return "405 Method Not Allowed" }
+    if code==408 { return "408 Request Timeout" }
+    if code==409 { return "409 Conflict" }
+    if code==413 { return "413 Content Too Large" }
+    if code==415 { return "415 Unsupported Media Type" }
+    if code==417 { return "417 Expectation Failed" }
+    if code==422 { return "422 Unprocessable Content" }
+    if code==429 { return "429 Too Many Requests" }
+    if code==431 { return "431 Request Header Fields Too Large" }
+    if code==500 { return "500 Internal Server Error" }
+    if code==503 { return "503 Service Unavailable" }
+    fail("Unsupported HTTP status")
+}
+fn httpDecimal(n) {
+    out=text(32)
+    store(out+8,0)
+    store(base()+296,out)
+    digits(n)
+    store(base()+296,0)
+    return out
+}
+fn respond(code,body) {
+    fd=load(base()+560)-1
+    if fd<0 { fail("No active HTTP request") }
+    size=expect(body,3)
+    if size>1048576 { fail("HTTP response exceeds 1 MiB") }
+    header=join2("HTTP/1.1 ",httpStatus(code))
+    header=join2(header,"\r\nConnection: close\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n")
+    if code==204 { body="" }
+    else {
+        header=join2(header,"Content-Type: application/json; charset=utf-8\r\nContent-Length: ")
+        header=join2(join2(header,httpDecimal(size)),"\r\n")
+    }
+    ok=sendBytes(fd,join2(header,"\r\n")) and sendBytes(fd,body)
+    dropSocket(base()+560)
+    return truth(ok)
+}
+fn httpFind(p,end,byteValue) {
+    repeat end-p {
+        if load8(p)==byteValue { return p }
+        p=p+1
+    }
+    return end
+}
+fn headerIs(p,end,name) {
+    if end-p!=load(name+8) { return 0 }
+    i=0
+    repeat end-p {
+        c=load8(p+i)
+        if c>=65 and c<=90 { c=c+32 }
+        if c!=load8(name+16+i) { return 0 }
+        i=i+1
+    }
+    return 1
+}
+fn readHeaders(start,end) {
+    size=-1
+    host=0
+    port=httpDecimal(load(base()+608))
+    loopback=join2("127.0.0.1:",port)
+    local=join2("localhost:",port)
+    repeat 101 {
+        if start==end {
+            if not host { return -400 }
+            if size<0 { return 0 }
+            return size
+        }
+        stop=httpFind(start,end,13)
+        if stop+2>end or load8(stop+1)!=10 { return -400 }
+        colon=httpFind(start,stop,58)
+        if colon==start or colon==stop { return -400 }
+        p=start
+        repeat colon-start {
+            c=load8(p)
+            if not ((c>=65 and c<=90) or (c>=97 and c<=122) or (c>=48 and c<=57) or c==45 or c==95) { return -400 }
+            p=p+1
+        }
+        first=colon+1
+        last=stop
+        p=first
+        repeat stop-first {
+            c=load8(p)
+            if (c<32 and c!=9) or c==127 { return -400 }
+            if p==first and (c==32 or c==9) { first=first+1 }
+            if last>first and (load8(last-1)==32 or load8(last-1)==9) { last=last-1 }
+            p=p+1
+        }
+        if headerIs(start,colon,"host") {
+            if host or not (headerIs(first,last,loopback) or headerIs(first,last,local) or headerIs(first,last,"localhost") or headerIs(first,last,"127.0.0.1")) { return -400 }
+            host=1
+        }
+        if headerIs(start,colon,"origin") {
+            if not headerIs(first,last,join2("http://",loopback)) and not headerIs(first,last,join2("http://",local)) { return -403 }
+        }
+        if headerIs(start,colon,"transfer-encoding") { return -400 }
+        if headerIs(start,colon,"expect") { return -417 }
+        if headerIs(start,colon,"content-length") {
+            if size>=0 or last<=first { return -400 }
+            size=0
+            repeat last-first {
+                c=load8(first)
+                if c<48 or c>57 { return -400 }
+                size=size*10+c-48
+                if size>65536 { return -413 }
+                first=first+1
+            }
+        }
+        start=stop+2
+    }
+    return -431
+}
+fn requestLine(buf,limit) {
+    start=buf+16
+    end=start+limit
+    cr=httpFind(start,end,13)
+    space=httpFind(start,cr,32)
+    if cr+2>end or load8(cr+1)!=10 or space<=start or space-start>16 or space+1>=cr { return 0 }
+    p=start
+    repeat space-start {
+        if load8(p)<65 or load8(p)>90 { return 0 }
+        p=p+1
+    }
+    path=space+1
+    stop=httpFind(path,cr,32)
+    if load8(path)!=47 or stop+9!=cr or not equalBytes(stop+1,"HTTP/1.1"+16,8) { return 0 }
+    p=path
+    repeat stop-path {
+        c=load8(p)
+        if c<33 or c>126 or c==35 { return 0 }
+        p=p+1
+    }
+    size=readHeaders(cr+2,end)
+    if size<0 { return size }
+    query=httpFind(path,stop,63)
+    req=array(4)
+    store(req+16,slice(buf,0,space-start))
+    store(req+24,slice(buf,path-start,query-start))
+    if query<stop { query=query+1 }
+    store(req+32,slice(buf,query-start,stop-start))
+    store(req+40,text(size))
+    return req
+}
+fn readRequest(fd) {
+    buf=text(8192)
+    count=0
+    i=0
+    repeat 8192 {
+        got=receiveBytes(fd,buf+16+count,8192-count)
+        if got<=0 { return -408 }
+        count=count+got
+        repeat count-i-3 {
+            p=buf+16+i
+            if load8(p)==13 and load8(p+1)==10 and load8(p+2)==13 and load8(p+3)==10 {
+                req=requestLine(buf,i+2)
+                if req<=0 { return req }
+                body=load(req+40)
+                size=load(body+8)
+                used=count-i-4
+                if used>size { return -400 }
+                copy(body+16,p+4,used)
+                repeat size-used {
+                    if used==size { return req }
+                    n=receiveBytes(fd,body+16+used,size-used)
+                    if n<=0 { return -408 }
+                    used=used+n
+                }
+                return req
+            }
+            i=i+1
+        }
+        if count==8192 { return -431 }
+    }
+    return -400
+}
+fn acceptRequest() {
+    repeat 2147483647 {
+        req=readRequest(clientSocket())
+        if req>0 { return req }
+        if req==0 { req=-400 }
+        respond(-req,"{\"error\":\"invalid request\"}")
+        collect()
+    }
+}
+fn httpCall(id,args) {
+    if load(base()+240) { fail("HTTP is unavailable in a WebView callback") }
+    n=expect(args,4)
+    if id==11 and n==1 { return listenLocal(repeatCount(load(args+16))) }
+    if id==12 and n==0 { return acceptRequest() }
+    if id==13 and n==2 { return respond(repeatCount(load(args+16)),load(args+24)) }
+    if id==14 and n==0 {
+        dropSocket(base()+560)
+        dropSocket(base()+552)
+        return truth(1)
+    }
+    if id==15 and n==1 { return jsonEncode(load(args+16)) }
+    if id==16 and n==3 { return jsonField(load(args+16),load(args+24),load(args+32)) }
+    if id==17 and n==1 { return loadState(load(args+16)) }
+    if id==18 and n==1 { return saveState(load(args+16)) }
+    if id==19 and n==1 { return integer(expect(load(args+16),3)) }
+    fail("Invalid HTTP call")
+}

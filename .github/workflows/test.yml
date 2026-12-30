@@ -30,6 +30,7 @@ jobs:
           if (!$IsWindows) { chmod +x $exe }
           if ($IsMacOS) { codesign --verify --verbose $exe }
       - run: node tests/freestanding.mjs
+      - run: node tests/native-http.mjs ${{ env.MITQ_EXE }}
       - run: node tests/native-https.mjs ${{ env.MITQ_EXE }}
       - if: runner.os == 'Linux'
         run: |

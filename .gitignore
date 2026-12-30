@@ -4,3 +4,5 @@ __pycache__/
 .mitq/
 examples/check
 promt.txt
+mitq-data.json
+mitq-data.json.tmp
