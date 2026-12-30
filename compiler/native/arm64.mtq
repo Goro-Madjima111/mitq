@@ -2,13 +2,22 @@
 // x28 the global state and x29 the frame pointer. x9 addresses arguments.
 fn armLink(mode,id) {
     put(fixes,[size(pieces),id,here(),mode])
-    emitBytes(word(0))
+    if mode>=2 { emitBytes(q(0)) } else { emitBytes(word(0)) }
 }
-fn armPatch(mode,delta) {
+fn armPatch(mode,pc,dest) {
     if mode>=2 {
-        if delta< -1048576 or delta>=1048576 { error(0,"ARM64 ADR range exceeded") }
-        return word(0x10000000p0+mod(delta,4)*536870912+mod(div(delta,4),524288)*32+mode-2)
+        // ADRP + ADD addresses literals and functions beyond ADR's 1 MiB
+        // reach. The instruction always uses 4 KiB pages, even on macOS.
+        offset=4096
+        if os==2 { offset=elfCodeOffset() }
+        pages=div(dest+offset,4096)-div(pc+offset,4096)
+        if pages< -1048576 or pages>=1048576 { error(0,"ARM64 ADRP range exceeded") }
+        reg=mode-2
+        page=0x90000000p0+mod(pages,4)*536870912+mod(div(pages,4),524288)*32+reg
+        return word(page)+word(0x91000000p0+mod(dest+offset,4096)*1024+reg*33)
     }
+    delta=dest-pc
+    if delta< -134217728 or delta>=134217728 { error(0,"ARM64 branch range exceeded") }
     return word(0x14000000p0+mode*2147483648+mod(delta/4,67108864))
 }
 fn armDrop(count) {

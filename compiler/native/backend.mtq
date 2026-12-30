@@ -58,7 +58,7 @@ fn finish() {
             if r[1]>=fnBase and r[1]<litBase { error(0,"Missing native routine "+get(symbols,r[1]-fnBase)) }
             error(0,"Missing native label")
         }
-        if len(r)==4 { set(pieces,r[0],armPatch(r[3],dest-r[2])) }
+        if len(r)==4 { set(pieces,r[0],armPatch(r[3],r[2],dest)) }
         else { set(pieces,r[0],word(dest-r[2])) }
         i=i+1
     }
@@ -212,6 +212,8 @@ fn nativeBuiltin(name) {
         if name=="http.load" { return 17 }
         if name=="http.save" { return 18 }
         if name=="http.size" { return 19 }
+        if name=="http.requireBearer" { return 20 }
+        if name=="http.port" { return 21 }
     }
     if name=="webview.html" { return 6 }
     if name=="webview.file" { return 7 }

@@ -1,0 +1,17 @@
+# Only local HTTP is allowed between Caddy and the MITQ process.
+@foreign `{http.request.header.Origin} != "" && {http.request.header.Origin} != "https://" + {http.request.hostport}`
+respond @foreign 403
+request_body {
+	max_size 65536
+}
+reverse_proxy 127.0.0.1:{$MITQ_PORT:8080} {
+	header_up Host {upstream_hostport}
+	header_up -Origin
+	request_buffers 65536
+	transport http {
+		versions 1.1
+		keepalive off
+		dial_timeout 3s
+		response_header_timeout 10s
+	}
+}

@@ -4,6 +4,31 @@ import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {fileURLToPath} from 'node:url';
 
+// File offsets have the same low 12 bits as virtual addresses on both
+// platforms. Decode the actual ADRP+ADD pairs, including the ELF CLI's
+// 120-byte header and negative page displacements for function addresses.
+function checkArmReferences(image,entry,end){
+  let count=0,objects=0,furthest=0;
+  for(let pc=entry;pc+8<=end;pc+=4){
+    const ins=image.readUInt32LE(pc),reg=ins&31;
+    if(reg>1 || ((ins&0x9f000000)>>>0)!==0x90000000)continue;
+    const add=image.readUInt32LE(pc+4);
+    if(((add&0xffc003ff)>>>0)!==0x91000000+33*reg)continue;
+    const immediate=(((ins>>>5)&0x7ffff)<<2)|((ins>>>29)&3);
+    const pages=(immediate<<11)>>11;
+    const target=(pc&~4095)+pages*4096+((add>>>10)&4095);
+    assert.ok(target>=entry && target<end,'ARM64 reference outside text at '+pc);
+    if(reg===1){
+      assert.equal(image.readBigUInt64LE(target),6n,'Invalid function object at '+target);
+      objects++;
+    }
+    furthest=Math.max(furthest,Math.abs(target-pc));
+    count++;
+  }
+  assert.ok(count>0,'Missing ARM64 references');
+  return {objects,furthest};
+}
+
 function checkArmAssets(image,end) {
   // The accessor follows variable-length UTF-8 names. Jumping to a
   // non-aligned ADR raises SIGBUS when opening a window on ARM64.
@@ -28,6 +53,10 @@ export function checkLinux(image,arch,mode) {
   const loads=ph.filter(h=>h.type===1);
   assert.ok(loads.every(h=>h.off+h.length<=image.length&&(h.flags&3)!==3));
   assert.ok(loads.some(h=>h.flags===5&&h.address<=u64(24)&&u64(24)<h.address+h.length));
+  if(arch==='arm64'){
+    const rx=loads.find(h=>h.flags===5);
+    checkArmReferences(image,rx.off+u64(24)-rx.address,rx.off+rx.length);
+  }
   if(mode==='console'){
     assert.deepEqual(ph.map(h=>h.type),[1]);
     return;
@@ -66,7 +95,7 @@ export function checkLinux(image,arch,mode) {
     assert.ok(image.includes(Buffer.from(symbol)),symbol);
 }
 
-export function checkMach(image,arch) {
+export function checkMach(image,arch,mode='app') {
   const le=at=>image.readUInt32LE(at);
   const be=at=>image.readUInt32BE(at);
   assert.equal(le(0),0xfeedfacf);
@@ -89,6 +118,13 @@ export function checkMach(image,arch) {
   assert.equal(p,32+le(20));
   assert.ok(entry>=p&&entry<le(link+40));
   assert.equal(le(link+40)+le(link+48),image.length);
+  if(arch==='arm64'){
+    const refs=checkArmReferences(image,entry,le((data||link)+40));
+    if(mode==='compiler'){
+      assert.ok(refs.objects>0);
+      assert.ok(refs.furthest>=1048576,'Expected a reference beyond the ADR limit');
+    }
+  }
   assert.ok(!image.includes(Buffer.from('/usr/bin/osascript')));
   if(image.includes(Buffer.from('webview.file'))){
     assert.ok(data && info);
@@ -132,7 +168,7 @@ if(process.argv[1]===fileURLToPath(import.meta.url)){
     checkLinux(readFileSync(new URL('../dist/mitq-linux-'+arch,import.meta.url)),arch,'compiler');
     console.log('Verified ELF loader and symbol tables for '+arch);
     const file=new URL('../dist/mitq-darwin-'+arch,import.meta.url);
-    checkMach(readFileSync(file),arch);
+    checkMach(readFileSync(file),arch,'compiler');
     console.log('Verified Mach-O headers and code slots for '+arch);
   }
 }

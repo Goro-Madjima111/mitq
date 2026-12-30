@@ -38,16 +38,13 @@ MITQ — язык для консольных и оконных приложен
 
 [Как проверить самосборку и изменить компилятор](docs/selfhost.md).
 
-## HTTP API на MITQ
+## HTTP API и HTTPS
 
-Запустите [бэкенд задач](examples/backend/main.mtq) в отдельном терминале.
+[Сервер задач](examples/backend/main.mtq) требует Bearer-токен для всех запросов. Установите пакет командой `mitq install http`. Перед запуском задайте переменную `MITQ_API_TOKEN` со случайным ключом из 64 шестнадцатеричных символов. Локальный адрес по умолчанию — `127.0.0.1:8080`.
 
-```sh
-mitq install http
-mitq examples/backend/main.mtq
-```
+[Локальный запуск и запросы](examples/backend/README.md) · [HTTPS через Caddy и запуск в systemd](examples/backend/SERVER.md) · [Готовые сборки для пяти платформ](MITQ-Backend.zip)
 
-Откройте [список задач](http://127.0.0.1:8080/tasks). Сервер доступен локально и сохраняет изменения в текущем каталоге. [Методы API, примеры запросов и справка по пакету](examples/backend/README.md).
+Для обновления архива сервера из исходников выполните `.\build.ps1 -All`, затем `.\compiler\native\package-backend.ps1`. Для проверки HTTPS нужен Caddy, например `node tests/native-backend-tls.mjs dist/mitq.exe C:\Tools\caddy.exe`.
 
 ## Менеджер пакетов и WebView
 
@@ -98,6 +95,7 @@ mitq examples/desk/main.mtq
 .\build.ps1
 node tests/freestanding.mjs
 node tests/native-images.mjs
+node tests/native-http.mjs dist/mitq.exe
 node tests/native-https.mjs dist/mitq.exe
 node tests/native-webview.mjs dist/mitq.exe
 ```

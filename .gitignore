@@ -6,3 +6,11 @@ examples/check
 promt.txt
 mitq-data.json
 mitq-data.json.tmp
+.env
+.env.*
+backend.env
+backend.env.*
+examples/backend/*.key
+examples/backend/*.pem
+examples/backend/*.pfx
+examples/backend/*.p12

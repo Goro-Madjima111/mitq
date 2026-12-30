@@ -1,0 +1,26 @@
+[Unit]
+Description=MITQ Tasks API
+After=network.target
+
+[Service]
+Type=simple
+DynamicUser=yes
+StateDirectory=mitq-backend
+StateDirectoryMode=0700
+WorkingDirectory=/var/lib/mitq-backend
+EnvironmentFile=/etc/mitq/backend.env
+ExecStart=/usr/local/bin/MITQ-Backend
+Restart=on-failure
+RestartSec=5s
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectHome=yes
+ProtectSystem=strict
+RestrictAddressFamilies=AF_INET
+CapabilityBoundingSet=
+LockPersonality=yes
+
+[Install]
+WantedBy=multi-user.target

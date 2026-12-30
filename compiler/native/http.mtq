@@ -8,7 +8,58 @@ fn httpId(name) {
     if same(name,"http.load") { return 17 }
     if same(name,"http.save") { return 18 }
     if same(name,"http.size") { return 19 }
+    if same(name,"http.requireBearer") { return 20 }
+    if same(name,"http.port") { return 21 }
     return 0
+}
+fn serverPort(fallback) {
+    p=environment("MITQ_PORT")
+    if p==0 { return integer(fallback) }
+    port=0
+    repeat 6 {
+        c=pathChar(p)
+        if c==0 and port>0 and port<=65535 { return integer(port) }
+        if c<48 or c>57 { fail("Expected MITQ_PORT in 1..65535") }
+        port=port*10+c-48
+        p=p+platform()+1
+    }
+    fail("Expected MITQ_PORT in 1..65535")
+}
+// The token stays in native state, outside user values and request arrays.
+// Enabling authentication is permanent for the lifetime of this process.
+fn requireBearer() {
+    if load(base()+552) { fail("Call http.requireBearer before http.listen") }
+    if load(base()+640) { return truth(1) }
+    p=environment("MITQ_API_TOKEN")
+    msg="Set MITQ_API_TOKEN to 64 random hexadecimal characters"
+    if p==0 { fail(msg) }
+    i=0
+    repeat 64 {
+        c=pathChar(p)
+        if not ((c>=48 and c<=57) or (c>=97 and c<=102) or (c>=65 and c<=70)) { fail(msg) }
+        store8(base()+648+i,c)
+        i=i+1
+        p=p+platform()+1
+    }
+    if pathChar(p)!=0 { fail(msg) }
+    store(base()+640,1)
+    return truth(1)
+}
+fn matchesBearer(first,last) {
+    if last-first<71 or not headerIs(first,first+7,"bearer ") { return 0 }
+    first=first+7
+    repeat last-first-64 {
+        if load8(first)!=32 { return 0 }
+        first=first+1
+    }
+    // Compare all 64 bytes without branching on the first differing byte.
+    diff=0
+    i=0
+    repeat 64 {
+        diff=diff+bx(load8(first+i),load8(base()+648+i))
+        i=i+1
+    }
+    return diff==0
 }
 // One loopback listener per process. +544 Winsock library, +552/+560
 // listener and active socket (stored as descriptor + 1 to allow fd zero).
@@ -144,6 +195,7 @@ fn respond(code,body) {
     if size>1048576 { fail("HTTP response exceeds 1 MiB") }
     header=join2("HTTP/1.1 ",httpStatus(code))
     header=join2(header,"\r\nConnection: close\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n")
+    if code==401 and load(base()+640) { header=join2(header,"WWW-Authenticate: Bearer realm=\"MITQ\"\r\n") }
     if code==204 { body="" }
     else {
         header=join2(header,"Content-Type: application/json; charset=utf-8\r\nContent-Length: ")
@@ -174,12 +226,15 @@ fn headerIs(p,end,name) {
 fn readHeaders(start,end) {
     size=-1
     host=0
+    seenAuth=0
+    authorized=0
     port=httpDecimal(load(base()+608))
     loopback=join2("127.0.0.1:",port)
     local=join2("localhost:",port)
     repeat 101 {
         if start==end {
             if not host { return -400 }
+            if load(base()+640) and not authorized { return -401 }
             if size<0 { return 0 }
             return size
         }
@@ -202,6 +257,11 @@ fn readHeaders(start,end) {
             if p==first and (c==32 or c==9) { first=first+1 }
             if last>first and (load8(last-1)==32 or load8(last-1)==9) { last=last-1 }
             p=p+1
+        }
+        if load(base()+640) and headerIs(start,colon,"authorization") {
+            if seenAuth { return -400 }
+            seenAuth=1
+            authorized=matchesBearer(first,last)
         }
         if headerIs(start,colon,"host") {
             if host or not (headerIs(first,last,loopback) or headerIs(first,last,local) or headerIs(first,last,"localhost") or headerIs(first,last,"127.0.0.1")) { return -400 }
@@ -295,7 +355,8 @@ fn acceptRequest() {
         req=readRequest(clientSocket())
         if req>0 { return req }
         if req==0 { req=-400 }
-        respond(-req,"{\"error\":\"invalid request\"}")
+        if req== -401 { respond(401,"{\"error\":\"unauthorized\"}") }
+        else { respond(-req,"{\"error\":\"invalid request\"}") }
         collect()
     }
 }
@@ -315,5 +376,7 @@ fn httpCall(id,args) {
     if id==17 and n==1 { return loadState(load(args+16)) }
     if id==18 and n==1 { return saveState(load(args+16)) }
     if id==19 and n==1 { return integer(expect(load(args+16),3)) }
+    if id==20 and n==0 { return requireBearer() }
+    if id==21 and n==1 { return serverPort(repeatCount(load(args+16))) }
     fail("Invalid HTTP call")
 }

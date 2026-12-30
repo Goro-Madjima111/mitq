@@ -36,7 +36,7 @@
     },
     {
       "name": "support.function.mitq",
-      "match": "(?<=http\\.)(listen|accept|respond|close|json|field|load|save|size)\\b"
+      "match": "(?<=http\\.)(listen|accept|respond|close|json|field|load|save|size|requireBearer|port)\\b"
     },
     {
       "name": "support.function.mitq",

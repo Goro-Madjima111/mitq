@@ -43,9 +43,9 @@ print geometry.distanceSquared(3, 4)
 
 Для прямых HTTPS-ссылок нужен системный curl. В Unix используется `/usr/bin/curl`, в Windows — curl.exe из системного каталога. Для своего центра сертификации задайте `MITQ_CA_BUNDLE`. Лимит файла составляет 1 МиБ. Установка проверяет синтаксис, доверие к автору пакета проверяйте самостоятельно.
 
-## Локальный HTTP API
+## API задач и HTTPS
 
-Выполните `mitq install http`, затем `mitq examples/backend/main.mtq`. Сервер задач слушает `http://127.0.0.1:8080/tasks` и сохраняет изменения в `mitq-data.json` в текущем каталоге. Для сборки без графических библиотек выполните `mitq build examples/backend/main.mtq -o MITQ-Backend`. Справка по пакету и запросы приведены в `examples/backend/README.md`.
+Установите пакет командой `mitq install http`. Серверу нужен `MITQ_API_TOKEN` из 64 случайных шестнадцатеричных символов. Примеры генерации и запросов приведены в `examples/backend/README.md`. Команда `mitq examples/backend/main.mtq` запускает API на 127.0.0.1, порт задаётся через `MITQ_PORT` и по умолчанию равен 8080. Для отдельного исполняемого файла используйте `mitq build examples/backend/main.mtq -o Tasks`. Для внешнего доступа через Caddy с HTTPS следуйте инструкции `examples/backend/SERVER.md`.
 
 ## WebView
 

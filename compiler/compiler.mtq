@@ -228,7 +228,7 @@ fn identifier() {
     return t
 }
 fn httpName(t) {
-    return t=="http.listen" or t=="http.accept" or t=="http.respond" or t=="http.close" or t=="http.json" or t=="http.field" or t=="http.load" or t=="http.save" or t=="http.size"
+    return t=="http.listen" or t=="http.accept" or t=="http.respond" or t=="http.close" or t=="http.json" or t=="http.field" or t=="http.load" or t=="http.save" or t=="http.size" or t=="http.requireBearer" or t=="http.port"
 }
 fn builtinName(t) {
     if get(state,6) and httpName(t) { return true }

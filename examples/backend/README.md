@@ -1,38 +1,61 @@
-# HTTP API на MITQ Native
+# API задач на MITQ Native
 
-[main.mtq](main.mtq) — локальный сервер задач. Работает независимо от MITQ Desk, хранит собственный список и возвращает JSON. Это пример для разработки на одном компьютере. Запросы обслуживаются последовательно. Авторизации и TLS нет.
+[main.mtq](main.mtq) обрабатывает запросы последовательно и сохраняет задачи в JSON. Все маршруты, включая `/health`, требуют один общий Bearer-токен. У всех владельцев токена одинаковые права на чтение и изменение списка. Учётных записей, ролей и разделения данных по пользователям нет.
 
-## Запуск
+**[Развёртывание с HTTPS на сервере](SERVER.md)** · [Правила прокси](api.caddy) · [Служба systemd](mitq-backend.service)
 
-Если скачали готовый сервер, распакуйте архив. На Windows откройте PowerShell в распакованной папке и выполните `.\windows-amd64\MITQ-Backend.exe`. На Linux и macOS выберите папку своей платформы, например `chmod +x linux-amd64/MITQ-Backend` и `./linux-amd64/MITQ-Backend`. Устанавливать MITQ для готового файла не нужно.
+## Быстрый старт на Windows
 
-Для запуска исходников из корня репозитория выполните
+В PowerShell из корня репозитория выполните следующие команды. Они создадут случайный токен на время сеанса и запустят готовый сервер. В распакованном архиве `MITQ-Backend.zip` замените путь на `.\windows-amd64\MITQ-Backend.exe`.
 
-```sh
-mitq install http
-mitq examples/backend/main.mtq
+```powershell
+$bytes = New-Object byte[] 32
+$rng = [Security.Cryptography.RandomNumberGenerator]::Create()
+$rng.GetBytes($bytes)
+$rng.Dispose()
+$env:MITQ_API_TOKEN = [BitConverter]::ToString($bytes).Replace('-', '')
+$server = Start-Process -FilePath .\MITQ-Backend.exe -PassThru -NoNewWindow
 ```
 
-Для сборки отдельного приложения выполните `mitq build examples/backend/main.mtq -o Tasks`. Запустите `.\Tasks.exe` в Windows или `./Tasks` на Linux и macOS. В отдельном архиве сервера исходник лежит в корне, поэтому путь к нему будет `main.mtq`.
-
-Сервер слушает только `127.0.0.1:8080`. Чтобы поменять порт, замените 8080 в вызове `http.listen` и в сообщении запуска. Остановить сервер можно сочетанием Ctrl+C. Путь [http://127.0.0.1:8080/health](http://127.0.0.1:8080/health) возвращает `{"status":"ok"}`. Новый [список задач](http://127.0.0.1:8080/tasks) пуст.
-
-## Запросы из второго окна PowerShell
+В том же терминале можно создать задачу, изменить её и удалить.
 
 ```powershell
 $api = 'http://127.0.0.1:8080/tasks'
-$task = Invoke-RestMethod -Uri $api -Method Post -ContentType 'application/json; charset=utf-8' -Body '{"title":"Проверить API"}'
-Invoke-RestMethod -Uri $api
-Invoke-RestMethod -Uri "$api/$($task.id)" -Method Patch -ContentType 'application/json' -Body '{"done":true}'
-Invoke-RestMethod -Uri "$api/$($task.id)" -Method Delete
+$headers = @{ Authorization = "Bearer $env:MITQ_API_TOKEN" }
+$task = Invoke-RestMethod -Uri $api -Headers $headers -Method Post -ContentType 'application/json; charset=utf-8' -Body '{"title":"Проверить API"}'
+Invoke-RestMethod -Uri $api -Headers $headers
+Invoke-RestMethod -Uri "$api/$($task.id)" -Headers $headers -Method Patch -ContentType 'application/json' -Body '{"done":true}'
+Invoke-RestMethod -Uri "$api/$($task.id)" -Headers $headers -Method Delete
 ```
 
-Для Linux и macOS
+Завершить тест можно командой `Stop-Process -Id $server.Id`. Для запуска из исходников в этом же сеансе выполните `mitq install http` и `mitq examples/backend/main.mtq`. Если в архиве исходник лежит в корне, используйте `mitq main.mtq`. Работающий на переднем плане сервер останавливается сочетанием Ctrl+C.
+
+## Быстрый старт на Linux и macOS
+
+В распакованном архиве укажите свой каталог. Доступны `linux-amd64`, `linux-arm64`, `darwin-amd64` и `darwin-arm64`. Для готовой программы компилятор MITQ не требуется.
 
 ```sh
-curl -H 'Content-Type: application/json' -d '{"title":"Проверить API"}' http://127.0.0.1:8080/tasks
-curl http://127.0.0.1:8080/tasks
+export MITQ_API_TOKEN="$(openssl rand -hex 32)"
+chmod +x linux-amd64/MITQ-Backend
+./linux-amd64/MITQ-Backend &
+server=$!
 ```
+
+В том же терминале выполните запросы. Заголовок передаётся через stdin, чтобы значение токена не попало в аргументы curl.
+
+```sh
+api=http://127.0.0.1:8080/tasks
+printf 'Authorization: Bearer %s\n' "$MITQ_API_TOKEN" | curl -fsS -H @- -H 'Content-Type: application/json' -d '{"title":"Проверить API"}' "$api"
+printf 'Authorization: Bearer %s\n' "$MITQ_API_TOKEN" | curl -fsS -H @- "$api"
+```
+
+Остановить тестовую программу можно командой `kill "$server"`. Для самостоятельной сборки из репозитория выполните `mitq install http`, затем `mitq build examples/backend/main.mtq -o Tasks`.
+
+## Настройка и ответы
+
+- `MITQ_API_TOKEN` содержит ровно 64 шестнадцатеричных символа. Регистр важен. Секрет нужен при запуске, в бинарник он не встраивается. При пустом или неверном формате сервер завершается до открытия сокета.
+- `MITQ_PORT` задаёт порт вместо 8080. Сервер слушает только 127.0.0.1. Для внешнего адреса используйте HTTPS через Caddy.
+- Передавайте токен только в заголовке `Authorization: Bearer <token>`. Без него или с неверным значением придёт `401` с заголовком `WWW-Authenticate`. Дублирующийся заголовок отклоняется с `400`. Запросы, не прошедшие проверку, не поступают к обработчику задач.
 
 | Запрос | Тело | Результат |
 |---|---|---|
@@ -54,7 +77,8 @@ curl http://127.0.0.1:8080/tasks
 ```mitq
 import http
 
-http.listen(8081)
+http.requireBearer()
+http.listen(http.port(8081))
 repeat 2147483647 {
     request = http.accept()
     if request[0] == "GET" and request[1] == "/hello" {
@@ -68,6 +92,8 @@ http.close()
 
 | Вызов | Назначение |
 |---|---|
+| `http.requireBearer()` | До открытия порта прочитать `MITQ_API_TOKEN` и включить обязательную проверку Bearer для всех запросов процесса. Не возвращает секрет в программу |
+| `http.port(8080)` | Получить порт из `MITQ_PORT` или использовать значение по умолчанию. Допустимы целые числа от 1 до 65535 |
 | `http.listen(port)` | Открыть один TCP-сервер на локальном адресе, порт от 1 до 65535 |
 | `http.accept()` | Дождаться запроса. Вернуть массив `[method, path, query, body]`. Строка запроса идёт без знака вопроса. Путь и параметры не декодируются |
 | `http.respond(status, body)` | Отправить уже сформированный JSON и закрыть соединение. На каждый принятый запрос нужен один ответ. Код 204 отправляет пустой ответ |
@@ -80,4 +106,13 @@ http.close()
 
 Поддерживается HTTP/1.1 с одним запросом на соединение и заголовком Host для localhost или 127.0.0.1. Для тела нужен Content-Length. Предел заголовков вместе со строкой запроса составляет 8 КиБ, тела — 64 КиБ, ответа и снимка — 1 МиБ. Тайм-аут бездействия сокета составляет 5 секунд. Потоковая передача, вложенные JSON-объекты и кросс-доменные браузерные запросы не поддерживаются. Для совместного доступа из браузера размещайте клиент и API на одном источнике.
 
-Прогон тестов в репозитории на Windows выполняется командой `node tests/native-http.mjs dist/mitq.exe`. На других системах укажите путь к соответствующей сборке MITQ. Node.js нужен только для теста.
+Существующие программы с одним `http.listen` продолжают работать локально без авторизации. Включайте `http.requireBearer()` до открытия сокета. Вызов сохраняет требование токена и после `http.close()`. Для смены ключа перезапустите процесс.
+
+## Тесты из корня репозитория
+
+```powershell
+node tests/native-http.mjs dist/mitq.exe
+node tests/native-backend-tls.mjs dist/mitq.exe C:\Tools\caddy.exe
+```
+
+Второй тест использует временный профиль Caddy и проверяет сертификат только в тестовом клиенте. На других системах укажите пути к соответствующим исполняемым файлам. Node.js нужен для тестов.

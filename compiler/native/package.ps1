@@ -26,6 +26,7 @@ try {
     foreach ($folder in 'desktop','desk','backend','estimate','packages') {
         foreach ($file in (Get-ChildItem -LiteralPath "$root/examples/$folder" -File)) {
             if ($file.Name -in "mitq-data.json","mitq-data.json.tmp") { continue }
+            if ($file.Name -match '^(backend\.env(\..*)?|\.env(\..*)?)$|\.(pem|key|pfx|p12)$') { continue }
             $path="examples/$folder/$($file.Name)"
             Add-MITQFile $path $path
         }

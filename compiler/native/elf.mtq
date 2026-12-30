@@ -9,6 +9,10 @@ fn elfHeader(cpu,entry,segments) {
     h="\x7fELF\x02\x01\x01"+zeros(9)+word(2+cpu*65536)+word(1)
     return h+q(entry)+q(64)+zeros(12)+word(64+56*65536)+word(segments)+word(0)
 }
+fn elfCodeOffset() {
+    if not tool and get(state,4)!=1 { return 120 }
+    return 4096
+}
 fn elf(code) {
     cpu=62
     reloc=6
@@ -19,9 +23,10 @@ fn elf(code) {
         loader="/lib/ld-linux-aarch64.so.1"
     }
     baseAddr=4194304
-    if not tool and get(state,4)!=1 {
-        n=120+size(code)
-        return elfHeader(cpu,baseAddr+120,1)+ph(1,5,0,baseAddr,n,4096)+code
+    offset=elfCodeOffset()
+    if offset==120 {
+        n=offset+size(code)
+        return elfHeader(cpu,baseAddr+offset,1)+ph(1,5,0,baseAddr,n,4096)+code
     }
     // Match the two absolute addresses in linux.mtq. The extra mapping is
     // beyond the maximum size of the code and packed resources.

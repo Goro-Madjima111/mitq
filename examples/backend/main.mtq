@@ -90,9 +90,11 @@ fn route(state, request) {
     return state
 }
 
-http.listen(8080)
+http.requireBearer()
+port = http.port(8080)
+http.listen(port)
 state = http.load([1, []])
-print "MITQ Tasks API  http://127.0.0.1:8080/tasks"
+print "MITQ Tasks API  http://127.0.0.1:" + http.json(port) + "/tasks"
 repeat 2147483647 {
     request = http.accept()
     state = route(state, request)

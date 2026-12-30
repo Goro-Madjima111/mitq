@@ -1,7 +1,7 @@
 $ErrorActionPreference='Stop'
 Add-Type -AssemblyName System.IO.Compression
 $root=$PSScriptRoot
-$items='.github','brand','compiler','docs','editor','examples','src','tests','vendor','dist','.gitignore','MITQ.code-workspace','main.mtq','install.ps1','build.ps1','package.ps1','README.md'
+$items='.github','brand','compiler','docs','editor','examples','src','tests','vendor','dist','.gitignore','MITQ.code-workspace','main.mtq','install.ps1','build.ps1','package.ps1','README.md','MITQ-Backend.zip'
 $dest=Join-Path $root 'MITQ.zip'
 $temp=Join-Path $root 'MITQ.new.zip'
 $archive=[IO.Compression.ZipFile]::Open($temp,'Create')
@@ -12,6 +12,7 @@ try {
     foreach($file in $files) {
         $name='MITQ/'+[IO.Path]::GetRelativePath($root,$file.FullName).Replace('\','/')
         if ($file.Name -in 'mitq-data.json','mitq-data.json.tmp'){continue}
+        if ($file.Name -match '^(backend\.env(\..*)?|\.env(\..*)?)$|\.(pem|key|pfx|p12)$'){continue}
         if ($name -match '/\.git(/|$)|^MITQ/examples/check/|^MITQ/dist/testview(-compiler)?\.(exe|rt)$'){continue}
         if ($name -match '__pycache__|\.pyc?$'){throw "Unexpected source $name"}
         $part=[IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive,$file.FullName,$name)

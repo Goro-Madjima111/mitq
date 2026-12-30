@@ -1,0 +1,12 @@
+# Isolated HTTPS for local development. Never install a root certificate.
+{
+	admin off
+	auto_https disable_redirects
+	skip_install_trust
+}
+
+https://localhost:{$MITQ_TLS_PORT:8443} {
+	bind 127.0.0.1
+	tls internal
+	import api.caddy
+}

@@ -39,3 +39,26 @@ fn addBytes(out,p,n) {
     store(out+8,size+n)
 }
 fn addText(out,s) { addBytes(out,s+16,load(s+8)) }
+// Fixed environment names are shared by the CLI and standalone API servers.
+fn environment(name) {
+    if platform()==1 {
+        key=winString(name)
+        path=alloc(65536)
+        n=GetEnvironmentVariableW(key,path,32768,0,0,0,0,0)
+        if n>0 and n<32768 { return path }
+    } else {
+        entry=initial()+16+argCount()*8
+        n=load(name+8)
+        repeat 65536 {
+            path=load(entry)
+            if path==0 { return 0 }
+            i=0
+            repeat n {
+                if load8(path+i)!=0 and load8(path+i)==load8(name+16+i) { i=i+1 }
+            }
+            if i==n and load8(path+i)==61 and load8(path+i+1)!=0 { return path+i+1 }
+            entry=entry+8
+        }
+    }
+    return 0
+}
