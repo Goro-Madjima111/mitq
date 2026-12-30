@@ -1,28 +1,116 @@
 import http
+import auth
 
-// State is [nextId, tasks]. Each task is [id, title, done].
-fn taskJson(task) {
-    return "{\"id\":" + http.json(task[0]) + ",\"title\":" + http.json(task[1]) + ",\"done\":" + http.json(task[2]) + "}"
-}
-
-fn listJson(tasks) {
-    result = "["
+// Snapshot [nextId, tasks, users]. Task [id, title, done, owner].
+// Account [login, passwordRecord, role, sessionVersion].
+fn findUser(users, login) {
     i = 0
-    repeat len(tasks) {
-        if i > 0 { result = result + "," }
-        result = result + taskJson(tasks[i])
+    repeat len(users) {
+        if users[i][0] == login { return i }
         i = i + 1
     }
-    return result + "]"
+    return -1
+}
+
+fn profile(user) {
+    return "{\"login\":" + http.json(user[0]) + ",\"role\":" + http.json(user[2]) + "}"
+}
+
+fn publicUsers(users) {
+    out = "["
+    i = 0
+    repeat len(users) {
+        if i > 0 { out = out + "," }
+        out = out + profile(users[i])
+        i = i + 1
+    }
+    return out + "]"
+}
+
+fn reject(state, status, reason) {
+    http.respond(status, "{\"error\":" + http.json(reason) + "}")
+    return state
 }
 
 fn commitChange(oldState, newState, status, body) {
-    if not http.save(newState) {
-        http.respond(500, "{\"error\":\"Could not save tasks\"}")
-        return oldState
-    }
+    if not http.save(newState) { return reject(oldState, 500, "Could not save changes") }
     http.respond(status, body)
     return newState
+}
+
+// A signed token alone never grants a role. The account must still match.
+fn currentUser(users) {
+    claims = auth.claims(http.bearer())
+    if len(claims) != 3 { return -1 }
+    i = findUser(users, claims[0])
+    if i < 0 { return -1 }
+    if users[i][2] != claims[1] or users[i][3] != claims[2] { return -1 }
+    return i
+}
+
+fn register(state, login, password) {
+    users = state[2]
+    if not auth.validLogin(login) {
+        return reject(state, 400, "Use 3-32 lowercase letters, digits or underscores, starting with a letter")
+    }
+    if login == "admin" or findUser(users, login) >= 0 {
+        return reject(state, 409, "Login unavailable")
+    }
+    if len(users) >= 200 { return reject(state, 409, "Account limit reached") }
+    record = auth.hash(password)
+    if record == "" { return reject(state, 400, "Password requires 15-128 printable ASCII characters including an English letter") }
+    user = [login, record, "user", 1]
+    return commitChange(state, [state[0], state[1], append(users, user)], 201, profile(user))
+}
+
+fn signIn(state, login, password) {
+    users = state[2]
+    i = findUser(users, login)
+    record = ""
+    if i >= 0 { record = users[i][1] }
+    if not auth.verify(password, record) or i < 0 {
+        return reject(state, 401, "Invalid login or password")
+    }
+    user = users[i]
+    token = auth.issue(user[0], user[2], user[3])
+    http.respond(200, "{\"access_token\":" + http.json(token) + ",\"token_type\":\"Bearer\",\"expires_in\":900,\"user\":" + profile(user) + "}")
+    return state
+}
+
+fn changeRole(state, actor, body) {
+    users = state[2]
+    login = http.field(body, "login", "")
+    role = http.field(body, "role", "")
+    if role != "admin" and role != "user" { return reject(state, 400, "Invalid role") }
+    if login == "admin" or login == users[actor][0] {
+        return reject(state, 403, "Cannot change this account")
+    }
+    i = findUser(users, login)
+    if i < 0 { return reject(state, 404, "Unknown user") }
+    if users[i][2] != role {
+        users[i][2] = role
+        users[i][3] = users[i][3] + 1
+    }
+    return commitChange(state, [state[0], state[1], users], 200, profile(users[i]))
+}
+
+fn taskJson(task) {
+    return "{\"id\":" + http.json(task[0]) + ",\"title\":" + http.json(task[1]) + ",\"done\":" + http.json(task[2]) + ",\"owner\":" + http.json(task[3]) + "}"
+}
+
+fn visible(task, user) { return user[2] == "admin" or task[3] == user[0] }
+
+fn listJson(tasks, user) {
+    result = "["
+    i = 0
+    repeat len(tasks) {
+        if visible(tasks[i], user) {
+            if result != "[" { result = result + "," }
+            result = result + taskJson(tasks[i])
+        }
+        i = i + 1
+    }
+    return result + "]"
 }
 
 fn route(state, request) {
@@ -30,13 +118,32 @@ fn route(state, request) {
     path = request[1]
     body = request[3]
     tasks = state[1]
+    users = state[2]
+    actor = currentUser(users)
+    if actor < 0 { return reject(state, 401, "Sign in required") }
+    user = users[actor]
+    if path == "/auth/me" and method == "GET" {
+        http.respond(200, profile(user))
+        return state
+    }
+    if path == "/auth/logout" and method == "POST" {
+        users[actor][3] = user[3] + 1
+        return commitChange(state, [state[0], tasks, users], 204, "")
+    }
+    if path == "/admin/users" {
+        if user[2] != "admin" { return reject(state, 403, "Admin role required") }
+        if method == "PATCH" { return changeRole(state, actor, body) }
+        if method != "GET" { return reject(state, 405, "Use GET or PATCH") }
+        http.respond(200, publicUsers(users))
+        return state
+    }
     if path == "/health" and method == "GET" {
         http.respond(200, "{\"status\":\"ok\"}")
         return state
     }
     if path == "/tasks" {
         if method == "GET" {
-            http.respond(200, listJson(tasks))
+            http.respond(200, listJson(tasks, user))
             return state
         }
         if method == "POST" {
@@ -49,8 +156,8 @@ fn route(state, request) {
                 http.respond(409, "{\"error\":\"Task limit reached\"}")
                 return state
             }
-            task = [state[0], title, false]
-            return commitChange(state, [state[0] + 1, append(tasks, task)], 201, taskJson(task))
+            task = [state[0], title, false, user[0]]
+            return commitChange(state, [state[0] + 1, append(tasks, task), users], 201, taskJson(task))
         }
         http.respond(405, "{\"error\":\"Use GET or POST\"}")
         return state
@@ -58,7 +165,7 @@ fn route(state, request) {
     i = 0
     repeat len(tasks) {
         task = tasks[i]
-        if path == "/tasks/" + http.json(task[0]) {
+        if visible(task, user) and path == "/tasks/" + http.json(task[0]) {
             if method == "GET" {
                 http.respond(200, taskJson(task))
                 return state
@@ -70,7 +177,7 @@ fn route(state, request) {
                     return state
                 }
                 tasks[i][2] = done
-                return commitChange(state, [state[0], tasks], 200, taskJson(tasks[i]))
+                return commitChange(state, [state[0], tasks, users], 200, taskJson(tasks[i]))
             }
             if method == "DELETE" {
                 next = []
@@ -79,7 +186,7 @@ fn route(state, request) {
                     if j != i { next = append(next, tasks[j]) }
                     j = j + 1
                 }
-                return commitChange(state, [state[0], next], 204, "")
+                return commitChange(state, [state[0], next, users], 204, "")
             }
             http.respond(405, "{\"error\":\"Use GET, PATCH or DELETE\"}")
             return state
@@ -90,13 +197,79 @@ fn route(state, request) {
     return state
 }
 
-http.requireBearer()
-port = http.port(8080)
-http.listen(port)
-state = http.load([1, []])
-print "MITQ Tasks API  http://127.0.0.1:" + http.json(port) + "/tasks"
-repeat 2147483647 {
-    request = http.accept()
-    state = route(state, request)
+// Upgrade previous snapshots without assigning old data to a new registrant.
+fn initialize(state) {
+    changed = false
+    if len(state) == 2 {
+        tasks = state[1]
+        i = 0
+        repeat len(tasks) {
+            tasks[i] = append(tasks[i], "admin")
+            i = i + 1
+        }
+        state = [state[0], tasks, []]
+        changed = true
+    }
+    if findUser(state[2], "admin") < 0 {
+        record = auth.adminHash()
+        if record != "" {
+            state[2] = append(state[2], ["admin", record, "admin", 1])
+            changed = true
+        }
+    }
+    if changed and not http.save(state) { return [] }
+    return state
 }
-http.close()
+
+fn serve() {
+    auth.init()
+    port = http.port(8080)
+    http.listen(port)
+    state = initialize(http.load([1, [], []]))
+    if len(state) == 0 {
+        print "Cannot initialize accounts. Check the data directory."
+        http.close()
+        return false
+    }
+    print "MITQ Tasks API  http://127.0.0.1:" + http.json(port) + "/tasks"
+    // Bound CPU spent on password hashing. This window is local to the process.
+    attempts = []
+    resetAt = auth.now() + 60
+    repeat 2147483647 {
+        request = http.accept()
+        path = request[1]
+        if path == "/auth/register" or path == "/auth/login" {
+            now = auth.now()
+            if now >= resetAt {
+                attempts = []
+                resetAt = now + 60
+            }
+            login = http.field(request[3], "login", "")
+            if not auth.validLogin(login) { login = "" }
+            count = 0
+            i = 0
+            repeat len(attempts) {
+                if attempts[i] == login { count = count + 1 }
+                i = i + 1
+            }
+            if request[0] != "POST" {
+                reject(state, 405, "Use POST")
+            } else {
+                if count >= 10 or len(attempts) >= 40 {
+                    reject(state, 429, "Wait before trying again")
+                } else {
+                    attempts = append(attempts, login)
+                    password = http.field(request[3], "password", "")
+                    if path == "/auth/register" { state = register(state, login, password) }
+                    else { state = signIn(state, login, password) }
+                    password = ""
+                }
+            }
+        } else { state = route(state, request) }
+        request = []
+    }
+    http.close()
+    return true
+}
+
+serve()

@@ -202,6 +202,16 @@ fn enterFrame(id,pc) {
     }
 }
 fn nativeBuiltin(name) {
+    if get(state,7) {
+        if name=="auth.init" { return 23 }
+        if name=="auth.validLogin" { return 24 }
+        if name=="auth.hash" { return 25 }
+        if name=="auth.verify" { return 26 }
+        if name=="auth.adminHash" { return 27 }
+        if name=="auth.issue" { return 28 }
+        if name=="auth.claims" { return 29 }
+        if name=="auth.now" { return 30 }
+    }
     if get(state,6) {
         if name=="http.listen" { return 11 }
         if name=="http.accept" { return 12 }
@@ -214,6 +224,7 @@ fn nativeBuiltin(name) {
         if name=="http.size" { return 19 }
         if name=="http.requireBearer" { return 20 }
         if name=="http.port" { return 21 }
+        if name=="http.bearer" { return 22 }
     }
     if name=="webview.html" { return 6 }
     if name=="webview.file" { return 7 }
@@ -250,6 +261,7 @@ fn generate() {
     rel("\xe9",boundary)
     primitives()
     }
+    if withAuth { authPrimitives() }
     if withWeb { linuxPrimitives(); if os>=3 { cocoaPrimitives() } }
     locals=false
     pc=0
@@ -416,7 +428,7 @@ fn generate() {
     else { emitBytes("\x48\x8d\x05\x01\x00\x00\x00\xc3") }
     if get(state,4)==1 { emitBytes(__io("assets")) } else { emitBytes(q(0)) }
     }
-    if withWeb and os>=3 { set(labels,objBase+size(symbols),align(4096+here(),16384)-4096) }
+    if (withWeb or withAuth) and os>=3 { set(labels,objBase+size(symbols),align(4096+here(),16384)-4096) }
     return finish()
 }
 

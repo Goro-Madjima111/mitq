@@ -1,74 +1,117 @@
 # API задач на MITQ Native
 
-[main.mtq](main.mtq) обрабатывает запросы последовательно и сохраняет задачи в JSON. Все маршруты, включая `/health`, требуют один общий Bearer-токен. У всех владельцев токена одинаковые права на чтение и изменение списка. Учётных записей, ролей и разделения данных по пользователям нет.
+[main.mtq](main.mtq) — пример бэкенда для сайта или настольного приложения. Пакет `http` принимает запросы, `auth` проверяет пароли и подписывает JWT. Правила доступа к задачам и управление ролями задаёт код приложения. [Развёртывание по HTTPS](SERVER.md) · [Правила прокси](api.caddy) · [Служба systemd](mitq-backend.service)
 
-**[Развёртывание с HTTPS на сервере](SERVER.md)** · [Правила прокси](api.caddy) · [Служба systemd](mitq-backend.service)
+**При переходе с общего токена** остановите старый сервер и сохраните копию `mitq-data.json`. Сгенерируйте новый ключ подписи. Прежний `MITQ_API_TOKEN` был известен клиентам, поэтому использовать его для подписи нельзя. При первом запуске сервер обновит формат файла, сохранит номера задач и назначит прежние задачи учётной записи `admin`. Чтобы получить к ним доступ, создайте администратора по инструкции ниже.
 
-## Быстрый старт на Windows
+## Локальный запуск
 
-В PowerShell из корня репозитория выполните следующие команды. Они создадут случайный токен на время сеанса и запустят готовый сервер. В распакованном архиве `MITQ-Backend.zip` замените путь на `.\windows-amd64\MITQ-Backend.exe`.
+Готовые файлы в `MITQ-Backend.zip` работают без установленного MITQ. На Windows используется CNG, на macOS — CommonCrypto, на Linux нужны glibc и OpenSSL 3 (`libcrypto.so.3`). Выберите рабочий каталог с правом записи. Сервер слушает только `127.0.0.1`. Переменная `MITQ_PORT` меняет порт по умолчанию 8080.
+
+В PowerShell 7.2 или новее из корня репозитория выполните команды ниже. В распакованном архиве путь к программе — `.\windows-amd64\MITQ-Backend.exe`.
 
 ```powershell
-$bytes = New-Object byte[] 32
-$rng = [Security.Cryptography.RandomNumberGenerator]::Create()
-$rng.GetBytes($bytes)
-$rng.Dispose()
-$env:MITQ_API_TOKEN = [BitConverter]::ToString($bytes).Replace('-', '')
+$env:MITQ_JWT_SECRET = [Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
 $server = Start-Process -FilePath .\MITQ-Backend.exe -PassThru -NoNewWindow
 ```
 
-В том же терминале можно создать задачу, изменить её и удалить.
+Для Linux и macOS выполните команды в каталоге распакованного архива. Вместо `linux-amd64` при необходимости укажите `linux-arm64`, `darwin-amd64` или `darwin-arm64`.
+
+```sh
+export MITQ_JWT_SECRET="$(openssl rand -hex 32)"
+chmod +x linux-amd64/MITQ-Backend
+./linux-amd64/MITQ-Backend
+```
+
+`MITQ_JWT_SECRET` — 32 случайных байта в виде 64 шестнадцатеричных символов. Эти команды создают временный ключ для теста. На сервере храните постоянный отдельный ключ для каждого приложения. Его замена завершает все сеансы. Клиенту ключ передавать нельзя.
+
+**Первый администратор.** При необходимости до запуска задайте `$env:MITQ_ADMIN_PASSWORD = Read-Host 'Admin password' -MaskInput` в PowerShell или `read -rsp 'Admin password: ' MITQ_ADMIN_PASSWORD && export MITQ_ADMIN_PASSWORD` в Bash. При отсутствии учётной записи `admin` сервер создаст её и сохранит хеш. После первого успешного запуска удалите переменную из окружения и перезапустите процесс. В PowerShell используйте `Remove-Item Env:MITQ_ADMIN_PASSWORD`, в Bash — `unset MITQ_ADMIN_PASSWORD`. Повторное задание переменной не меняет существующий пароль. Без этой настройки регистрация доступна, логин `admin` остаётся зарезервированным.
+
+Для запуска из исходников установите пакеты командами `mitq install http` и `mitq install auth`. С заданным ключом выполните `mitq examples/backend/main.mtq` из репозитория или `mitq main.mtq` из архива. Для сборки используйте `mitq build examples/backend/main.mtq -o Tasks`. Остановить сервер на переднем плане можно через Ctrl+C, в примере PowerShell — командой `Stop-Process -Id $server.Id`.
+
+## Регистрация, вход и первая задача
+
+Логин содержит от 3 до 32 символов, начинается с `a–z`, дальше допустимы `a–z`, цифры и `_`. Пароль содержит **15–128 печатных ASCII-символов** и хотя бы одну английскую букву `A–Z` или `a–z`. Можно использовать цифры, пробелы и знаки английской раскладки. Регистр и пробелы учитываются. Правило одинаково для пользователей и администратора. Название задачи может быть на любом языке.
 
 ```powershell
-$api = 'http://127.0.0.1:8080/tasks'
-$headers = @{ Authorization = "Bearer $env:MITQ_API_TOKEN" }
-$task = Invoke-RestMethod -Uri $api -Headers $headers -Method Post -ContentType 'application/json; charset=utf-8' -Body '{"title":"Проверить API"}'
-Invoke-RestMethod -Uri $api -Headers $headers
-Invoke-RestMethod -Uri "$api/$($task.id)" -Headers $headers -Method Patch -ContentType 'application/json' -Body '{"done":true}'
-Invoke-RestMethod -Uri "$api/$($task.id)" -Headers $headers -Method Delete
+$base = 'http://127.0.0.1:8080'
+$json = 'application/json; charset=utf-8'
+$body = @{login='alice'; password=(Read-Host 'Password' -MaskInput)} | ConvertTo-Json
+Invoke-RestMethod "$base/auth/register" -Method Post -ContentType $json -Body $body
+$session = Invoke-RestMethod "$base/auth/login" -Method Post -ContentType $json -Body $body
+Remove-Variable body
+$headers = @{Authorization="Bearer $($session.access_token)"}
+Invoke-RestMethod "$base/auth/me" -Headers $headers
+$task = Invoke-RestMethod "$base/tasks" -Headers $headers -Method Post -ContentType $json -Body '{"title":"Проверить API"}'
+Invoke-RestMethod "$base/tasks" -Headers $headers
+Invoke-RestMethod "$base/tasks/$($task.id)" -Headers $headers -Method Patch -ContentType $json -Body '{"done":true}'
+Invoke-RestMethod "$base/auth/logout" -Headers $headers -Method Post -ContentType $json -Body '{}'
 ```
 
-Завершить тест можно командой `Stop-Process -Id $server.Id`. Для запуска из исходников в этом же сеансе выполните `mitq install http` и `mitq examples/backend/main.mtq`. Если в архиве исходник лежит в корне, используйте `mitq main.mtq`. Работающий на переднем плане сервер останавливается сочетанием Ctrl+C.
+При повторном входе пропустите запрос регистрации. Для обращения к серверу замените `$base` на его адрес с HTTPS. Для смены роли войдите под `admin` и передайте его JWT в `$headers`.
 
-## Быстрый старт на Linux и macOS
-
-В распакованном архиве укажите свой каталог. Доступны `linux-amd64`, `linux-arm64`, `darwin-amd64` и `darwin-arm64`. Для готовой программы компилятор MITQ не требуется.
-
-```sh
-export MITQ_API_TOKEN="$(openssl rand -hex 32)"
-chmod +x linux-amd64/MITQ-Backend
-./linux-amd64/MITQ-Backend &
-server=$!
+```powershell
+Invoke-RestMethod "$base/admin/users" -Headers $headers
+Invoke-RestMethod "$base/admin/users" -Headers $headers -Method Patch -ContentType $json -Body '{"login":"alice","role":"admin"}'
 ```
 
-В том же терминале выполните запросы. Заголовок передаётся через stdin, чтобы значение токена не попало в аргументы curl.
+## Запросы клиента
 
-```sh
-api=http://127.0.0.1:8080/tasks
-printf 'Authorization: Bearer %s\n' "$MITQ_API_TOKEN" | curl -fsS -H @- -H 'Content-Type: application/json' -d '{"title":"Проверить API"}' "$api"
-printf 'Authorization: Bearer %s\n' "$MITQ_API_TOKEN" | curl -fsS -H @- "$api"
-```
+Только регистрация и вход доступны без JWT. Передавайте плоский JSON и заголовок `Content-Type: application/json`. При входе сервер возвращает `access_token`, `token_type` со значением `Bearer`, `expires_in` в секундах и профиль `user`. Для остальных операций передавайте `Authorization: Bearer <access_token>`. JWT подписан HS256, действует 900 секунд. При истечении срока нужно войти заново. После выхода или смены роли все токены этого пользователя теряют силу, в том числе на других устройствах.
 
-Остановить тестовую программу можно командой `kill "$server"`. Для самостоятельной сборки из репозитория выполните `mitq install http`, затем `mitq build examples/backend/main.mtq -o Tasks`.
-
-## Настройка и ответы
-
-- `MITQ_API_TOKEN` содержит ровно 64 шестнадцатеричных символа. Регистр важен. Секрет нужен при запуске, в бинарник он не встраивается. При пустом или неверном формате сервер завершается до открытия сокета.
-- `MITQ_PORT` задаёт порт вместо 8080. Сервер слушает только 127.0.0.1. Для внешнего адреса используйте HTTPS через Caddy.
-- Передавайте токен только в заголовке `Authorization: Bearer <token>`. Без него или с неверным значением придёт `401` с заголовком `WWW-Authenticate`. Дублирующийся заголовок отклоняется с `400`. Запросы, не прошедшие проверку, не поступают к обработчику задач.
-
-| Запрос | Тело | Результат |
+| Запрос | Данные | Успех |
 |---|---|---|
+| POST /auth/register | `login`, `password` | 201, профиль с ролью `user`. Переданная при регистрации роль игнорируется |
+| POST /auth/login | `login`, `password` | 200, JWT и профиль |
+| GET /auth/me | — | 200, текущий профиль |
+| POST /auth/logout | `{}` | 204, все сеансы пользователя завершены |
+| GET /admin/users | Только администратор | 200, логины и роли без хешей |
+| PATCH /admin/users | `login` и `role`, только администратор | 200, изменённый профиль. Нельзя менять свою роль и роль `admin` с логином `admin` |
 | GET /health | — | 200, состояние сервера |
-| GET /tasks | — | 200, массив задач |
-| POST /tasks | `{"title":"..."}` | 201, новая задача с полями id, title, done |
-| GET /tasks/1 | — | 200, задача с идентификатором 1 |
+| GET /tasks | — | 200, доступные задачи |
+| POST /tasks | `{"title":"Проверить API"}` | 201, новая задача с полями id, title, done, owner |
+| GET /tasks/1 | — | 200, одна задача |
 | PATCH /tasks/1 | `{"done":true}` или `{"done":false}` | 200, обновлённая задача |
 | DELETE /tasks/1 | — | 204, пустой ответ |
 
-До 200 задач. Заголовок занимает от 1 до 512 байт UTF-8. Ошибки возвращают JSON с полем `error`. Коды 400, 404, 405 и 409 означают ошибочные данные, отсутствие задачи или пути, неподдерживаемый метод и исчерпанный лимит соответственно. При ошибке записи сервер возвращает 500 и сохраняет прежнее состояние в памяти.
+Роль `user` даёт доступ только к своим задачам. Роль `admin` даёт доступ ко всем задачам и управлению ролями. Попытка прочитать или изменить чужую задачу от имени `user` даёт 404. Для сайта используйте один источник для страницы и API. Для настольного приложения подходит обычный HTTPS-клиент. JWT храните в памяти клиента. Секрет подписи и пароль администратора в клиент не встраивайте.
 
-Данные хранятся в `mitq-data.json` в **рабочем каталоге процесса**. Используйте отдельный каталог для каждого экземпляра и тот же каталог после перезапуска. Сервер записывает временный файл `mitq-data.json.tmp`, затем заменяет основной. Если после сбоя остался временный файл, остановите сервер и проверьте оба файла перед восстановлением. Внутри снимка находятся следующий свободный номер и массив задач.
+```js
+async function loadTasks(login, password) {
+  const response = await fetch('/auth/login', {
+    method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({login, password})
+  })
+  if (!response.ok) throw Error('Login failed: ' + response.status)
+  const {access_token} = await response.json()
+  const tasks = await fetch('/tasks', {headers: {Authorization: 'Bearer ' + access_token}})
+  if (!tasks.ok) throw Error('Cannot load tasks: ' + tasks.status)
+  return tasks.json()
+}
+```
+
+## Хранение и ограничения
+
+Сервер обрабатывает запросы последовательно. Регистрация закрывается при 200 учётных записях. Всего доступно 200 задач, от 1 до 512 байт UTF-8 на заголовок. На вход и регистрацию вместе действует лимит в каждом 60-секундном окне процесса. Доступно 10 попыток на логин и 40 на весь сервер, включая успешные. При превышении сервер отвечает 429. Для публичного проекта учитывайте, что регистрация открыта и один клиент может исчерпать общий лимит.
+
+Ошибки приложения возвращают JSON с полем `error`. Код 400 означает некорректные данные, 401 — ошибку входа или недействительный JWT, 403 — недостаточно прав, 404 — объект недоступен, 405 — неверный метод, 409 — занятый логин или лимит записей, 500 — ошибка записи.
+
+`mitq-data.json` в рабочем каталоге содержит следующий номер задачи, задачи и учётные записи с хешем, солью, ролью и версией сеанса. Пароли и JWT в файл не записываются. Используется PBKDF2-HMAC-SHA256 с 600 000 итерациями и отдельной случайной солью из 16 байт. Ограничьте доступ к файлу и резервным копиям. Используйте один процесс на каталог. Сервер сохраняет данные во временный файл `mitq-data.json.tmp` и заменяет основной файл. Если после сбоя остались оба, остановите процесс и проверьте их перед восстановлением.
+
+## Пакет auth для собственного бэкенда
+
+Установите `mitq install auth`, добавьте `import auth` и вызовите `auth.init()` до обработки запросов. В редакторе шаблон `jwtapi` показывает проверку токена. Для проверки прав и отзыва сеансов используйте также функцию `currentUser` из [примера](main.mtq).
+
+| Вызов | Результат |
+|---|---|
+| `auth.init()` | Загружает криптографические функции и ключ из `MITQ_JWT_SECRET`. При ошибке останавливает программу |
+| `auth.validLogin(login)` | Проверяет формат логина |
+| `auth.hash(password)` | Возвращает запись для хранения или пустую строку при нарушении требований к паролю |
+| `auth.verify(password, record)` | Сверяет пароль с сохранённой записью |
+| `auth.adminHash()` | Читает `MITQ_ADMIN_PASSWORD` и возвращает хеш. Если переменной нет, возвращает пустую строку |
+| `auth.issue(login, role, version)` | Выпускает JWT. Логин, роль и целочисленную версию сеанса берите из хранилища сервера |
+| `auth.claims(http.bearer())` | Проверяет подпись, издателя, аудиторию и время. Возвращает `[login, role, version]` или `[]`. Сверьте роль и версию с текущей записью пользователя |
+| `auth.now()` | Возвращает время Unix в секундах |
 
 ## Свой API
 
@@ -92,6 +135,7 @@ http.close()
 
 | Вызов | Назначение |
 |---|---|
+| `http.bearer()` | Получить Bearer-токен текущего запроса или пустую строку. Для JWT используйте вместе с `auth.claims` |
 | `http.requireBearer()` | До открытия порта прочитать `MITQ_API_TOKEN` и включить обязательную проверку Bearer для всех запросов процесса. Не возвращает секрет в программу |
 | `http.port(8080)` | Получить порт из `MITQ_PORT` или использовать значение по умолчанию. Допустимы целые числа от 1 до 65535 |
 | `http.listen(port)` | Открыть один TCP-сервер на локальном адресе, порт от 1 до 65535 |
@@ -106,7 +150,7 @@ http.close()
 
 Поддерживается HTTP/1.1 с одним запросом на соединение и заголовком Host для localhost или 127.0.0.1. Для тела нужен Content-Length. Предел заголовков вместе со строкой запроса составляет 8 КиБ, тела — 64 КиБ, ответа и снимка — 1 МиБ. Тайм-аут бездействия сокета составляет 5 секунд. Потоковая передача, вложенные JSON-объекты и кросс-доменные браузерные запросы не поддерживаются. Для совместного доступа из браузера размещайте клиент и API на одном источнике.
 
-Существующие программы с одним `http.listen` продолжают работать локально без авторизации. Включайте `http.requireBearer()` до открытия сокета. Вызов сохраняет требование токена и после `http.close()`. Для смены ключа перезапустите процесс.
+Существующие программы с одним `http.listen` продолжают работать локально без авторизации. Для собственного сервиса с одним общим ключом из 64 шестнадцатеричных символов включайте `http.requireBearer()` до открытия сокета. Не включайте его вместе с JWT, иначе он заблокирует публичные маршруты входа и регистрации. Вызов сохраняет требование токена и после `http.close()`. Для смены ключа перезапустите процесс.
 
 ## Тесты из корня репозитория
 

@@ -115,5 +115,27 @@
       "http.close()"
     ],
     "description": "HTTP API with Bearer authentication (set MITQ_API_TOKEN)"
+  },
+  "MITQ JWT API": {
+    "prefix": "jwtapi",
+    "body": [
+      "import http",
+      "import auth",
+      "",
+      "auth.init()",
+      "http.listen(http.port(${1:8080}))",
+      "repeat 2147483647 {",
+      "    request = http.accept()",
+      "    claims = auth.claims(http.bearer())",
+      "    if len(claims) == 3 {",
+      "        // Check the current account role and session version before accessing data.",
+      "        http.respond(200, http.json(claims[0]))",
+      "    } else {",
+      "        http.respond(401, http.json(\"Sign in required\"))",
+      "    }",
+      "}",
+      "http.close()"
+    ],
+    "description": "Check a signed MITQ JWT and show its subject (set MITQ_JWT_SECRET)"
   }
 }

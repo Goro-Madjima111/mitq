@@ -61,7 +61,7 @@ export function checkLinux(image,arch,mode) {
     assert.deepEqual(ph.map(h=>h.type),[1]);
     return;
   }
-  if(arch==='arm64')checkArmAssets(image,loads.find(h=>h.flags===5).length);
+  if(arch==='arm64'&&mode!=='auth')checkArmAssets(image,loads.find(h=>h.flags===5).length);
   const interpreter=ph.find(h=>h.type===3);
   if(mode==='compiler')assert.equal(interpreter,undefined);
   else assert.equal(image.toString('ascii',interpreter.off,interpreter.off+interpreter.length-1),
@@ -91,6 +91,11 @@ export function checkLinux(image,arch,mode) {
     assert.equal(name(u32(offset(entries.get(6))+24*u32(r+12))),['dlopen','dlsym'][i]);
   }
   assert.ok(!image.includes(Buffer.from('/usr/bin/gjs')));
+  if(mode==='auth'){
+    for(const symbol of ['libcrypto.so.3','PKCS5_PBKDF2_HMAC'])
+      assert.ok(image.includes(Buffer.from(symbol)),symbol);
+    return;
+  }
   for(const symbol of ['libwebkit2gtk-4.1.so.0','libwebkit2gtk-4.0.so.37','webkit_web_view_new','gtk_main'])
     assert.ok(image.includes(Buffer.from(symbol)),symbol);
 }
@@ -126,7 +131,10 @@ export function checkMach(image,arch,mode='app') {
     }
   }
   assert.ok(!image.includes(Buffer.from('/usr/bin/osascript')));
-  if(image.includes(Buffer.from('webview.file'))){
+  const hasWebView=image.includes(Buffer.from('webview.file'));
+  const hasAuth=image.includes(Buffer.from('CCKeyDerivationPBKDF'));
+  if(hasAuth)assert.ok(image.includes(Buffer.from('CCHmac')));
+  if(hasWebView||hasAuth){
     assert.ok(data && info);
     assert.equal(le(data+60),3); // writable data, no execute
     const slots=le(data+40);
@@ -135,7 +143,7 @@ export function checkMach(image,arch,mode='app') {
     assert.equal(bind,le(link+40));
     assert.equal(image.subarray(bind,bind+le(info+20)).toString('latin1'),
       '\x11\x51\x72\x00\x40_dlopen\x00\x90\x40_dlsym\x00\x90\x00');
-    for(const name of ['AppKit.framework/AppKit','WebKit.framework/WebKit','objc_msgSend',
+    if(hasWebView)for(const name of ['AppKit.framework/AppKit','WebKit.framework/WebKit','objc_msgSend',
       'WKWebViewConfiguration','userContentController:didReceiveScriptMessage:','windowWillClose:'])
       assert.ok(image.includes(Buffer.from(name)),name);
     // Verify that the emitted PC-relative accessor points to the dyld slots.
@@ -146,7 +154,7 @@ export function checkMach(image,arch,mode='app') {
       const off=at+op.length;
       if(off+4+image.readInt32LE(off)===slots){found=true;break;}
     }
-    assert.ok(found,'WebView dyld slot address');
+    assert.ok(found,'dyld slot address');
   }
   if(arch==='arm64' && image.includes(Buffer.from('webview.file')))checkArmAssets(image,le(link+40));
   assert.equal(be(signature),0xfade0cc0);

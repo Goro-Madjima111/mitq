@@ -199,7 +199,7 @@ fn scan(s) {
 
 // Parser state: token stream, cursor, module, function, output kind, console.
 state=vec()
-put(state,0); put(state,0); put(state,""); put(state,false); put(state,0); put(state,false); put(state,false)
+put(state,0); put(state,0); put(state,""); put(state,false); put(state,0); put(state,false); put(state,false); put(state,false)
 symbols=vec()
 parameters=vec()
 imports=vec()
@@ -227,10 +227,14 @@ fn identifier() {
     advance()
     return t
 }
+fn authName(t) {
+    return t=="auth.init" or t=="auth.validLogin" or t=="auth.hash" or t=="auth.verify" or t=="auth.adminHash" or t=="auth.issue" or t=="auth.claims" or t=="auth.now"
+}
 fn httpName(t) {
-    return t=="http.listen" or t=="http.accept" or t=="http.respond" or t=="http.close" or t=="http.json" or t=="http.field" or t=="http.load" or t=="http.save" or t=="http.size" or t=="http.requireBearer" or t=="http.port"
+    return t=="http.listen" or t=="http.accept" or t=="http.respond" or t=="http.close" or t=="http.json" or t=="http.field" or t=="http.load" or t=="http.save" or t=="http.size" or t=="http.requireBearer" or t=="http.port" or t=="http.bearer"
 }
 fn builtinName(t) {
+    if get(state,7) and authName(t) { return true }
     if get(state,6) and httpName(t) { return true }
     if t=="input" or t=="num" or t=="append" or t=="len" { return true }
     if get(state,4)==2 and t=="__io" { return true }
@@ -418,6 +422,11 @@ fn module(at) {
     if __io("find",imports,name)>=0 { return }
     s=__io("module",name,at)
     put(imports,name)
+    if name=="auth" and s=="auth 1.0.0\n" {
+        if get(state,4)==2 { error(at,"auth is not available in compiler mode") }
+        set(state,7,true)
+        return
+    }
     if name=="http" and s=="http 1.0.0\n" {
         if get(state,4)==2 { error(at,"HTTP недоступен в компиляторе") }
         set(state,6,true)
@@ -1649,6 +1658,7 @@ fn bridgeCall(name,args,at) {
     return __io("bind",webDispatch)
 }
 fn systemCall(name,args,at) {
+    if get(state,7) and authName(name) { return __io("auth",name,args) }
     if get(state,6) and httpName(name) { return __io("http",name,args) }
     if name=="input" {
         if __io("callback") { error(at,"input недоступен в обработчике") }

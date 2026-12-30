@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {spawn, spawnSync} from 'node:child_process';
 import {mkdtempSync, readFileSync, writeFileSync, rmSync} from 'node:fs';
 import {once} from 'node:events';
-import {randomBytes} from 'node:crypto';
+import {randomBytes,createHmac,pbkdf2Sync} from 'node:crypto';
 import {createServer, connect} from 'node:net';
 import {join, resolve} from 'node:path';
 import {tmpdir} from 'node:os';
@@ -19,7 +19,7 @@ const port=probe.address().port;
 await new Promise(done=>probe.close(done));
 const base='http://127.0.0.1:'+port;
 const token=randomBytes(32).toString('hex');
-const auth='Bearer '+token;
+let auth='Bearer '+token;
 options.env.MITQ_PORT=String(port);
 options.env.MITQ_API_TOKEN=token;
 function run(...args) {
@@ -89,19 +89,79 @@ async function wire(lines,expected) {
 try {
   run('install','http');
   assert.match(run('list'),/http 1.0.0/);
+  const simple=join(dir,'service.mtq');
+  const service=join(dir,process.platform==='win32'?'service.exe':'service');
+  writeFileSync(simple,'import http http.requireBearer() port=http.port(8080) http.listen(port) print "http://127.0.0.1:"+http.json(port)+"/tasks" repeat 100 { r=http.accept() http.respond(200,"[]") }');
+  run('build',simple,'-o',service);
+  for(const [file,args] of [[compiler,[simple]],[service,[]]]){
+    rejectConfig(file,args,{MITQ_API_TOKEN:'invalid'},'MITQ_API_TOKEN');
+    await withServer(file,args,checkAuth);
+  }
+  run('install','auth');
+  assert.match(run('list'),/auth 1.0.0/);
+  const secret=randomBytes(32);
+  const password='English-Test!09_'+randomBytes(8).toString('hex');
+  const adminPassword='Admin!'+randomBytes(18).toString('hex');
+  options.env.MITQ_JWT_SECRET=secret.toString('hex');
+  options.env.MITQ_ADMIN_PASSWORD=adminPassword;
+  const account=(login,pass=password)=>JSON.stringify({login,password:pass,role:'admin'});
+  async function login(name,pass=password){
+    const session=await request('POST','/auth/login',200,account(name,pass));
+    assert.equal(session.token_type,'Bearer');
+    assert.equal(session.expires_in,900);
+    const [header,payload,sig]=session.access_token.split('.');
+    const decode=part=>JSON.parse(Buffer.from(part,'base64url'));
+    assert.deepEqual(decode(header),{alg:'HS256',typ:'JWT'});
+    assert.equal(sig,createHmac('sha256',secret).update(header+'.'+payload).digest('base64url'));
+    const claims=decode(payload);
+    assert.equal(claims.sub,name);
+    assert.equal(claims.role,session.user.role);
+    assert.equal(claims.exp-claims.iat,900);
+    assert.ok(Math.abs(Date.now()/1000-claims.iat)<15);
+    return 'Bearer '+session.access_token;
+  }
   const source=readFileSync(new URL('../examples/backend/main.mtq',import.meta.url),'utf8');
   writeFileSync(src,source);
   run('build',src,'-o',app);
   assert.ok(!readFileSync(app).includes(Buffer.from(token)));
   for(const [file,args] of [[compiler,[src]],[app,[]]]){
     for(const secret of [undefined,'','bad',token+'0','z'.repeat(64)])
-      rejectConfig(file,args,{MITQ_API_TOKEN:secret},'MITQ_API_TOKEN');
+      rejectConfig(file,args,{MITQ_JWT_SECRET:secret},'MITQ_JWT_SECRET');
     for(const invalid of ['0','65536','abc'])
       rejectConfig(file,args,{MITQ_PORT:invalid},'MITQ_PORT');
   }
-  const item={id:1,title:'Հայերեն "тест"\n😃',done:false};
+  rejectConfig(app,[],{MITQ_ADMIN_PASSWORD:'weak'},'MITQ_ADMIN_PASSWORD');
+  rejectConfig(app,[],{MITQ_ADMIN_PASSWORD:password+'Я'},'MITQ_ADMIN_PASSWORD');
+  assert.ok(!readFileSync(app).includes(Buffer.from(options.env.MITQ_JWT_SECRET)));
+  const item={id:1,owner:'alice',title:'Հայերեն "тест"\n😃',done:false};
   await withServer(compiler,[src],async()=>{
-    await checkAuth();
+    await request('GET','/tasks',401);
+    await request('POST','/auth/register',409,account('admin'));
+    await request('POST','/auth/register',400,account('Bad login'));
+    await request('POST','/auth/register',400,account('alice','short'));
+    for(const bad of [password+'Я',password+'ա',password+'😃',password+'\t','123456789012345!', 'a'.repeat(129)])
+      await request('POST','/auth/register',400,account('invalid',bad));
+    const alice=await request('POST','/auth/register',201,account('alice'));
+    assert.deepEqual(alice,{login:'alice',role:'user'});
+    await request('POST','/auth/register',409,account('alice'));
+    await request('POST','/auth/register',201,account('bob'));
+    const bad=await request('POST','/auth/login',401,account('alice',password+'!'));
+    assert.deepEqual(await request('POST','/auth/login',401,account('unknown')),bad);
+    auth=await login('alice');
+    assert.deepEqual(await request('GET','/auth/me',200),alice);
+    await request('GET','/admin/users',403);
+    await request('PATCH','/admin/users',403,JSON.stringify({login:'alice',role:'admin'}));
+    const original=auth;
+    auth=auth.slice(0,-1)+(auth.endsWith('X')?'Y':'X');
+    await request('GET','/auth/me',401);
+    const [header,payload]=original.slice(7).split('.');
+    const data=JSON.parse(Buffer.from(payload,'base64url'));
+    for(const invalid of [{exp:1,iat:-899},{iss:'other'},{aud:'other'},{ver:0},{role:'admin'}]){
+      const bytes=header+'.'+Buffer.from(JSON.stringify({...data,...invalid})).toString('base64url');
+      auth='Bearer '+bytes+'.'+createHmac('sha256',secret).update(bytes).digest('base64url');
+      await request('GET','/auth/me',401);
+    }
+    auth=original;
     assert.deepEqual(await request('GET','/health',200),{status:'ok'});
     assert.deepEqual(await request('GET','/tasks?sort=id',200),[]);
     for(const bad of ['{}','{"title":', '{"title":12}','{"title":"x","title":"y"}',
@@ -116,10 +176,45 @@ try {
     await request('DELETE','/tasks/42',404);
     await request('PUT','/tasks',405);
   });
+  const file=join(dir,'mitq-data.json');
+  const saved=readFileSync(file,'utf8');
+  assert.ok(!saved.includes(password)&&!saved.includes(adminPassword)&&!saved.includes(auth.slice(7)));
+  const [, ,users]=JSON.parse(saved);
+  assert.notEqual(users[1][1],users[2][1]);
+  const [kind,rounds,salt,hash]=users[1][1].split('$');
+  assert.equal(kind,'pbkdf2-sha256');
+  assert.equal(rounds,'600000');
+  assert.equal(salt.length,32);
+  assert.equal(pbkdf2Sync(password,Buffer.from(salt,'hex'),600000,32,'sha256').toString('hex'),hash);
+  delete options.env.MITQ_ADMIN_PASSWORD;
+  run('remove','auth');
   run('remove','http');
   rmSync(src);
   await withServer(app,[],async()=>{
-    await checkAuth();
+    const aliceSession=auth;
+    auth=await login('bob');
+    const bobSession=auth;
+    assert.deepEqual(await request('GET','/tasks',200),[]);
+    for(const method of ['GET','PATCH','DELETE'])await request(method,'/tasks/1',404);
+    auth=await login('admin',adminPassword);
+    const administrator=auth;
+    const list=await request('GET','/admin/users',200);
+    assert.equal(list.length,3);
+    assert.deepEqual(list[1],{login:'alice',role:'user'});
+    await request('PATCH','/admin/users',403,JSON.stringify({login:'admin',role:'user'}));
+    await request('PATCH','/admin/users',400,JSON.stringify({login:'bob',role:'bad'}));
+    await request('PATCH','/admin/users',200,JSON.stringify({login:'bob',role:'admin'}));
+    auth=bobSession;
+    await request('GET','/tasks',401);
+    auth=await login('bob');
+    await request('GET','/admin/users',200);
+    assert.deepEqual(await request('GET','/tasks',200),[item]);
+    const upgraded=auth;
+    auth=administrator;
+    await request('PATCH','/admin/users',200,JSON.stringify({login:'bob',role:'user'}));
+    auth=upgraded;
+    await request('GET','/admin/users',401);
+    auth=aliceSession;
     assert.deepEqual(await request('GET','/tasks',200),[item]);
     const pending=join(dir,'mitq-data.json.tmp');
     writeFileSync(pending,'busy');
@@ -134,11 +229,28 @@ try {
     await wire([head+'Content-Length: 65537\r\n\r\n'],413);
     await wire([head+'Content-Length: 13\r\n\r','\n{"title":','"x"}'],201);
     await request('DELETE','/tasks/1',204);
-    assert.deepEqual(await request('GET','/tasks',200),[{id:2,title:'x',done:false}]);
+    assert.deepEqual(await request('GET','/tasks',200),[{id:2,title:'x',done:false,owner:'alice'}]);
     await request('DELETE','/tasks/2',204);
     for(let i=0;i<120;i++)assert.deepEqual(await request('GET','/tasks',200),[]);
+    await request('POST','/auth/logout',204);
+    await request('GET','/tasks',401);
+    for(const [name,pass] of [['minimum','A'+'0'.repeat(14)],['maximum','x'+'! '.repeat(63)+'~']]){
+      await request('POST','/auth/register',201,account(name,pass));
+      await login(name,pass);
+    }
+    for(const bad of ['a'.repeat(14),password+'Я','0'.repeat(15)])
+      await request('POST','/auth/register',400,account('invalid',bad));
+    for(let i=0;i<10;i++)await request('POST','/auth/login',401,account('guest','short'));
+    await request('POST','/auth/login',429,account('guest','short'));
   });
-  assert.deepEqual(JSON.parse(readFileSync(join(dir,'mitq-data.json'),'utf8')),[3,[]]);
+  assert.deepEqual(JSON.parse(readFileSync(file,'utf8')).slice(0,2),[3,[]]);
+  await withServer(app,[],async()=>await request('GET','/auth/me',401));
+  writeFileSync(file,JSON.stringify([8,[[7,'previous',true]]]));
+  options.env.MITQ_ADMIN_PASSWORD=adminPassword;
+  await withServer(app,[],async()=>{
+    auth=await login('admin',adminPassword);
+    assert.deepEqual(await request('GET','/tasks',200),[{id:7,title:'previous',done:true,owner:'admin'}]);
+  });
   // A local module from an older project should not be shadowed by a builtin.
   writeFileSync(join(dir,'http.mtq'),'fn json(v){return v + 1}');
   writeFileSync(src,'import http print http.json(41)');
@@ -146,7 +258,7 @@ try {
   const local=join(dir,process.platform==='win32'?'local.exe':'local');
   run('build',src,'-o',local);
   assert.equal(spawnSync(local,[],{...options,encoding:'utf8'}).stdout.trim(),'42');
-  console.log('HTTP API OK: interpreter, native, bearer, port, JSON, storage, malformed input, restart');
+  console.log('HTTP API OK: interpreter, native, JWT, PBKDF2, roles, revocation, migration, bearer, port, JSON, storage, malformed input, restart');
 } finally {
   rmSync(dir,{recursive:true,force:true,maxRetries:4});
 }

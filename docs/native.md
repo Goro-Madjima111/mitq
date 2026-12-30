@@ -45,7 +45,11 @@ print geometry.distanceSquared(3, 4)
 
 ## API задач и HTTPS
 
-Установите пакет командой `mitq install http`. Серверу нужен `MITQ_API_TOKEN` из 64 случайных шестнадцатеричных символов. Примеры генерации и запросов приведены в `examples/backend/README.md`. Команда `mitq examples/backend/main.mtq` запускает API на 127.0.0.1, порт задаётся через `MITQ_PORT` и по умолчанию равен 8080. Для отдельного исполняемого файла используйте `mitq build examples/backend/main.mtq -o Tasks`. Для внешнего доступа через Caddy с HTTPS следуйте инструкции `examples/backend/SERVER.md`.
+Выполните `mitq install http` и `mitq install auth`. Задайте новый `MITQ_JWT_SECRET` из 64 случайных шестнадцатеричных символов. Запустите `mitq examples/backend/main.mtq` или соберите отдельный файл командой `mitq build examples/backend/main.mtq -o Tasks`. Сервер слушает `127.0.0.1`, порт по умолчанию 8080 можно изменить через `MITQ_PORT`.
+
+Зарегистрируйтесь через `POST /auth/register` и войдите через `POST /auth/login`. Для остальных запросов нужен выданный JWT. Пользователь видит свои задачи, администратор управляет всеми задачами и ролями. [Инструкция, примеры запросов и справочник функций](../examples/backend/README.md) · [HTTPS через Caddy](../examples/backend/SERVER.md).
+
+Пакет `auth` вызывает системные библиотеки криптографии. Для Windows используется CNG, для macOS — CommonCrypto, для Linux нужны glibc и OpenSSL 3 (`libcrypto.so.3`).
 
 ## WebView
 

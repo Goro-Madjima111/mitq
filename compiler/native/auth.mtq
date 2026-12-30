@@ -1,0 +1,249 @@
+fn authId(name) {
+    if same(name,"auth.init") { return 23 }
+    if same(name,"auth.validLogin") { return 24 }
+    if same(name,"auth.hash") { return 25 }
+    if same(name,"auth.verify") { return 26 }
+    if same(name,"auth.adminHash") { return 27 }
+    if same(name,"auth.issue") { return 28 }
+    if same(name,"auth.claims") { return 29 }
+    if same(name,"auth.now") { return 30 }
+    return 0
+}
+fn authNibble(c) {
+    if c>=48 and c<=57 { return c-48 }
+    if c>=65 and c<=70 { return c-55 }
+    if c>=97 and c<=102 { return c-87 }
+    return -1
+}
+fn authHex(bytes) {
+    n=load(bytes+8)
+    result=text(n*2)
+    digits="0123456789abcdef"
+    i=0
+    repeat n {
+        c=load8(bytes+16+i)
+        store8(result+16+i*2,load8(digits+16+c/16))
+        store8(result+17+i*2,load8(digits+16+band(c,15)))
+        i=i+1
+    }
+    return result
+}
+fn authInit() {
+    if load(base()+720) { return truth(1) }
+    message="Set MITQ_JWT_SECRET to a fresh 32-byte key encoded as 64 hex characters"
+    p=environment("MITQ_JWT_SECRET")
+    if p==0 { fail(message) }
+    step=platform()+1
+    i=0
+    repeat 32 {
+        a=authNibble(pathChar(p))
+        if a<0 { fail(message) }
+        b=authNibble(pathChar(p+step))
+        if b<0 { fail(message) }
+        store8(base()+728+i,a*16+b)
+        i=i+1
+        p=p+2*step
+    }
+    if pathChar(p)!=0 { fail(message) }
+    cryptoInit()
+    store(base()+720,1)
+    return truth(1)
+}
+fn authEqual(a,b) {
+    n=load(a+8)
+    if n!=load(b+8) { return 0 }
+    diff=0
+    i=0
+    repeat n {
+        diff=diff+bx(load8(a+16+i),load8(b+16+i))
+        i=i+1
+    }
+    return diff==0
+}
+fn validLogin(name) {
+    n=expect(name,3)
+    if n<3 or n>32 { return 0 }
+    i=0
+    repeat n {
+        c=load8(name+16+i)
+        if not (c>=97 and c<=122) and (i==0 or (c!=95 and (c<48 or c>57))) { return 0 }
+        i=i+1
+    }
+    return 1
+}
+fn validPassword(s) {
+    n=expect(s,3)
+    if n<15 or n>128 { return 0 }
+    letter=0
+    i=0
+    repeat n {
+        c=load8(s+16+i)
+        if c<32 or c>126 { return 0 }
+        if (c>=65 and c<=90) or (c>=97 and c<=122) { letter=1 }
+        i=i+1
+    }
+    return letter
+}
+fn passwordPrefix() { return "pbkdf2-sha256$600000$" }
+fn passwordRecord(password) {
+    if not validPassword(password) { return "" }
+    salt=randomBytes16()
+    derived=derivePassword(password,salt)
+    return join2(join2(passwordPrefix(),authHex(salt)),join2("$",authHex(derived)))
+}
+fn checkPassword(password,record) {
+    n=expect(record,3)
+    if not validPassword(password) { return truth(0) }
+    prefix=passwordPrefix()
+    start=load(prefix+8)
+    valid=n==start+97 and equalBytes(record+16,prefix+16,start) and load8(record+16+start+32)==36
+    salt=text(16)
+    if valid {
+        i=0
+        repeat 16 {
+            hi=authNibble(load8(record+16+start+i*2))
+            lo=authNibble(load8(record+17+start+i*2))
+            if hi<0 or lo<0 { valid=0 }
+            store8(salt+16+i,hi*16+lo)
+            i=i+1
+        }
+    }
+    // A missing account performs the same KDF work as a wrong password.
+    actual=authHex(derivePassword(password,salt))
+    if not valid { return truth(0) }
+    return truth(authEqual(actual,slice(record,start+33,n)))
+}
+fn adminHash() {
+    p=environment("MITQ_ADMIN_PASSWORD")
+    if p==0 { return "" }
+    if platform()==1 { password=fromWide(p) }
+    else {
+        n=0
+        repeat 129 { if load8(p+n)!=0 { n=n+1 } }
+        if n>128 { fail("MITQ_ADMIN_PASSWORD too long") }
+        password=text(n)
+        copy(password+16,p,n)
+    }
+    record=passwordRecord(password)
+    if load(record+8)==0 { fail("MITQ_ADMIN_PASSWORD requires 15-128 printable ASCII characters including an English letter") }
+    return record
+}
+fn base64url(s) {
+    table="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+    n=load(s+8)
+    out=text((n*4+2)/3)
+    bits=0
+    count=0
+    i=0
+    j=0
+    repeat n {
+        bits=bits*256+load8(s+16+i)
+        count=count+8
+        repeat 2 {
+            if count>=6 {
+                step=1
+                repeat count-6 { step=step*2 }
+                digit=bits/step
+                store8(out+16+j,load8(table+16+digit))
+                bits=bits-digit*step
+                count=count-6
+                j=j+1
+            }
+        }
+        i=i+1
+    }
+    if count {
+        repeat 6-count { bits=bits*2 }
+        store8(out+16+j,load8(table+16+bits))
+    }
+    return out
+}
+fn jwtDecode(s) {
+    n=load(s+8)
+    if band(n,3)==1 { return 0 }
+    out=text(n*6/8)
+    bits=0
+    count=0
+    i=0
+    j=0
+    repeat n {
+        c=load8(s+16+i)
+        v=-1
+        if c>=65 and c<=90 { v=c-65 }
+        if c>=97 and c<=122 { v=c-71 }
+        if c>=48 and c<=57 { v=c+4 }
+        if c==45 { v=62 }
+        if c==95 { v=63 }
+        if v<0 { return 0 }
+        bits=bits*64+v
+        count=count+6
+        if count>=8 {
+            step=1
+            repeat count-8 { step=step*2 }
+            digit=bits/step
+            store8(out+16+j,digit)
+            bits=bits-digit*step
+            count=count-8
+            j=j+1
+        }
+        i=i+1
+    }
+    if bits!=0 { return 0 }
+    return out
+}
+// The sole accepted header is {"alg":"HS256","typ":"JWT"}.
+// Never dispatch on an algorithm or key supplied by a client.
+fn jwtHeader() { return "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9." }
+fn issueToken(login,role,version) {
+    if not validLogin(login) or not validLogin(role) or version>2147483647 { fail("Invalid JWT subject, role or version") }
+    now=authTime()
+    payload=join2("{\"iss\":\"mitq\",\"aud\":\"mitq-api\",\"sub\":",jsonEncode(login))
+    payload=join2(payload,join2(",\"role\":",jsonEncode(role)))
+    payload=join2(payload,join2(",\"ver\":",httpDecimal(version)))
+    payload=join2(payload,join2(",\"iat\":",httpDecimal(now)))
+    payload=join2(payload,join2(",\"exp\":",httpDecimal(now+900)))
+    payload=join2(join2(payload,",\"jti\":\""),join2(authHex(randomBytes16()),"\"}"))
+    inputBytes=join2(jwtHeader(),base64url(payload))
+    return join2(inputBytes,join2(".",base64url(signHS256(inputBytes))))
+}
+fn checkToken(token) {
+    n=expect(token,3)
+    head=jwtHeader()
+    start=load(head+8)
+    end=n-44
+    if n>2048 or end<=start or load8(token+16+end)!=46 or not equalBytes(token+16,head+16,start) { return array(0) }
+    signature=base64url(signHS256(slice(token,0,end)))
+    if not authEqual(signature,slice(token,end+1,n)) { return array(0) }
+    payload=jwtDecode(slice(token,start,end))
+    if payload==0 { return array(0) }
+    if not same(jsonField(payload,"iss",""),"mitq") or not same(jsonField(payload,"aud",""),"mitq-api") { return array(0) }
+    login=jsonField(payload,"sub","")
+    role=jsonField(payload,"role","")
+    ver=jsonField(payload,"ver",integer(-1))
+    issued=jsonField(payload,"iat",integer(0))
+    expiry=jsonField(payload,"exp",integer(0))
+    now=authTime()
+    if not validLogin(login) or not validLogin(role) { return array(0) }
+    if value(ver)<0 or value(ver)>2147483647 or asFloat(value(ver))!=load(ver+8) { return array(0) }
+    if value(issued)>now or value(expiry)<=now or value(expiry)!=value(issued)+900 { return array(0) }
+    if asFloat(value(issued))!=load(issued+8) or asFloat(value(expiry))!=load(expiry+8) { return array(0) }
+    claims=array(3)
+    store(claims+16,login)
+    store(claims+24,role)
+    store(claims+32,ver)
+    return claims
+}
+fn authCall(id,args) {
+    if load(base()+240) { fail("auth unavailable in WebView callbacks") }
+    n=expect(args,4)
+    if id==23 and n==0 { return authInit() }
+    if load(base()+720)==0 { fail("Call auth.init first") }
+    if id==24 and n==1 { return truth(validLogin(load(args+16))) }
+    if id==25 and n==1 { return passwordRecord(load(args+16)) }
+    if id==26 and n==2 { return checkPassword(load(args+16),load(args+24)) }
+    if id==27 and n==0 { return adminHash() }
+    if id==28 and n==3 { return issueToken(load(args+16),load(args+24),repeatCount(load(args+32))) }
+    if id==29 and n==1 { return checkToken(load(args+16)) }
+    if id==30 and n==0 { return integer(authTime()) }
+    fail("Invalid auth call")
+}

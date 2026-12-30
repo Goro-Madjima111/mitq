@@ -36,7 +36,11 @@
     },
     {
       "name": "support.function.mitq",
-      "match": "(?<=http\\.)(listen|accept|respond|close|json|field|load|save|size|requireBearer|port)\\b"
+      "match": "(?<=http\\.)(listen|accept|respond|close|json|field|load|save|size|requireBearer|bearer|port)\\b"
+    },
+    {
+      "name": "support.function.mitq",
+      "match": "(?<=auth\\.)(init|validLogin|hash|verify|adminHash|issue|claims|now)\\b"
     },
     {
       "name": "support.function.mitq",

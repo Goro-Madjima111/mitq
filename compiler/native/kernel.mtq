@@ -663,7 +663,7 @@ fn appendPath(dest,s) {
 fn configure() {
     cmd=pathArg(1)
     if cmd==0 or pathMatches(cmd,"--help") {
-        say("mitq file.mtq | mitq - | mitq build file.mtq [-o output]\nmitq install webview | mitq install http | mitq install <file.mtq|HTTPS> | mitq list | mitq remove <name>\n")
+        say("mitq file.mtq | mitq - | mitq build file.mtq [-o output]\nmitq install webview | mitq install http | mitq install auth | mitq install <file.mtq|HTTPS> | mitq list | mitq remove <name>\n")
         quit(0)
     }
     if pathMatches(cmd,"list") or pathMatches(cmd,"install") or pathMatches(cmd,"remove") { return packageCommand(cmd) }
@@ -820,7 +820,7 @@ fn symbol(name,user) {
     addr=base()+128
     count=load(addr)
     if count>=16384 { fail("Too many symbols") }
-    if user or httpId(name)!=0 or webId(name)!=0 or same(name,"num") or same(name,"len") or same(name,"input") or same(name,"append") {
+    if user or authId(name)!=0 or httpId(name)!=0 or webId(name)!=0 or same(name,"num") or same(name,"len") or same(name,"input") or same(name,"append") {
         v=alloc(32+n)
         store(v,6)
         store(v+8,-1)
@@ -974,6 +974,7 @@ fn host(args,n) {
         store(p,arg(args,n,3))
         return box(5,0)
     }
+    if same(name,"auth") { return authCall(authId(a),b) }
     if same(name,"http") { return httpCall(httpId(a),b) }
     if same(name,"window") { return windowCall(webId(a),b) }
     if same(name,"locate") {
@@ -1016,7 +1017,8 @@ fn invoke(fnValue,args,n) {
     arity=expect(fnValue,6)
     if arity==65541 { return host(args,n) }
     if arity>=65542 and arity<=65546 { return windowCall(arity-65536,arrayOf(args,n)) } // web-only
-    if arity>=65547 and arity<=65557 { return httpCall(arity-65536,arrayOf(args,n)) } // http-only
+    if arity>=65559 and arity<=65566 { return authCall(arity-65536,arrayOf(args,n)) } // auth-only
+    if arity>=65547 and arity<=65558 { return httpCall(arity-65536,arrayOf(args,n)) } // http-only
     if arity==65539 {
         if load(base()+240) { fail("input недоступен в обработчике") }
         if n>1 { fail("Неверное число аргументов") }

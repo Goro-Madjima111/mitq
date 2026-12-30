@@ -199,7 +199,7 @@ fn scan(s) {
 
 // Parser state: token stream, cursor, module, function, output kind, console.
 state=vec()
-put(state,0); put(state,0); put(state,""); put(state,false); put(state,0); put(state,false); put(state,false)
+put(state,0); put(state,0); put(state,""); put(state,false); put(state,0); put(state,false); put(state,false); put(state,false)
 symbols=vec()
 parameters=vec()
 imports=vec()
@@ -227,10 +227,14 @@ fn identifier() {
     advance()
     return t
 }
+fn authName(t) {
+    return t=="auth.init" or t=="auth.validLogin" or t=="auth.hash" or t=="auth.verify" or t=="auth.adminHash" or t=="auth.issue" or t=="auth.claims" or t=="auth.now"
+}
 fn httpName(t) {
-    return t=="http.listen" or t=="http.accept" or t=="http.respond" or t=="http.close" or t=="http.json" or t=="http.field" or t=="http.load" or t=="http.save" or t=="http.size" or t=="http.requireBearer" or t=="http.port"
+    return t=="http.listen" or t=="http.accept" or t=="http.respond" or t=="http.close" or t=="http.json" or t=="http.field" or t=="http.load" or t=="http.save" or t=="http.size" or t=="http.requireBearer" or t=="http.port" or t=="http.bearer"
 }
 fn builtinName(t) {
+    if get(state,7) and authName(t) { return true }
     if get(state,6) and httpName(t) { return true }
     if t=="input" or t=="num" or t=="append" or t=="len" { return true }
     if get(state,4)==2 and t=="__io" { return true }
@@ -418,6 +422,11 @@ fn module(at) {
     if __io("find",imports,name)>=0 { return }
     s=__io("module",name,at)
     put(imports,name)
+    if name=="auth" and s=="auth 1.0.0\n" {
+        if get(state,4)==2 { error(at,"auth is not available in compiler mode") }
+        set(state,7,true)
+        return
+    }
     if name=="http" and s=="http 1.0.0\n" {
         if get(state,4)==2 { error(at,"HTTP недоступен в компиляторе") }
         set(state,6,true)
@@ -580,6 +589,7 @@ fn bridgeCall(name,args,at) {
     return __io("bind",webDispatch)
 }
 fn systemCall(name,args,at) {
+    if get(state,7) and authName(name) { return __io("auth",name,args) }
     if get(state,6) and httpName(name) { return __io("http",name,args) }
     if name=="input" {
         if __io("callback") { error(at,"input недоступен в обработчике") }
@@ -723,7 +733,8 @@ if not running and size(source)>=size(marker) and cut(source,0,size(marker))==ma
     tool=endMarker==10 or endMarker==13 or endMarker<0
 }
 // A valid import always includes the literal identifier webview.
-withHttp=tool or (not running and __io("locate",source,"http",0)>=0)
+withAuth=tool or (not running and __io("locate",source,"auth",0)>=0)
+withHttp=withAuth or (not running and __io("locate",source,"http",0)>=0)
 withWeb=tool or (not running and __io("locate",source,"webview",0)>=0)
 os=1
 kernel=vec()
@@ -1531,6 +1542,7 @@ put(kernel,"    if same(name,\"http.save\") { return 18 }\n")
 put(kernel,"    if same(name,\"http.size\") { return 19 }\n")
 put(kernel,"    if same(name,\"http.requireBearer\") { return 20 }\n")
 put(kernel,"    if same(name,\"http.port\") { return 21 }\n")
+put(kernel,"    if same(name,\"http.bearer\") { return 22 }\n")
 put(kernel,"    return 0\n")
 put(kernel,"}\n")
 put(kernel,"fn serverPort(fallback) {\n")
@@ -1716,7 +1728,7 @@ put(kernel,"    size=expect(body,3)\n")
 put(kernel,"    if size>1048576 { fail(\"HTTP response exceeds 1 MiB\") }\n")
 put(kernel,"    header=join2(\"HTTP/1.1 \",httpStatus(code))\n")
 put(kernel,"    header=join2(header,\"\\r\\nConnection: close\\r\\nCache-Control: no-store\\r\\nX-Content-Type-Options: nosniff\\r\\n\")\n")
-put(kernel,"    if code==401 and load(base()+640) { header=join2(header,\"WWW-Authenticate: Bearer realm=\\\"MITQ\\\"\\r\\n\") }\n")
+put(kernel,"    if code==401 { header=join2(header,\"WWW-Authenticate: Bearer realm=\\\"MITQ\\\"\\r\\n\") }\n")
 put(kernel,"    if code==204 { body=\"\" }\n")
 put(kernel,"    else {\n")
 put(kernel,"        header=join2(header,\"Content-Type: application/json; charset=utf-8\\r\\nContent-Length: \")\n")
@@ -1724,6 +1736,7 @@ put(kernel,"        header=join2(join2(header,httpDecimal(size)),\"\\r\\n\")\n")
 put(kernel,"    }\n")
 put(kernel,"    ok=sendBytes(fd,join2(header,\"\\r\\n\")) and sendBytes(fd,body)\n")
 put(kernel,"    dropSocket(base()+560)\n")
+put(kernel,"    store(base()+712,0)\n")
 put(kernel,"    return truth(ok)\n")
 put(kernel,"}\n")
 put(kernel,"fn httpFind(p,end,byteValue) {\n")
@@ -1747,6 +1760,7 @@ put(kernel,"}\n")
 put(kernel,"fn readHeaders(start,end) {\n")
 put(kernel,"    size=-1\n")
 put(kernel,"    host=0\n")
+put(kernel,"    store(base()+712,0)\n")
 put(kernel,"    seenAuth=0\n")
 put(kernel,"    authorized=0\n")
 put(kernel,"    port=httpDecimal(load(base()+608))\n")
@@ -1779,10 +1793,17 @@ put(kernel,"            if p==first and (c==32 or c==9) { first=first+1 }\n")
 put(kernel,"            if last>first and (load8(last-1)==32 or load8(last-1)==9) { last=last-1 }\n")
 put(kernel,"            p=p+1\n")
 put(kernel,"        }\n")
-put(kernel,"        if load(base()+640) and headerIs(start,colon,\"authorization\") {\n")
+put(kernel,"        if headerIs(start,colon,\"authorization\") {\n")
 put(kernel,"            if seenAuth { return -400 }\n")
 put(kernel,"            seenAuth=1\n")
-put(kernel,"            authorized=matchesBearer(first,last)\n")
+put(kernel,"            if load(base()+640) { authorized=matchesBearer(first,last) }\n")
+put(kernel,"            else {\n")
+put(kernel,"                if last-first>7 and last-first<=2055 and headerIs(first,first+7,\"bearer \") {\n")
+put(kernel,"                    token=text(last-first-7)\n")
+put(kernel,"                    copy(token+16,first+7,last-first-7)\n")
+put(kernel,"                    store(base()+712,token)\n")
+put(kernel,"                }\n")
+put(kernel,"            }\n")
 put(kernel,"        }\n")
 put(kernel,"        if headerIs(start,colon,\"host\") {\n")
 put(kernel,"            if host or not (headerIs(first,last,loopback) or headerIs(first,last,local) or headerIs(first,last,\"localhost\") or headerIs(first,last,\"127.0.0.1\")) { return -400 }\n")
@@ -1899,6 +1920,10 @@ put(kernel,"    if id==18 and n==1 { return saveState(load(args+16)) }\n")
 put(kernel,"    if id==19 and n==1 { return integer(expect(load(args+16),3)) }\n")
 put(kernel,"    if id==20 and n==0 { return requireBearer() }\n")
 put(kernel,"    if id==21 and n==1 { return serverPort(repeatCount(load(args+16))) }\n")
+put(kernel,"    if id==22 and n==0 {\n")
+put(kernel,"        if load(base()+560) and load(base()+712) { return load(base()+712) }\n")
+put(kernel,"        return \"\"\n")
+put(kernel,"    }\n")
 put(kernel,"    fail(\"Invalid HTTP call\")\n")
 put(kernel,"}\n")
 put(kernel,"// JSON for the HTTP package. Strings are UTF-8. Parse failures return the\n")
@@ -2241,6 +2266,348 @@ put(kernel,"            else { unixCall(87,0,10,temp+16,0,0,0,0,0) }\n")
 put(kernel,"        }\n")
 put(kernel,"    }\n")
 put(kernel,"    return truth(ok)\n")
+put(kernel,"}\n")
+}
+if withAuth {
+put(kernel,"// All password derivation, HMAC and entropy come from platform providers.\n")
+put(kernel,"// +720 initialized, +728..759 JWT key, +760 provider, +768 HMAC algorithm,\n")
+put(kernel,"// +776 clock, +784 FILETIME, +792..808 cached native entry points.\n")
+put(kernel,"fn cryptoSymbol(handle,name) {\n")
+put(kernel,"    address=cryptoCall(load(authLoader()+8),handle,name+16,0,0,0,0,0,0,0)\n")
+put(kernel,"    if address==0 { fail(join2(\"Missing crypto symbol: \",name)) }\n")
+put(kernel,"    return address\n")
+put(kernel,"}\n")
+put(kernel,"fn cryptoInit() {\n")
+put(kernel,"    if platform()==1 {\n")
+put(kernel,"        dll=library(\"bcrypt.dll\")\n")
+put(kernel,"        store(base()+760,dll)\n")
+put(kernel,"        if api(proc(dll,\"BCryptOpenAlgorithmProvider\"),base()+768,winString(\"SHA256\"),0,8)!=0 { fail(\"CNG HMAC initialization failed\") }\n")
+put(kernel,"        store(base()+776,proc(library(\"kernel32.dll\"),\"GetSystemTimeAsFileTime\"))\n")
+put(kernel,"        store(base()+792,proc(dll,\"BCryptDeriveKeyPBKDF2\"))\n")
+put(kernel,"        store(base()+800,proc(dll,\"BCryptHash\"))\n")
+put(kernel,"        store(base()+808,proc(dll,\"BCryptGenRandom\"))\n")
+put(kernel,"        return 0\n")
+put(kernel,"    }\n")
+put(kernel,"    if load(authLoader())==0 { fail(\"auth requires the system dynamic loader\") }\n")
+put(kernel,"    path=\"libcrypto.so.3\"\n")
+put(kernel,"    if archId()>=3 { path=\"/usr/lib/libSystem.B.dylib\" }\n")
+put(kernel,"    dll=cryptoCall(load(authLoader()),path+16,2,0,0,0,0,0,0,0)\n")
+put(kernel,"    if dll==0 { fail(join2(\"auth requires \",path)) }\n")
+put(kernel,"    store(base()+760,dll)\n")
+put(kernel,"    store(base()+776,cryptoSymbol(dll,\"time\"))\n")
+put(kernel,"    if archId()>=3 {\n")
+put(kernel,"        store(base()+792,cryptoSymbol(dll,\"CCKeyDerivationPBKDF\"))\n")
+put(kernel,"        store(base()+800,cryptoSymbol(dll,\"CCHmac\"))\n")
+put(kernel,"    } else {\n")
+put(kernel,"        store(base()+792,cryptoSymbol(dll,\"PKCS5_PBKDF2_HMAC\"))\n")
+put(kernel,"        store(base()+800,cryptoSymbol(dll,\"HMAC\"))\n")
+put(kernel,"        digest=cryptoCall(cryptoSymbol(dll,\"EVP_sha256\"),0,0,0,0,0,0,0,0,0)\n")
+put(kernel,"        if digest==0 { fail(\"OpenSSL SHA256 unavailable\") }\n")
+put(kernel,"        store(base()+768,digest)\n")
+put(kernel,"    }\n")
+put(kernel,"}\n")
+put(kernel,"fn authTime() {\n")
+put(kernel,"    clock=load(base()+776)\n")
+put(kernel,"    if platform()==1 {\n")
+put(kernel,"        api(clock,base()+784,0,0,0)\n")
+put(kernel,"        seconds=load(base()+784)/10000000-116444736*100\n")
+put(kernel,"    } else { seconds=cryptoCall(clock,0,0,0,0,0,0,0,0,0) }\n")
+put(kernel,"    if seconds<1 { fail(\"System clock unavailable\") }\n")
+put(kernel,"    return seconds\n")
+put(kernel,"}\n")
+put(kernel,"fn randomBytes16() {\n")
+put(kernel,"    bytes=text(16)\n")
+put(kernel,"    if platform()==1 {\n")
+put(kernel,"        if api(load(base()+808),0,bytes+16,16,2)!=0 { fail(\"Random source failed\") }\n")
+put(kernel,"    } else {\n")
+put(kernel,"        fd=sys(2,\"/dev/urandom\"+16,0,0,0,0,0)\n")
+put(kernel,"        if fd<0 or readSome(fd,bytes+16,16)!=16 { fail(\"Random source failed\") }\n")
+put(kernel,"        sys(3,fd,0,0,0,0,0)\n")
+put(kernel,"    }\n")
+put(kernel,"    return bytes\n")
+put(kernel,"}\n")
+put(kernel,"fn derivePassword(password,salt) {\n")
+put(kernel,"    n=expect(password,3)\n")
+put(kernel,"    if expect(salt,3)!=16 { fail(\"Invalid salt length\") }\n")
+put(kernel,"    result=text(32)\n")
+put(kernel,"    derive=load(base()+792)\n")
+put(kernel,"    if platform()==1 {\n")
+put(kernel,"        ok=winCall(derive,load(base()+768),password+16,n,salt+16,16,600000,result+16,32,0,0,0,0)==0\n")
+put(kernel,"    } else {\n")
+put(kernel,"        if archId()>=3 {\n")
+put(kernel,"            // kCCPBKDF2 = 2, kCCPRFHmacAlgSHA256 = 3.\n")
+put(kernel,"            ok=cryptoCall(derive,2,password+16,n,salt+16,16,3,600000,result+16,32)==0\n")
+put(kernel,"        } else {\n")
+put(kernel,"            ok=cryptoCall(derive,password+16,n,salt+16,16,600000,load(base()+768),32,result+16,0)==1\n")
+put(kernel,"        }\n")
+put(kernel,"    }\n")
+put(kernel,"    if not ok { fail(\"Password derivation failed\") }\n")
+put(kernel,"    return result\n")
+put(kernel,"}\n")
+put(kernel,"fn signHS256(message) {\n")
+put(kernel,"    n=expect(message,3)\n")
+put(kernel,"    result=text(32)\n")
+put(kernel,"    sign=load(base()+800)\n")
+put(kernel,"    if platform()==1 {\n")
+put(kernel,"        ok=winCall(sign,load(base()+768),base()+728,32,message+16,n,result+16,32,0,0,0,0,0)==0\n")
+put(kernel,"    } else {\n")
+put(kernel,"        if archId()>=3 {\n")
+put(kernel,"            // kCCHmacAlgSHA256 = 2.\n")
+put(kernel,"            cryptoCall(sign,2,base()+728,32,message+16,n,result+16,0,0,0)\n")
+put(kernel,"            ok=1\n")
+put(kernel,"        } else { ok=cryptoCall(sign,load(base()+768),base()+728,32,message+16,n,result+16,0,0)==result+16 }\n")
+put(kernel,"    }\n")
+put(kernel,"    if not ok { fail(\"HMAC failed\") }\n")
+put(kernel,"    return result\n")
+put(kernel,"}\n")
+put(kernel,"fn authId(name) {\n")
+put(kernel,"    if same(name,\"auth.init\") { return 23 }\n")
+put(kernel,"    if same(name,\"auth.validLogin\") { return 24 }\n")
+put(kernel,"    if same(name,\"auth.hash\") { return 25 }\n")
+put(kernel,"    if same(name,\"auth.verify\") { return 26 }\n")
+put(kernel,"    if same(name,\"auth.adminHash\") { return 27 }\n")
+put(kernel,"    if same(name,\"auth.issue\") { return 28 }\n")
+put(kernel,"    if same(name,\"auth.claims\") { return 29 }\n")
+put(kernel,"    if same(name,\"auth.now\") { return 30 }\n")
+put(kernel,"    return 0\n")
+put(kernel,"}\n")
+put(kernel,"fn authNibble(c) {\n")
+put(kernel,"    if c>=48 and c<=57 { return c-48 }\n")
+put(kernel,"    if c>=65 and c<=70 { return c-55 }\n")
+put(kernel,"    if c>=97 and c<=102 { return c-87 }\n")
+put(kernel,"    return -1\n")
+put(kernel,"}\n")
+put(kernel,"fn authHex(bytes) {\n")
+put(kernel,"    n=load(bytes+8)\n")
+put(kernel,"    result=text(n*2)\n")
+put(kernel,"    digits=\"0123456789abcdef\"\n")
+put(kernel,"    i=0\n")
+put(kernel,"    repeat n {\n")
+put(kernel,"        c=load8(bytes+16+i)\n")
+put(kernel,"        store8(result+16+i*2,load8(digits+16+c/16))\n")
+put(kernel,"        store8(result+17+i*2,load8(digits+16+band(c,15)))\n")
+put(kernel,"        i=i+1\n")
+put(kernel,"    }\n")
+put(kernel,"    return result\n")
+put(kernel,"}\n")
+put(kernel,"fn authInit() {\n")
+put(kernel,"    if load(base()+720) { return truth(1) }\n")
+put(kernel,"    message=\"Set MITQ_JWT_SECRET to a fresh 32-byte key encoded as 64 hex characters\"\n")
+put(kernel,"    p=environment(\"MITQ_JWT_SECRET\")\n")
+put(kernel,"    if p==0 { fail(message) }\n")
+put(kernel,"    step=platform()+1\n")
+put(kernel,"    i=0\n")
+put(kernel,"    repeat 32 {\n")
+put(kernel,"        a=authNibble(pathChar(p))\n")
+put(kernel,"        if a<0 { fail(message) }\n")
+put(kernel,"        b=authNibble(pathChar(p+step))\n")
+put(kernel,"        if b<0 { fail(message) }\n")
+put(kernel,"        store8(base()+728+i,a*16+b)\n")
+put(kernel,"        i=i+1\n")
+put(kernel,"        p=p+2*step\n")
+put(kernel,"    }\n")
+put(kernel,"    if pathChar(p)!=0 { fail(message) }\n")
+put(kernel,"    cryptoInit()\n")
+put(kernel,"    store(base()+720,1)\n")
+put(kernel,"    return truth(1)\n")
+put(kernel,"}\n")
+put(kernel,"fn authEqual(a,b) {\n")
+put(kernel,"    n=load(a+8)\n")
+put(kernel,"    if n!=load(b+8) { return 0 }\n")
+put(kernel,"    diff=0\n")
+put(kernel,"    i=0\n")
+put(kernel,"    repeat n {\n")
+put(kernel,"        diff=diff+bx(load8(a+16+i),load8(b+16+i))\n")
+put(kernel,"        i=i+1\n")
+put(kernel,"    }\n")
+put(kernel,"    return diff==0\n")
+put(kernel,"}\n")
+put(kernel,"fn validLogin(name) {\n")
+put(kernel,"    n=expect(name,3)\n")
+put(kernel,"    if n<3 or n>32 { return 0 }\n")
+put(kernel,"    i=0\n")
+put(kernel,"    repeat n {\n")
+put(kernel,"        c=load8(name+16+i)\n")
+put(kernel,"        if not (c>=97 and c<=122) and (i==0 or (c!=95 and (c<48 or c>57))) { return 0 }\n")
+put(kernel,"        i=i+1\n")
+put(kernel,"    }\n")
+put(kernel,"    return 1\n")
+put(kernel,"}\n")
+put(kernel,"fn validPassword(s) {\n")
+put(kernel,"    n=expect(s,3)\n")
+put(kernel,"    if n<15 or n>128 { return 0 }\n")
+put(kernel,"    letter=0\n")
+put(kernel,"    i=0\n")
+put(kernel,"    repeat n {\n")
+put(kernel,"        c=load8(s+16+i)\n")
+put(kernel,"        if c<32 or c>126 { return 0 }\n")
+put(kernel,"        if (c>=65 and c<=90) or (c>=97 and c<=122) { letter=1 }\n")
+put(kernel,"        i=i+1\n")
+put(kernel,"    }\n")
+put(kernel,"    return letter\n")
+put(kernel,"}\n")
+put(kernel,"fn passwordPrefix() { return \"pbkdf2-sha256$600000$\" }\n")
+put(kernel,"fn passwordRecord(password) {\n")
+put(kernel,"    if not validPassword(password) { return \"\" }\n")
+put(kernel,"    salt=randomBytes16()\n")
+put(kernel,"    derived=derivePassword(password,salt)\n")
+put(kernel,"    return join2(join2(passwordPrefix(),authHex(salt)),join2(\"$\",authHex(derived)))\n")
+put(kernel,"}\n")
+put(kernel,"fn checkPassword(password,record) {\n")
+put(kernel,"    n=expect(record,3)\n")
+put(kernel,"    if not validPassword(password) { return truth(0) }\n")
+put(kernel,"    prefix=passwordPrefix()\n")
+put(kernel,"    start=load(prefix+8)\n")
+put(kernel,"    valid=n==start+97 and equalBytes(record+16,prefix+16,start) and load8(record+16+start+32)==36\n")
+put(kernel,"    salt=text(16)\n")
+put(kernel,"    if valid {\n")
+put(kernel,"        i=0\n")
+put(kernel,"        repeat 16 {\n")
+put(kernel,"            hi=authNibble(load8(record+16+start+i*2))\n")
+put(kernel,"            lo=authNibble(load8(record+17+start+i*2))\n")
+put(kernel,"            if hi<0 or lo<0 { valid=0 }\n")
+put(kernel,"            store8(salt+16+i,hi*16+lo)\n")
+put(kernel,"            i=i+1\n")
+put(kernel,"        }\n")
+put(kernel,"    }\n")
+put(kernel,"    // A missing account performs the same KDF work as a wrong password.\n")
+put(kernel,"    actual=authHex(derivePassword(password,salt))\n")
+put(kernel,"    if not valid { return truth(0) }\n")
+put(kernel,"    return truth(authEqual(actual,slice(record,start+33,n)))\n")
+put(kernel,"}\n")
+put(kernel,"fn adminHash() {\n")
+put(kernel,"    p=environment(\"MITQ_ADMIN_PASSWORD\")\n")
+put(kernel,"    if p==0 { return \"\" }\n")
+put(kernel,"    if platform()==1 { password=fromWide(p) }\n")
+put(kernel,"    else {\n")
+put(kernel,"        n=0\n")
+put(kernel,"        repeat 129 { if load8(p+n)!=0 { n=n+1 } }\n")
+put(kernel,"        if n>128 { fail(\"MITQ_ADMIN_PASSWORD too long\") }\n")
+put(kernel,"        password=text(n)\n")
+put(kernel,"        copy(password+16,p,n)\n")
+put(kernel,"    }\n")
+put(kernel,"    record=passwordRecord(password)\n")
+put(kernel,"    if load(record+8)==0 { fail(\"MITQ_ADMIN_PASSWORD requires 15-128 printable ASCII characters including an English letter\") }\n")
+put(kernel,"    return record\n")
+put(kernel,"}\n")
+put(kernel,"fn base64url(s) {\n")
+put(kernel,"    table=\"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_\"\n")
+put(kernel,"    n=load(s+8)\n")
+put(kernel,"    out=text((n*4+2)/3)\n")
+put(kernel,"    bits=0\n")
+put(kernel,"    count=0\n")
+put(kernel,"    i=0\n")
+put(kernel,"    j=0\n")
+put(kernel,"    repeat n {\n")
+put(kernel,"        bits=bits*256+load8(s+16+i)\n")
+put(kernel,"        count=count+8\n")
+put(kernel,"        repeat 2 {\n")
+put(kernel,"            if count>=6 {\n")
+put(kernel,"                step=1\n")
+put(kernel,"                repeat count-6 { step=step*2 }\n")
+put(kernel,"                digit=bits/step\n")
+put(kernel,"                store8(out+16+j,load8(table+16+digit))\n")
+put(kernel,"                bits=bits-digit*step\n")
+put(kernel,"                count=count-6\n")
+put(kernel,"                j=j+1\n")
+put(kernel,"            }\n")
+put(kernel,"        }\n")
+put(kernel,"        i=i+1\n")
+put(kernel,"    }\n")
+put(kernel,"    if count {\n")
+put(kernel,"        repeat 6-count { bits=bits*2 }\n")
+put(kernel,"        store8(out+16+j,load8(table+16+bits))\n")
+put(kernel,"    }\n")
+put(kernel,"    return out\n")
+put(kernel,"}\n")
+put(kernel,"fn jwtDecode(s) {\n")
+put(kernel,"    n=load(s+8)\n")
+put(kernel,"    if band(n,3)==1 { return 0 }\n")
+put(kernel,"    out=text(n*6/8)\n")
+put(kernel,"    bits=0\n")
+put(kernel,"    count=0\n")
+put(kernel,"    i=0\n")
+put(kernel,"    j=0\n")
+put(kernel,"    repeat n {\n")
+put(kernel,"        c=load8(s+16+i)\n")
+put(kernel,"        v=-1\n")
+put(kernel,"        if c>=65 and c<=90 { v=c-65 }\n")
+put(kernel,"        if c>=97 and c<=122 { v=c-71 }\n")
+put(kernel,"        if c>=48 and c<=57 { v=c+4 }\n")
+put(kernel,"        if c==45 { v=62 }\n")
+put(kernel,"        if c==95 { v=63 }\n")
+put(kernel,"        if v<0 { return 0 }\n")
+put(kernel,"        bits=bits*64+v\n")
+put(kernel,"        count=count+6\n")
+put(kernel,"        if count>=8 {\n")
+put(kernel,"            step=1\n")
+put(kernel,"            repeat count-8 { step=step*2 }\n")
+put(kernel,"            digit=bits/step\n")
+put(kernel,"            store8(out+16+j,digit)\n")
+put(kernel,"            bits=bits-digit*step\n")
+put(kernel,"            count=count-8\n")
+put(kernel,"            j=j+1\n")
+put(kernel,"        }\n")
+put(kernel,"        i=i+1\n")
+put(kernel,"    }\n")
+put(kernel,"    if bits!=0 { return 0 }\n")
+put(kernel,"    return out\n")
+put(kernel,"}\n")
+put(kernel,"// The sole accepted header is {\"alg\":\"HS256\",\"typ\":\"JWT\"}.\n")
+put(kernel,"// Never dispatch on an algorithm or key supplied by a client.\n")
+put(kernel,"fn jwtHeader() { return \"eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.\" }\n")
+put(kernel,"fn issueToken(login,role,version) {\n")
+put(kernel,"    if not validLogin(login) or not validLogin(role) or version>2147483647 { fail(\"Invalid JWT subject, role or version\") }\n")
+put(kernel,"    now=authTime()\n")
+put(kernel,"    payload=join2(\"{\\\"iss\\\":\\\"mitq\\\",\\\"aud\\\":\\\"mitq-api\\\",\\\"sub\\\":\",jsonEncode(login))\n")
+put(kernel,"    payload=join2(payload,join2(\",\\\"role\\\":\",jsonEncode(role)))\n")
+put(kernel,"    payload=join2(payload,join2(\",\\\"ver\\\":\",httpDecimal(version)))\n")
+put(kernel,"    payload=join2(payload,join2(\",\\\"iat\\\":\",httpDecimal(now)))\n")
+put(kernel,"    payload=join2(payload,join2(\",\\\"exp\\\":\",httpDecimal(now+900)))\n")
+put(kernel,"    payload=join2(join2(payload,\",\\\"jti\\\":\\\"\"),join2(authHex(randomBytes16()),\"\\\"}\"))\n")
+put(kernel,"    inputBytes=join2(jwtHeader(),base64url(payload))\n")
+put(kernel,"    return join2(inputBytes,join2(\".\",base64url(signHS256(inputBytes))))\n")
+put(kernel,"}\n")
+put(kernel,"fn checkToken(token) {\n")
+put(kernel,"    n=expect(token,3)\n")
+put(kernel,"    head=jwtHeader()\n")
+put(kernel,"    start=load(head+8)\n")
+put(kernel,"    end=n-44\n")
+put(kernel,"    if n>2048 or end<=start or load8(token+16+end)!=46 or not equalBytes(token+16,head+16,start) { return array(0) }\n")
+put(kernel,"    signature=base64url(signHS256(slice(token,0,end)))\n")
+put(kernel,"    if not authEqual(signature,slice(token,end+1,n)) { return array(0) }\n")
+put(kernel,"    payload=jwtDecode(slice(token,start,end))\n")
+put(kernel,"    if payload==0 { return array(0) }\n")
+put(kernel,"    if not same(jsonField(payload,\"iss\",\"\"),\"mitq\") or not same(jsonField(payload,\"aud\",\"\"),\"mitq-api\") { return array(0) }\n")
+put(kernel,"    login=jsonField(payload,\"sub\",\"\")\n")
+put(kernel,"    role=jsonField(payload,\"role\",\"\")\n")
+put(kernel,"    ver=jsonField(payload,\"ver\",integer(-1))\n")
+put(kernel,"    issued=jsonField(payload,\"iat\",integer(0))\n")
+put(kernel,"    expiry=jsonField(payload,\"exp\",integer(0))\n")
+put(kernel,"    now=authTime()\n")
+put(kernel,"    if not validLogin(login) or not validLogin(role) { return array(0) }\n")
+put(kernel,"    if value(ver)<0 or value(ver)>2147483647 or asFloat(value(ver))!=load(ver+8) { return array(0) }\n")
+put(kernel,"    if value(issued)>now or value(expiry)<=now or value(expiry)!=value(issued)+900 { return array(0) }\n")
+put(kernel,"    if asFloat(value(issued))!=load(issued+8) or asFloat(value(expiry))!=load(expiry+8) { return array(0) }\n")
+put(kernel,"    claims=array(3)\n")
+put(kernel,"    store(claims+16,login)\n")
+put(kernel,"    store(claims+24,role)\n")
+put(kernel,"    store(claims+32,ver)\n")
+put(kernel,"    return claims\n")
+put(kernel,"}\n")
+put(kernel,"fn authCall(id,args) {\n")
+put(kernel,"    if load(base()+240) { fail(\"auth unavailable in WebView callbacks\") }\n")
+put(kernel,"    n=expect(args,4)\n")
+put(kernel,"    if id==23 and n==0 { return authInit() }\n")
+put(kernel,"    if load(base()+720)==0 { fail(\"Call auth.init first\") }\n")
+put(kernel,"    if id==24 and n==1 { return truth(validLogin(load(args+16))) }\n")
+put(kernel,"    if id==25 and n==1 { return passwordRecord(load(args+16)) }\n")
+put(kernel,"    if id==26 and n==2 { return checkPassword(load(args+16),load(args+24)) }\n")
+put(kernel,"    if id==27 and n==0 { return adminHash() }\n")
+put(kernel,"    if id==28 and n==3 { return issueToken(load(args+16),load(args+24),repeatCount(load(args+32))) }\n")
+put(kernel,"    if id==29 and n==1 { return checkToken(load(args+16)) }\n")
+put(kernel,"    if id==30 and n==0 { return integer(authTime()) }\n")
+put(kernel,"    fail(\"Invalid auth call\")\n")
 put(kernel,"}\n")
 }
 if withWeb {
@@ -3412,9 +3779,9 @@ put(kernel,"    name=packageId(path,1)\n")
 put(kernel,"    if name {\n")
 put(kernel,"        say(name)\n")
 put(kernel,"        if same(name,\"webview\") { say(\" 1.0.0\") }\n")
-put(kernel,"        if same(name,\"http\") {\n")
+put(kernel,"        if same(name,\"http\") or same(name,\"auth\") {\n")
 put(kernel,"            marker=moduleFile(moduleHome(name))\n")
-put(kernel,"            if marker and same(marker,\"http 1.0.0\\n\") { say(\" 1.0.0\") }\n")
+put(kernel,"            if marker and same(marker,join2(name,\" 1.0.0\\n\")) { say(\" 1.0.0\") }\n")
 put(kernel,"        }\n")
 put(kernel,"        say(\"\\n\")\n")
 put(kernel,"    }\n")
@@ -3531,6 +3898,7 @@ put(kernel,"        say(name)\n")
 put(kernel,"        say(\"\\n\")\n")
 put(kernel,"        quit(0)\n")
 put(kernel,"    }\n")
+put(kernel,"    if pathMatches(path,\"auth\") { savePackage(\"auth\",\"auth 1.0.0\\n\") }\n")
 put(kernel,"    if pathMatches(path,\"http\") { savePackage(\"http\",\"http 1.0.0\\n\") }\n")
 put(kernel,"    if pathMatches(path,\"webview\") { savePackage(\"webview\",\"webview 1.0.0\\n\") }\n")
 put(kernel,"    stride=platform()+1\n")
@@ -3720,7 +4088,7 @@ put(kernel,"}\n")
 put(kernel,"fn configure() {\n")
 put(kernel,"    cmd=pathArg(1)\n")
 put(kernel,"    if cmd==0 or pathMatches(cmd,\"--help\") {\n")
-put(kernel,"        say(\"mitq file.mtq | mitq - | mitq build file.mtq [-o output]\\nmitq install webview | mitq install http | mitq install <file.mtq|HTTPS> | mitq list | mitq remove <name>\\n\")\n")
+put(kernel,"        say(\"mitq file.mtq | mitq - | mitq build file.mtq [-o output]\\nmitq install webview | mitq install http | mitq install auth | mitq install <file.mtq|HTTPS> | mitq list | mitq remove <name>\\n\")\n")
 put(kernel,"        quit(0)\n")
 put(kernel,"    }\n")
 put(kernel,"    if pathMatches(cmd,\"list\") or pathMatches(cmd,\"install\") or pathMatches(cmd,\"remove\") { return packageCommand(cmd) }\n")
@@ -3879,7 +4247,7 @@ put(kernel,"    n=expect(name,3)\n")
 put(kernel,"    addr=base()+128\n")
 put(kernel,"    count=load(addr)\n")
 put(kernel,"    if count>=16384 { fail(\"Too many symbols\") }\n")
-put(kernel,"    if user or httpId(name)!=0 or webId(name)!=0 or same(name,\"num\") or same(name,\"len\") or same(name,\"input\") or same(name,\"append\") {\n")
+put(kernel,"    if user or authId(name)!=0 or httpId(name)!=0 or webId(name)!=0 or same(name,\"num\") or same(name,\"len\") or same(name,\"input\") or same(name,\"append\") {\n")
 put(kernel,"        v=alloc(32+n)\n")
 put(kernel,"        store(v,6)\n")
 put(kernel,"        store(v+8,-1)\n")
@@ -4033,6 +4401,7 @@ put(kernel,"        if n==3 { return load(p) }\n")
 put(kernel,"        store(p,arg(args,n,3))\n")
 put(kernel,"        return box(5,0)\n")
 put(kernel,"    }\n")
+put(kernel,"    if same(name,\"auth\") { return authCall(authId(a),b) }\n")
 put(kernel,"    if same(name,\"http\") { return httpCall(httpId(a),b) }\n")
 put(kernel,"    if same(name,\"window\") { return windowCall(webId(a),b) }\n")
 put(kernel,"    if same(name,\"locate\") {\n")
@@ -4080,8 +4449,11 @@ put(kernel,"    if arity==65541 { return host(args,n) }\n")
 if withWeb {
 put(kernel,"    if arity>=65542 and arity<=65546 { return windowCall(arity-65536,arrayOf(args,n)) } // web-only\n")
 }
+if withAuth {
+put(kernel,"    if arity>=65559 and arity<=65566 { return authCall(arity-65536,arrayOf(args,n)) } // auth-only\n")
+}
 if withHttp {
-put(kernel,"    if arity>=65547 and arity<=65557 { return httpCall(arity-65536,arrayOf(args,n)) } // http-only\n")
+put(kernel,"    if arity>=65547 and arity<=65558 { return httpCall(arity-65536,arrayOf(args,n)) } // http-only\n")
 }
 put(kernel,"    if arity==65539 {\n")
 put(kernel,"        if load(base()+240) { fail(\"input недоступен в обработчике\") }\n")
@@ -4370,7 +4742,7 @@ fn elfHeader(cpu,entry,segments) {
     return h+q(entry)+q(64)+zeros(12)+word(64+56*65536)+word(segments)+word(0)
 }
 fn elfCodeOffset() {
-    if not tool and get(state,4)!=1 { return 120 }
+    if not tool and get(state,4)!=1 and not get(state,7) { return 120 }
     return 4096
 }
 fn elf(code) {
@@ -4479,6 +4851,34 @@ fn webPrimitives() {
     prim("abortCall","\x49\x8b\xa7\xf8\x00\x00\x00\x49\x8b\xaf\x00\x01\x00\x00\x49\xc7\x87\xf8\x00\x00\x00\x00\x00\x00\x00\x31\xc0")
 }
 
+// Fixed-arity C calls for libcrypto / CommonCrypto. The Windows path uses
+// winCall for CNG instead. No foreign pointer is exposed to user programs.
+fn authPrimitives() {
+    slots=objBase+size(symbols)
+    if os==2 or os==4 {
+        if os==4 {
+            mark(fnBase+kernelId("authLoader"))
+            emitBytes(word(0x100000a0p0)+word(0x98000061p0)+word(0x8b010000p0)+word(0xd65f03c0p0))
+            rel("",slots)
+        } else { armPrim("authLoader",word(0xd2a60000p0)) }
+        // X0..X7, then the ninth argument on the aligned system stack.
+        code=word(0xd10083ffp0)+word(0xa9017bfdp0)+word(0xf940012ap0)+word(0xf90003eap0)
+        i=0
+        repeat 8 { code=code+word(0xf9400120p0+(8-i)*1024+i); i=i+1 }
+        armPrim("cryptoCall",code+word(0xf9402530p0)+word(0xd63f0200p0)+word(0xa9417bfdp0)+word(0x910083ffp0))
+    } else {
+        if os==3 {
+            mark(fnBase+kernelId("authLoader"))
+            rel("\x48\x8d\x05",slots)
+            emitBytes("\xc3")
+        } else { prim("authLoader","\xb8"+word(805306368)) }
+        // SysV AMD64: rdi,rsi,rdx,rcx,r8,r9 and three stack arguments.
+        code="\x55\x48\x89\xe5\x48\x83\xe4\xf0\x6a\x00\xff\x37\xff\x77\x08\xff\x77\x10"
+        code=code+"\x4c\x8b\x5f\x48\x4c\x8b\x4f\x18\x4c\x8b\x47\x20\x48\x8b\x4f\x28"
+        prim("cryptoCall",code+"\x48\x8b\x57\x30\x48\x8b\x77\x38\x48\x8b\x7f\x40\x31\xc0\x41\xff\xd3\xc9")
+    }
+}
+
 // Executable PIE. LC_MAIN hands argc/argv to the entry point via dyld.
 // __TEXT and __LINKEDIT are aligned for both 4K and 16K hosts.
 fn big(n) { return chr(div(n,16777216))+chr(div(n,65536))+chr(div(n,256))+chr(n) }
@@ -4493,7 +4893,7 @@ fn mach(code) {
     textLimit=limit
     commands=11
     bindings=""
-    if withWeb {
+    if withWeb or withAuth {
         // LC_DYLD_INFO_ONLY: libSystem (ordinal 1), pointer binds in segment 2.
         bindings="\x11\x51\x72\x00\x40_dlopen\x00\x90\x40_dlsym\x00\x90\x00"
         commands=12
@@ -4506,10 +4906,10 @@ fn mach(code) {
     cmds=machSegment("__PAGEZERO",q(0),baseAddress,0,0,0,0)
     cmds=cmds+machSegment("__TEXT",baseAddress,q(textLimit),0,textLimit,5,1)
     cmds=cmds+pad("__text",16)+pad("__TEXT",16)+word(4096)+word(1)+q(size(code))+word(4096)+word(4)+q(0)+word(0x80000400p0)+zeros(12)
-    if withWeb { cmds=cmds+machSegment("__DATA",word(textLimit)+word(1),q(16384),textLimit,16384,3,0) }
+    if withWeb or withAuth { cmds=cmds+machSegment("__DATA",word(textLimit)+word(1),q(16384),textLimit,16384,3,0) }
     cmds=cmds+machSegment("__LINKEDIT",word(limit)+word(1),q(align(linkBytes,16384)),limit,linkBytes,1,0)
     info=zeros(40)
-    if withWeb { info=zeros(8)+word(limit)+word(size(bindings))+zeros(24) }
+    if withWeb or withAuth { info=zeros(8)+word(limit)+word(size(bindings))+zeros(24) }
     cmds=cmds+word(0x80000022p0)+word(48)+info
     cmds=cmds+word(2)+word(24)+word(limit+64)+word(0)+word(limit+64)+word(16)
     cmds=cmds+word(11)+word(80)+zeros(72)
@@ -4779,6 +5179,16 @@ fn enterFrame(id,pc) {
     }
 }
 fn nativeBuiltin(name) {
+    if get(state,7) {
+        if name=="auth.init" { return 23 }
+        if name=="auth.validLogin" { return 24 }
+        if name=="auth.hash" { return 25 }
+        if name=="auth.verify" { return 26 }
+        if name=="auth.adminHash" { return 27 }
+        if name=="auth.issue" { return 28 }
+        if name=="auth.claims" { return 29 }
+        if name=="auth.now" { return 30 }
+    }
     if get(state,6) {
         if name=="http.listen" { return 11 }
         if name=="http.accept" { return 12 }
@@ -4791,6 +5201,7 @@ fn nativeBuiltin(name) {
         if name=="http.size" { return 19 }
         if name=="http.requireBearer" { return 20 }
         if name=="http.port" { return 21 }
+        if name=="http.bearer" { return 22 }
     }
     if name=="webview.html" { return 6 }
     if name=="webview.file" { return 7 }
@@ -4827,6 +5238,7 @@ fn generate() {
     rel("\xe9",boundary)
     primitives()
     }
+    if withAuth { authPrimitives() }
     if withWeb { linuxPrimitives(); if os>=3 { cocoaPrimitives() } }
     locals=false
     pc=0
@@ -4993,7 +5405,7 @@ fn generate() {
     else { emitBytes("\x48\x8d\x05\x01\x00\x00\x00\xc3") }
     if get(state,4)==1 { emitBytes(__io("assets")) } else { emitBytes(q(0)) }
     }
-    if withWeb and os>=3 { set(labels,objBase+size(symbols),align(4096+here(),16384)-4096) }
+    if (withWeb or withAuth) and os>=3 { set(labels,objBase+size(symbols),align(4096+here(),16384)-4096) }
     return finish()
 }
 

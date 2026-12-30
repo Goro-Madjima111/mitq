@@ -20,6 +20,8 @@ const secret=randomBytes(32).toString('hex');
 const env={...process.env,MITQ_HOME:join(dir,'modules'),HOME:dir,USERPROFILE:dir,APPDATA:dir,LOCALAPPDATA:dir,
   XDG_DATA_HOME:dir,XDG_CONFIG_HOME:dir,MITQ_DOMAIN:'api.example.org'};
 delete env.MITQ_API_TOKEN;
+delete env.MITQ_JWT_SECRET;
+delete env.MITQ_ADMIN_PASSWORD;
 const options={cwd:dir,windowsHide:true,env};
 const children=[];
 const config=name=>['--config',join(folder,name),'--adapter','caddyfile'];
@@ -50,7 +52,7 @@ async function waitFor(child,check){
   throw Error('Server startup failed: '+child.log.replaceAll(secret,'[redacted]'));
 }
 let ca;
-const auth={Authorization:'Bearer '+secret};
+const auth={};
 function send(path,headers=auth,body,servername='localhost'){
   return new Promise((ok,no)=>{
     const req=request({host:'127.0.0.1',port:env.MITQ_TLS_PORT,servername,ca,agent:false,
@@ -80,10 +82,11 @@ try {
   a.close();b.close();
   if(!process.argv[4]){
     run(compiler,['install','http']);
+    run(compiler,['install','auth']);
     run(compiler,['build',join(folder,'main.mtq'),'-o',app]);
   }
   run(caddy,['validate',...config('Caddyfile')]);
-  const api=launch(app,[],{MITQ_API_TOKEN:secret});
+  const api=launch(app,[],{MITQ_JWT_SECRET:secret});
   await waitFor(api,()=>api.log.includes(':'+env.MITQ_PORT+'/tasks'));
   const proxy=launch(caddy,['run',...config('Caddyfile.local')]);
   await waitFor(proxy,()=>proxy.log.includes('certificate obtained successfully'));
@@ -95,16 +98,25 @@ try {
   assert.equal(denied.status,401);
   assert.match(denied.headers['www-authenticate'],/^Bearer/);
   assert.equal((await send('/health',{Authorization:'Bearer bad'})).status,401);
+  const password='TestEnglish!'+randomBytes(16).toString('hex');
+  const credentials=JSON.stringify({login:'alice',password});
+  assert.equal((await send('/auth/register',{},credentials)).status,201);
+  const login=await send('/auth/login',{},credentials);
+  assert.equal(login.status,200);
+  const jwt=JSON.parse(login.text).access_token;
+  auth.Authorization='Bearer '+jwt;
   assert.equal((await send('/health')).status,200);
   const task=JSON.stringify({title:'MITQ • HTTPS'});
   assert.equal((await send('/tasks',{...auth,Origin:'https://example.org'},task)).status,403);
   const created=await send('/tasks',{...auth,Origin:'https://localhost:'+env.MITQ_TLS_PORT},task);
   assert.equal(created.status,201,created.text);
-  assert.deepEqual(JSON.parse((await send('/tasks')).text),[{id:1,title:'MITQ • HTTPS',done:false}]);
+  assert.deepEqual(JSON.parse((await send('/tasks')).text),[{id:1,title:'MITQ • HTTPS',done:false,owner:'alice'}]);
   assert.equal((await send('/tasks',{...auth,Expect:'100-continue'},'x'.repeat(65537))).status,413);
   await assert.rejects(send('/health',auth,undefined,'wrong.invalid'));
-  assert.ok(!api.log.includes(secret)&&!proxy.log.includes(secret));
-  console.log('Verified Caddy TLS, CA and hostname, bearer, origin, body limit, read/write');
+  assert.equal((await send('/auth/logout',auth,'{}')).status,204);
+  assert.equal((await send('/tasks')).status,401);
+  for(const sensitive of [secret,password,jwt])assert.ok(!api.log.includes(sensitive)&&!proxy.log.includes(sensitive));
+  console.log('Verified Caddy TLS, CA and hostname, registration, JWT, logout, origin, body limit, read/write');
 } finally {
   for(const child of children.reverse()){
     if(child.pid && child.exitCode===null && !child.signalCode){

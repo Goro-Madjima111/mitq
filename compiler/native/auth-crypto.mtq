@@ -1,0 +1,91 @@
+// All password derivation, HMAC and entropy come from platform providers.
+// +720 initialized, +728..759 JWT key, +760 provider, +768 HMAC algorithm,
+// +776 clock, +784 FILETIME, +792..808 cached native entry points.
+fn cryptoSymbol(handle,name) {
+    address=cryptoCall(load(authLoader()+8),handle,name+16,0,0,0,0,0,0,0)
+    if address==0 { fail(join2("Missing crypto symbol: ",name)) }
+    return address
+}
+fn cryptoInit() {
+    if platform()==1 {
+        dll=library("bcrypt.dll")
+        store(base()+760,dll)
+        if api(proc(dll,"BCryptOpenAlgorithmProvider"),base()+768,winString("SHA256"),0,8)!=0 { fail("CNG HMAC initialization failed") }
+        store(base()+776,proc(library("kernel32.dll"),"GetSystemTimeAsFileTime"))
+        store(base()+792,proc(dll,"BCryptDeriveKeyPBKDF2"))
+        store(base()+800,proc(dll,"BCryptHash"))
+        store(base()+808,proc(dll,"BCryptGenRandom"))
+        return 0
+    }
+    if load(authLoader())==0 { fail("auth requires the system dynamic loader") }
+    path="libcrypto.so.3"
+    if archId()>=3 { path="/usr/lib/libSystem.B.dylib" }
+    dll=cryptoCall(load(authLoader()),path+16,2,0,0,0,0,0,0,0)
+    if dll==0 { fail(join2("auth requires ",path)) }
+    store(base()+760,dll)
+    store(base()+776,cryptoSymbol(dll,"time"))
+    if archId()>=3 {
+        store(base()+792,cryptoSymbol(dll,"CCKeyDerivationPBKDF"))
+        store(base()+800,cryptoSymbol(dll,"CCHmac"))
+    } else {
+        store(base()+792,cryptoSymbol(dll,"PKCS5_PBKDF2_HMAC"))
+        store(base()+800,cryptoSymbol(dll,"HMAC"))
+        digest=cryptoCall(cryptoSymbol(dll,"EVP_sha256"),0,0,0,0,0,0,0,0,0)
+        if digest==0 { fail("OpenSSL SHA256 unavailable") }
+        store(base()+768,digest)
+    }
+}
+fn authTime() {
+    clock=load(base()+776)
+    if platform()==1 {
+        api(clock,base()+784,0,0,0)
+        seconds=load(base()+784)/10000000-116444736*100
+    } else { seconds=cryptoCall(clock,0,0,0,0,0,0,0,0,0) }
+    if seconds<1 { fail("System clock unavailable") }
+    return seconds
+}
+fn randomBytes16() {
+    bytes=text(16)
+    if platform()==1 {
+        if api(load(base()+808),0,bytes+16,16,2)!=0 { fail("Random source failed") }
+    } else {
+        fd=sys(2,"/dev/urandom"+16,0,0,0,0,0)
+        if fd<0 or readSome(fd,bytes+16,16)!=16 { fail("Random source failed") }
+        sys(3,fd,0,0,0,0,0)
+    }
+    return bytes
+}
+fn derivePassword(password,salt) {
+    n=expect(password,3)
+    if expect(salt,3)!=16 { fail("Invalid salt length") }
+    result=text(32)
+    derive=load(base()+792)
+    if platform()==1 {
+        ok=winCall(derive,load(base()+768),password+16,n,salt+16,16,600000,result+16,32,0,0,0,0)==0
+    } else {
+        if archId()>=3 {
+            // kCCPBKDF2 = 2, kCCPRFHmacAlgSHA256 = 3.
+            ok=cryptoCall(derive,2,password+16,n,salt+16,16,3,600000,result+16,32)==0
+        } else {
+            ok=cryptoCall(derive,password+16,n,salt+16,16,600000,load(base()+768),32,result+16,0)==1
+        }
+    }
+    if not ok { fail("Password derivation failed") }
+    return result
+}
+fn signHS256(message) {
+    n=expect(message,3)
+    result=text(32)
+    sign=load(base()+800)
+    if platform()==1 {
+        ok=winCall(sign,load(base()+768),base()+728,32,message+16,n,result+16,32,0,0,0,0,0)==0
+    } else {
+        if archId()>=3 {
+            // kCCHmacAlgSHA256 = 2.
+            cryptoCall(sign,2,base()+728,32,message+16,n,result+16,0,0,0)
+            ok=1
+        } else { ok=cryptoCall(sign,load(base()+768),base()+728,32,message+16,n,result+16,0,0)==result+16 }
+    }
+    if not ok { fail("HMAC failed") }
+    return result
+}

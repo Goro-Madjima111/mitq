@@ -10,6 +10,7 @@ fn httpId(name) {
     if same(name,"http.size") { return 19 }
     if same(name,"http.requireBearer") { return 20 }
     if same(name,"http.port") { return 21 }
+    if same(name,"http.bearer") { return 22 }
     return 0
 }
 fn serverPort(fallback) {
@@ -195,7 +196,7 @@ fn respond(code,body) {
     if size>1048576 { fail("HTTP response exceeds 1 MiB") }
     header=join2("HTTP/1.1 ",httpStatus(code))
     header=join2(header,"\r\nConnection: close\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n")
-    if code==401 and load(base()+640) { header=join2(header,"WWW-Authenticate: Bearer realm=\"MITQ\"\r\n") }
+    if code==401 { header=join2(header,"WWW-Authenticate: Bearer realm=\"MITQ\"\r\n") }
     if code==204 { body="" }
     else {
         header=join2(header,"Content-Type: application/json; charset=utf-8\r\nContent-Length: ")
@@ -203,6 +204,7 @@ fn respond(code,body) {
     }
     ok=sendBytes(fd,join2(header,"\r\n")) and sendBytes(fd,body)
     dropSocket(base()+560)
+    store(base()+712,0)
     return truth(ok)
 }
 fn httpFind(p,end,byteValue) {
@@ -226,6 +228,7 @@ fn headerIs(p,end,name) {
 fn readHeaders(start,end) {
     size=-1
     host=0
+    store(base()+712,0)
     seenAuth=0
     authorized=0
     port=httpDecimal(load(base()+608))
@@ -258,10 +261,17 @@ fn readHeaders(start,end) {
             if last>first and (load8(last-1)==32 or load8(last-1)==9) { last=last-1 }
             p=p+1
         }
-        if load(base()+640) and headerIs(start,colon,"authorization") {
+        if headerIs(start,colon,"authorization") {
             if seenAuth { return -400 }
             seenAuth=1
-            authorized=matchesBearer(first,last)
+            if load(base()+640) { authorized=matchesBearer(first,last) }
+            else {
+                if last-first>7 and last-first<=2055 and headerIs(first,first+7,"bearer ") {
+                    token=text(last-first-7)
+                    copy(token+16,first+7,last-first-7)
+                    store(base()+712,token)
+                }
+            }
         }
         if headerIs(start,colon,"host") {
             if host or not (headerIs(first,last,loopback) or headerIs(first,last,local) or headerIs(first,last,"localhost") or headerIs(first,last,"127.0.0.1")) { return -400 }
@@ -378,5 +388,9 @@ fn httpCall(id,args) {
     if id==19 and n==1 { return integer(expect(load(args+16),3)) }
     if id==20 and n==0 { return requireBearer() }
     if id==21 and n==1 { return serverPort(repeatCount(load(args+16))) }
+    if id==22 and n==0 {
+        if load(base()+560) and load(base()+712) { return load(base()+712) }
+        return ""
+    }
     fail("Invalid HTTP call")
 }
