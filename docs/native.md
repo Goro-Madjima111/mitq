@@ -45,6 +45,8 @@ print geometry.distanceSquared(3, 4)
 
 ## WebView
 
+Пример MITQ Desk в `examples/desk` показывает управление несколькими окнами внутри одного WebView. Установите пакет командой `mitq install webview` и запустите `mitq examples/desk/main.mtq` из корня проекта.
+
 - В Windows нужен Edge WebView2 Runtime. Оставьте DLL загрузчика и оба текстовых файла лицензирования рядом с компилятором. В готовое приложение они включаются автоматически.
 - В Linux нужны графический сеанс X11 или Wayland, системный загрузчик glibc, GTK 3 и WebKitGTK 4.1 либо 4.0. Для Ubuntu 24.04 выполните `sudo apt install libwebkit2gtk-4.1-0`. GTK и WebKitGTK загружаются при первом открытии окна. GJS и привязки GObject Introspection не требуются. Консольные приложения работают и без графических библиотек.
 - В macOS используется WKWebView через системный `/usr/bin/osascript` и JavaScript for Automation. Нужен графический сеанс. Версии для Mac экспериментальные. Подпись ad hoc рассчитана на локальный запуск и не заменяет Developer ID и нотариальное заверение.

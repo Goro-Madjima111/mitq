@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self' file:; style-src 'self' 'unsafe-inline' file:; img-src 'self' file: data:; connect-src 'none'; object-src 'none'; base-uri 'none'">
+<title>MITQ Desk</title>
+<link rel="stylesheet" href="style.css">
+<script defer src="icons.js"></script>
+<script defer src="desk.js"></script>
+</head>
+<body>
+<div id="sky"></div>
+<main id="work">
+  <button id="bigclock" aria-label="Открыть календарь"><canvas width="26" height="7"></canvas><span></span></button>
+  <nav id="shortcuts" aria-label="Ярлыки"></nav>
+  <div id="windows"></div>
+  <div id="notice" role="status" hidden></div>
+  <aside id="menu" class="panel" hidden>
+    <div class="brand">MITQ Desk</div>
+    <nav id="allapps" aria-label="Все приложения"></nav>
+    <button id="power">Закрыть MITQ Desk</button>
+  </aside>
+  <aside id="cal" class="panel" hidden>
+    <div class="spread"><button data-shift="-1" aria-label="Предыдущий месяц"></button><strong></strong><button data-shift="1" aria-label="Следующий месяц"></button></div>
+    <div id="days"></div><button id="today" class="key">Сегодня</button>
+  </aside>
+</main>
+<footer>
+  <button class="key" id="start" aria-expanded="false">Пуск</button>
+  <div id="running"></div>
+  <div class="tray">
+    <span id="saveStatus" hidden>Без сохранения</span>
+    <button id="sound" aria-label="Звук"></button>
+    <button id="clock"></button>
+    <button id="hideall" title="Показать рабочий стол" aria-label="Показать рабочий стол"></button>
+  </div>
+</footer>
+<div id="boot">Запуск MITQ Desk…</div>
+
+<template id="tasks">
+  <div class="taskhead">
+    <div><h1>Мой день</h1><span class="progress"></span></div>
+    <div class="plant"></div>
+  </div>
+  <div class="meter"><div></div></div>
+  <div class="todo"></div>
+  <form><input name="label" maxlength="100" placeholder="Новая задача…" aria-label="Новая задача" required autocomplete="off"><button class="key" title="Добавить задачу" aria-label="Добавить задачу"></button></form>
+</template>
+<template id="notes">
+  <div class="noteactions">
+    <select aria-label="Выбрать заметку"></select>
+    <button class="key add">Новая</button><button class="key remove" aria-label="Удалить заметку" title="Удалить заметку"></button>
+  </div>
+  <div class="paper">
+    <input class="noteTitle" maxlength="64" placeholder="Заголовок" aria-label="Заголовок">
+    <textarea maxlength="3800" placeholder="Начните писать…" aria-label="Текст заметки"></textarea>
+  </div>
+  <div class="spread small"><span class="save"></span><span class="count"></span></div>
+</template>
+<template id="calc">
+  <div class="lcd"><small></small><output>0</output></div>
+  <div class="numpad"></div>
+</template>
+<template id="focus">
+  <div class="tabs"><button>Фокус</button><button>Отдых</button><button>Перерыв</button></div>
+  <div class="timerface"><div><output>25:00</output><small>Фокус</small></div></div>
+  <div class="controls"><button class="key go">Старт</button><button class="key reset" title="Сбросить" aria-label="Сбросить"></button></div>
+</template>
+<template id="paint">
+  <div class="painttools">
+    <button class="key pen" aria-label="Карандаш" title="Карандаш"></button>
+    <button class="key eraser" aria-label="Ластик" title="Ластик"></button>
+    <button class="key undo" aria-label="Отменить" title="Отменить"></button>
+    <button class="key redo" aria-label="Повторить" title="Повторить"></button>
+    <button class="key clear">Очистить</button>
+  </div>
+  <div class="sheet"><canvas width="32" height="20" aria-label="Пиксельный холст"></canvas></div>
+  <div class="palette"></div>
+  <div class="spread small"><span>32 × 20 пикселей</span><span class="paintStatus"></span></div>
+</template>
+<template id="settings">
+  <h2>Обои</h2>
+  <div class="themes"></div>
+  <label><input type="checkbox" name="showClock">Часы на рабочем столе</label>
+  <label><input type="checkbox" name="sound">Звук уведомлений</label>
+  <div class="about"><div><strong>MITQ Desk 1.0</strong><div class="small">MITQ Native · WebView</div></div></div>
+</template>
+</body>
+</html>

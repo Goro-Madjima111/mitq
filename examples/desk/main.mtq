@@ -1,0 +1,150 @@
+import webview
+
+// MITQ Desk. The browser draws the windows and supplies pointer and clock events.
+// The view stores the state returned by these callbacks.
+fn desktop() {
+    apps = [
+        ["tasks", "Задачи", "#c6b5ff", 358, 380],
+        ["notes", "Заметки", "#ffda89", 485, 394],
+        ["calc", "Калькулятор", "#aaccff", 314, 420],
+        ["focus", "Фокус", "#ffaba7", 354, 365],
+        ["paint", "Рисование", "#98dfca", 544, 456],
+        ["settings", "Настройки", "#d2c0fc", 396, 362]
+    ]
+    tasks = [["Запустить MITQ Desk", true], ["Записать идею", false], ["Нарисовать пиксель-арт", false]]
+    notes = [["Привет, мир!", "Это мой рабочий стол на MITQ.\n\nЗдесь можно записать мысль, план или несколько строк кода."]]
+    return [apps, tasks, notes, [25, 5, 15], ["Закат", "Сумерки", "Рассвет"]]
+}
+
+// Back to front. Mode 1 is normal, 2 is maximized, negative means hidden.
+fn windows(stack, id, action) {
+    out = []
+    mode = 0
+    front = ""
+    i = 0
+    repeat len(stack) {
+        row = stack[i]
+        if row[1] > 0 { front = row[0] }
+        if row[0] == id { mode = row[1] }
+        else { out = append(out, row) }
+        i = i + 1
+    }
+    if action == "desktop" {
+        i = 0
+        repeat len(stack) {
+            if front == "" or stack[i][1] > 0 { stack[i][1] = -stack[i][1] }
+            i = i + 1
+        }
+        return stack
+    }
+    if action == "close" { return out }
+    if mode == 0 { mode = 1 }
+    if mode < 0 { mode = -mode }
+    if action == "maximize" { mode = 3 - mode }
+    if action == "minimize" or (action == "toggle" and front == id) {
+        // Minimizing must leave the next visible window on top.
+        return append(out, [id, -mode])
+    }
+    return append(out, [id, mode])
+}
+
+fn removeAt(rows, index) {
+    out = []
+    i = 0
+    repeat len(rows) {
+        if i != index { out = append(out, rows[i]) }
+        i = i + 1
+    }
+    return out
+}
+fn tasks(rows, action, index, label) {
+    if action == "add" and label != "" and len(rows) < 80 {
+        rows = append(rows, [label, false])
+    }
+    if index >= 0 and index < len(rows) {
+        if action == "toggle" { rows[index][1] = not rows[index][1] }
+        if action == "delete" { rows = removeAt(rows, index) }
+        if action == "edit" and label != "" { rows[index][0] = label }
+    }
+    done = 0
+    i = 0
+    repeat len(rows) {
+        if rows[i][1] { done = done + 1 }
+        i = i + 1
+    }
+    progress = 0
+    if i > 0 { progress = 100 * done / i }
+    if progress == 100 and action == "toggle" { webview.emit("finished", "Все задачи выполнены!") }
+    return [rows, done, progress]
+}
+
+fn notebook(pages, action, index, title, body) {
+    if index >= 0 and index < len(pages) {
+        if action == "save" { pages[index] = [title, body] }
+        if action == "delete" { pages = removeAt(pages, index) }
+    }
+    if action == "new" and len(pages) < 8 {
+        index = len(pages)
+        pages = append(pages, ["", ""])
+    }
+    if len(pages) == 0 { pages = [["", ""]] }
+    if index >= len(pages) { index = len(pages) - 1 }
+    return [pages, index]
+}
+
+fn calculate(left, op, right) {
+    if op == "+" { return [true, left + right] }
+    if op == "−" { return [true, left - right] }
+    if op == "×" { return [true, left * right] }
+    if op == "÷" {
+        if right == 0 { return [false, "Деление на ноль"] }
+        return [true, left / right]
+    }
+    if op == "%" { return [true, right / 100] }
+    if op == "±" { return [true, -right] }
+    return [false, "Нет операции"]
+}
+
+// Keep an absolute deadline so minimizing the app cannot slow the timer.
+fn timer(state, action, now, duration) {
+    remaining = state[0]
+    endAt = state[1]
+    if action == "reset" { return [duration, 0] }
+    if endAt > 0 {
+        remaining = endAt - now
+        if remaining <= 0 {
+            webview.emit("finished", "Время вышло!")
+            return [0, 0]
+        }
+        if action == "toggle" { endAt = 0 }
+    } else {
+        if action == "toggle" {
+            if remaining <= 0 { remaining = duration }
+            endAt = now + remaining
+        }
+    }
+    return [remaining, endAt]
+}
+
+fn calendar(first, count) {
+    // Monday is column zero.
+    offset = first - 1
+    if offset < 0 { offset = 6 }
+    days = []
+    i = 1 - offset
+    repeat 42 {
+        if i < 1 or i > count { days = append(days, 0) }
+        else { days = append(days, i) }
+        i = i + 1
+    }
+    return days
+}
+
+webview.bind("desktop", desktop)
+webview.bind("windows", windows)
+webview.bind("tasks", tasks)
+webview.bind("notebook", notebook)
+webview.bind("calculate", calculate)
+webview.bind("timer", timer)
+webview.bind("calendar", calendar)
+webview.file("MITQ Desk", "index.html", 1220, 760)

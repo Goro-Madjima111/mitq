@@ -45,7 +45,10 @@ mitq install webview
 mitq examples/estimate/main.mtq
 mitq list
 mitq examples/desktop/main.mtq
+mitq examples/desk/main.mtq
 ```
+
+[MITQ Desk](examples/desk/README.md) — [мини-рабочий стол](docs/desk.png) с окнами, меню «Пуск», задачами, заметками, калькулятором, таймером и пиксельным редактором. Для сборки в один EXE без консольного окна запустите `.\examples\desk\build.ps1` из корня проекта на Windows.
 
 [Таймер MITQ Focus](examples/desktop/main.mtq) открывается в отдельном окне. На Windows оставьте WebView2Loader.dll рядом с mitq.exe. Нужен Edge WebView2 Runtime. На macOS используется WKWebView, на Linux — GTK 3 и WebKitGTK. [Установка, API, системные требования и собственные пакеты](docs/packages.md).
 
