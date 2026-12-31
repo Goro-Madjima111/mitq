@@ -136,6 +136,54 @@ fn repeatCount(v) {
     if n<0 or not fpEq(asFloat(n),load(v+8)) { fail("Для repeat нужно целое неотрицательное число") }
     return n
 }
+// Both backends use the same iterator. Keeping all five fields boxed
+// lets the normal array tracer retain the snapshot and the current item.
+fn rangeInteger(v) {
+    if load(v)!=1 { fail("range ожидает целые числа") }
+    i=value(v)
+    limit=unit()*2-1
+    if i< -limit or i>limit or not fpEq(asFloat(i),load(v+8)) { fail("range ожидает целые числа от -9007199254740991 до 9007199254740991") }
+    return i
+}
+fn newIterator(source,mode) {
+    count=expect(source,4)
+    start=0
+    stop=count
+    step=1
+    if mode {
+        if count<1 or count>3 { fail("range ожидает от 1 до 3 аргументов") }
+        if count==1 { stop=rangeInteger(load(source+16)) }
+        else {
+            start=rangeInteger(load(source+16))
+            stop=rangeInteger(load(source+24))
+            if count==3 { step=rangeInteger(load(source+32)) }
+        }
+        if step==0 { fail("Шаг range не может быть нулевым") }
+        source=box(5,0)
+    }
+    it=array(5)
+    store(it+16,source)
+    store(it+24,integer(start))
+    store(it+32,integer(stop))
+    store(it+40,integer(step))
+    store(it+48,box(5,0))
+    return it
+}
+// A zero pointer indicates exhaustion, distinct from any boxed MITQ value.
+fn nextItem(it) {
+    if expect(it,4)!=5 { fail("Invalid iterator") }
+    source=load(it+16)
+    current=load(it+24)
+    i=value(current)
+    stop=value(load(it+32))
+    step=value(load(it+40))
+    if (step>0 and i>=stop) or (step<0 and i<=stop) { return 0 }
+    item=current
+    if load(source)==4 { item=indexAt(source,current) }
+    store(it+24,integer(i+step))
+    store(it+48,item)
+    return item
+}
 fn text(n) {
     s=heap(n+17)
     store(s,3)
@@ -897,6 +945,8 @@ fn vmHost(name,args,n,a,b) {
     if same(name,"binary") { return binary(b,arg(args,n,3),value(a),value(arg(args,n,4))) }
     if same(name,"index") { return indexAt(a,b) }
     if same(name,"count") { return integer(repeatCount(a)) }
+    if same(name,"iterator") { return newIterator(a,value(b)) }
+    if same(name,"advance") { return truth(nextItem(a)!=0) }
     if same(name,"numeric") { expect(a,1); return a }
     if same(name,"append") { return extend(a,b) }
     if same(name,"number") { if load(a)==1 { return a }; return parse(a) }

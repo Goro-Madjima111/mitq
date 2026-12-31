@@ -32,7 +32,11 @@
     },
     {
       "name": "keyword.control.mitq",
-      "match": "\\b(if|else|repeat|fn|return|import)\\b"
+      "match": "\\b(if|else|repeat|while|for|in|break|continue|fn|return|import)\\b"
+    },
+    {
+      "name": "support.function.mitq",
+      "match": "(?<=\\bin\\s)\\s*\\brange\\b(?=\\s*\\()"
     },
     {
       "name": "support.function.mitq",

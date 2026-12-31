@@ -290,7 +290,7 @@ fn generate() {
         op=row[0]
         n=row[1]
         id=row[2]
-        if not raw and (op==14 or op==6) {
+        if not raw and (op==14 or op==6 or (op=="jump" and n<pc)) {
             if (os==2 or os==4) { armCall(kernelId("collect"),0) } else { helper(kernelId("collect"),0) }
         }
         if op=="begin" {
@@ -299,7 +299,22 @@ fn generate() {
         }
         if op=="end" { locals=false }
         if (os==2 or os==4) { armRow(row,locals,raw) } else {
-        if op=="jump" { rel("\xe9",n) }
+        if op=="jump" {
+            if id==1 { emitBytes("\x58") }
+            rel("\xe9",n)
+        }
+        if op==27 {
+            pushInt(n)
+            helper(kernelId("newIterator"),2)
+            emitBytes("\x50")
+        }
+        if op==28 {
+            // Peek at the iterator. Only a successful advance pushes a value.
+            helper(kernelId("nextItem"),0)
+            emitBytes("\x48\x85\xc0")
+            rel("\x0f\x84",n)
+            emitBytes("\x50")
+        }
         if op==0 {
             v=get(values,n)
             if raw and __io("type",v)!=3 {

@@ -177,7 +177,7 @@ fn scan(s) {
                     if letter(c) {
                         i=endName(s,i+1)
                         text=cut(s,start,i)
-                        if text!="and" and text!="or" and text!="not" { kind=4 }
+                        if text!="and" and text!="or" and text!="not" and text!="while" and text!="for" and text!="in" and text!="break" and text!="continue" { kind=4 }
                     } else {
                         i=i+1
                         text=chr(c)
@@ -207,6 +207,8 @@ ir=vec()
 literals=vec()
 values=vec()
 running=__io("run")
+activeLoop=vec()
+put(activeLoop,false)
 fn token() { return get(get(state,0),get(state,1)) }
 fn peek() { return token()[0] }
 fn lineNo() { return token()[3] }
@@ -485,6 +487,45 @@ fn statement(at) {
         emit(3,len(chain)-1,id,at)
     }
 }
+// Loop exits target the cleanup of the nearest loop. Continues always
+// pass through its back edge, including repeat's decrement and the GC poll.
+fn patchAll(jumps) {
+    i=0
+    repeat size(jumps) { patch(get(jumps,i)); i=i+1 }
+}
+fn loopBody(depth,at,kind,head,test) {
+    parent=get(activeLoop,0)
+    exits=vec()
+    skips=vec()
+    set(activeLoop,0,[kind,exits,skips])
+    program(depth+1)
+    set(activeLoop,0,parent)
+    patchAll(skips)
+    if kind=="repeat" { emit(14,head,0,at) }
+    else { emit("jump",head,0,at) }
+    patch(test)
+    patchAll(exits)
+    if kind=="for" { emit(8,0,0,at) }
+}
+fn forLoop(depth,at) {
+    id=variable(identifier())
+    need("in")
+    mode=0
+    // range is contextual: existing user functions named range still work
+    // in regular expressions. Bounds are evaluated once, left to right.
+    if peek()=="range" and get(get(state,0),get(state,1)+1)[0]=="(" {
+        advance()
+        advance()
+        n=arguments(")",0)
+        if n<1 or n>3 { error(at,"range ожидает от 1 до 3 аргументов") }
+        emit(4,n,0,at)
+        mode=1
+    } else { expression(1,0) }
+    emit(27,mode,0,at)
+    test=emit(28,0,0,at)
+    emit(3,0,id,at)
+    loopBody(depth,at,"for",test,test)
+}
 fn command(depth) {
     at=lineNo()
     if get(state,2)!="" and depth==0 and peek()!="fn" { error(at,"В библиотеке разрешены только объявления fn") }
@@ -513,12 +554,32 @@ fn command(depth) {
             if not take(",") { emit(11,n,0,at); return }
         }
     }
+    if peek()=="break" or peek()=="continue" {
+        action=peek()
+        advance()
+        loop=get(activeLoop,0)
+        if loop==false { error(at,action+" вне цикла") }
+        if action=="break" {
+            // A repeat counter lives on the native stack or in the VM's
+            // loop vector. A break bypasses its normal decrement and pop.
+            drop=0
+            if loop[0]=="repeat" { drop=1 }
+            put(loop[1],emit("jump",0,drop,at))
+        } else { put(loop[2],emit("jump",0,0,at)) }
+        return
+    }
+    if take("while") {
+        head=size(ir)
+        expression(1,0)
+        test=emit(12,0,0,at)
+        loopBody(depth,at,"while",head,test)
+        return
+    }
+    if take("for") { forLoop(depth,at); return }
     if take("repeat") {
         expression(1,0)
         test=emit(13,0,0,at)
-        program(depth+1)
-        emit(14,test+1,0,at)
-        patch(test)
+        loopBody(depth,at,"repeat",test+1,test)
         return
     }
     if take("if") {
@@ -687,7 +748,17 @@ fn executeBody(pc,locals,depth) {
             }
             __io("write","\n")
         }
-        if op=="jump" { pc=n }
+        if op=="jump" { level=level-row[2]; pc=n }
+        if op==27 {
+            set(stack,sp-1,__io("iterator",get(stack,sp-1),n))
+        }
+        if op==28 {
+            it=get(stack,sp-1)
+            if __io("advance",it,at) {
+                __io("slot",stack,sp,it[4])
+                sp=sp+1
+            } else { pc=n }
+        }
         if op==12 {
             sp=sp-1
             flag=get(stack,sp)
@@ -1007,6 +1078,54 @@ put(kernel,"fn repeatCount(v) {\n")
 put(kernel,"    n=value(v)\n")
 put(kernel,"    if n<0 or not fpEq(asFloat(n),load(v+8)) { fail(\"Для repeat нужно целое неотрицательное число\") }\n")
 put(kernel,"    return n\n")
+put(kernel,"}\n")
+put(kernel,"// Both backends use the same iterator. Keeping all five fields boxed\n")
+put(kernel,"// lets the normal array tracer retain the snapshot and the current item.\n")
+put(kernel,"fn rangeInteger(v) {\n")
+put(kernel,"    if load(v)!=1 { fail(\"range ожидает целые числа\") }\n")
+put(kernel,"    i=value(v)\n")
+put(kernel,"    limit=unit()*2-1\n")
+put(kernel,"    if i< -limit or i>limit or not fpEq(asFloat(i),load(v+8)) { fail(\"range ожидает целые числа от -9007199254740991 до 9007199254740991\") }\n")
+put(kernel,"    return i\n")
+put(kernel,"}\n")
+put(kernel,"fn newIterator(source,mode) {\n")
+put(kernel,"    count=expect(source,4)\n")
+put(kernel,"    start=0\n")
+put(kernel,"    stop=count\n")
+put(kernel,"    step=1\n")
+put(kernel,"    if mode {\n")
+put(kernel,"        if count<1 or count>3 { fail(\"range ожидает от 1 до 3 аргументов\") }\n")
+put(kernel,"        if count==1 { stop=rangeInteger(load(source+16)) }\n")
+put(kernel,"        else {\n")
+put(kernel,"            start=rangeInteger(load(source+16))\n")
+put(kernel,"            stop=rangeInteger(load(source+24))\n")
+put(kernel,"            if count==3 { step=rangeInteger(load(source+32)) }\n")
+put(kernel,"        }\n")
+put(kernel,"        if step==0 { fail(\"Шаг range не может быть нулевым\") }\n")
+put(kernel,"        source=box(5,0)\n")
+put(kernel,"    }\n")
+put(kernel,"    it=array(5)\n")
+put(kernel,"    store(it+16,source)\n")
+put(kernel,"    store(it+24,integer(start))\n")
+put(kernel,"    store(it+32,integer(stop))\n")
+put(kernel,"    store(it+40,integer(step))\n")
+put(kernel,"    store(it+48,box(5,0))\n")
+put(kernel,"    return it\n")
+put(kernel,"}\n")
+put(kernel,"// A zero pointer indicates exhaustion, distinct from any boxed MITQ value.\n")
+put(kernel,"fn nextItem(it) {\n")
+put(kernel,"    if expect(it,4)!=5 { fail(\"Invalid iterator\") }\n")
+put(kernel,"    source=load(it+16)\n")
+put(kernel,"    current=load(it+24)\n")
+put(kernel,"    i=value(current)\n")
+put(kernel,"    stop=value(load(it+32))\n")
+put(kernel,"    step=value(load(it+40))\n")
+put(kernel,"    if (step>0 and i>=stop) or (step<0 and i<=stop) { return 0 }\n")
+put(kernel,"    item=current\n")
+put(kernel,"    if load(source)==4 { item=indexAt(source,current) }\n")
+put(kernel,"    store(it+24,integer(i+step))\n")
+put(kernel,"    store(it+48,item)\n")
+put(kernel,"    return item\n")
 put(kernel,"}\n")
 put(kernel,"fn text(n) {\n")
 put(kernel,"    s=heap(n+17)\n")
@@ -4739,6 +4858,8 @@ put(kernel,"    }\n")
 put(kernel,"    if same(name,\"binary\") { return binary(b,arg(args,n,3),value(a),value(arg(args,n,4))) }\n")
 put(kernel,"    if same(name,\"index\") { return indexAt(a,b) }\n")
 put(kernel,"    if same(name,\"count\") { return integer(repeatCount(a)) }\n")
+put(kernel,"    if same(name,\"iterator\") { return newIterator(a,value(b)) }\n")
+put(kernel,"    if same(name,\"advance\") { return truth(nextItem(a)!=0) }\n")
 put(kernel,"    if same(name,\"numeric\") { expect(a,1); return a }\n")
 put(kernel,"    if same(name,\"append\") { return extend(a,b) }\n")
 put(kernel,"    if same(name,\"number\") { if load(a)==1 { return a }; return parse(a) }\n")
@@ -5046,7 +5167,18 @@ fn armRow(row,locals,raw) {
     op=row[0]
     n=row[1]
     id=row[2]
-    if op=="jump" { armLink(0,n) }
+    if op=="jump" { armDrop(id); armLink(0,n) }
+    if op==27 {
+        armConst(n)
+        armCall(kernelId("newIterator"),2)
+        armPush()
+    }
+    if op==28 {
+        armCall(kernelId("nextItem"),0)
+        emitBytes(/* cbnz x0,#8 */ (word(0xb5000040p0)))
+        armLink(0,n)
+        armPush()
+    }
     if op==0 {
         v=get(values,n)
         if raw and __io("type",v)!=3 {
@@ -5704,7 +5836,7 @@ fn generate() {
         op=row[0]
         n=row[1]
         id=row[2]
-        if not raw and (op==14 or op==6) {
+        if not raw and (op==14 or op==6 or (op=="jump" and n<pc)) {
             if (os==2 or os==4) { armCall(kernelId("collect"),0) } else { helper(kernelId("collect"),0) }
         }
         if op=="begin" {
@@ -5713,7 +5845,22 @@ fn generate() {
         }
         if op=="end" { locals=false }
         if (os==2 or os==4) { armRow(row,locals,raw) } else {
-        if op=="jump" { rel("\xe9",n) }
+        if op=="jump" {
+            if id==1 { emitBytes("\x58") }
+            rel("\xe9",n)
+        }
+        if op==27 {
+            pushInt(n)
+            helper(kernelId("newIterator"),2)
+            emitBytes("\x50")
+        }
+        if op==28 {
+            // Peek at the iterator. Only a successful advance pushes a value.
+            helper(kernelId("nextItem"),0)
+            emitBytes("\x48\x85\xc0")
+            rel("\x0f\x84",n)
+            emitBytes("\x50")
+        }
         if op==0 {
             v=get(values,n)
             if raw and __io("type",v)!=3 {

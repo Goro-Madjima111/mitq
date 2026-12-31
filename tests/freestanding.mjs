@@ -81,6 +81,12 @@ try{
   writeFileSync(join(dir,'maths.mtq'),'fn twice(n){return n+n+1}');
   compare('local','import maths print maths.twice(20)',[['','41\n']]);
   compare('recursive','fn f(x){if x<=1{return 1} return x*f(x-1)} print f(num(input()))',[['6','720\n'],['2','2\n']]);
+  writeFileSync(join(dir,'loops.mtq'),'fn total(n){s=0 for i in range(n){if i==1 {continue} s=s+i} return s}');
+  compare('loop-module','import loops print loops.total(num(input()))',[['5','9\n'],['0','0\n']]);
+  compare('loop-gc',
+    'n=num(input()) for item in ["first"+"!", "last"+"!"] {i=0 while i<n {repeat 2 {break} for k in range(2){break} tmp=[i,[i+1]] i=i+1 continue} print item,i==n}',
+    [['1000','first! true\nlast! true\n']]);
+  assert.equal(run(join(dir,'loop-gc'+ext),[],'150000'),'first! true\nlast! true\n');
   compare('callback','fn inc(x){return x+1} fn dec(x){return x-1} a=[inc,dec] print a[num(input())](10)',[['0','11\n'],['1','9\n']]);
   compare('long','print input()',[['յ'.repeat(50000)+'\r\n','յ'.repeat(50000)+'\n']]);
   console.log('Dynamic arrays, imports, recursion, runtime function selection, UTF-8 and exclusive output passed');

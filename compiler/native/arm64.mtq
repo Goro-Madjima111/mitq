@@ -148,7 +148,18 @@ fn armRow(row,locals,raw) {
     op=row[0]
     n=row[1]
     id=row[2]
-    if op=="jump" { armLink(0,n) }
+    if op=="jump" { armDrop(id); armLink(0,n) }
+    if op==27 {
+        armConst(n)
+        armCall(kernelId("newIterator"),2)
+        armPush()
+    }
+    if op==28 {
+        armCall(kernelId("nextItem"),0)
+        emitBytes(/* cbnz x0,#8 */ (word(0xb5000040p0)))
+        armLink(0,n)
+        armPush()
+    }
     if op==0 {
         v=get(values,n)
         if raw and __io("type",v)!=3 {

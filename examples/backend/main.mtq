@@ -39,19 +39,14 @@ fn migrate(conn) {
     if len(old) == 3 { users = old[2] }
     if nextId < 1 or len(tasks) > 200 or len(users) > 201 { return false }
     if not db.exec(conn, "INSERT INTO mitq_meta VALUES (1,1,$1)", [nextId]) { return false }
-    i = 0
     hasAdmin = false
-    repeat len(users) {
-        user = users[i]
+    for user in users {
         if len(user) != 4 or not auth.validLogin(user[0]) or http.size(user[1]) != 118 { return false }
         if user[3] < 1 or user[3] > 2147483647 { return false }
         if user[0] == "admin" { hasAdmin = true }
         if not addUser(conn, user[0], user[1], user[2], user[3]) { return false }
-        i = i + 1
     }
-    i = 0
-    repeat len(tasks) {
-        task = tasks[i]
+    for task in tasks {
         if (len(old) == 2 and len(task) != 3) or (len(old) == 3 and len(task) != 4) or task[0] < 1 or task[0] >= nextId { return false }
         if http.size(task[1]) == 0 or http.size(task[1]) > 512 { return false }
         owner = "admin"
@@ -63,7 +58,6 @@ fn migrate(conn) {
             hasAdmin = true
         }
         if not saveTask(conn, task[0], task[1], task[2], owner) { return false }
-        i = i + 1
     }
     return true
 }
@@ -137,11 +131,9 @@ fn publicUsers(conn) {
     rows = db.query(conn, "SELECT login,role FROM mitq_users WHERE password_hash IS NOT NULL ORDER BY signup_order")
     if rows == false { return failure() }
     out = "["
-    i = 0
-    repeat len(rows) {
-        if i > 0 { out = out + "," }
-        out = out + profile(rows[i][0], rows[i][1])
-        i = i + 1
+    for user in rows {
+        if out != "[" { out = out + "," }
+        out = out + profile(user[0], user[1])
     }
     return [200, out + "]"]
 }
@@ -170,12 +162,9 @@ fn listTasks(conn, user) {
     rows = db.query(conn, sql, user)
     if rows == false { return failure() }
     result = "["
-    i = 0
-    repeat len(rows) {
-        task = rows[i]
-        if i > 0 { result = result + "," }
+    for task in rows {
+        if result != "[" { result = result + "," }
         result = result + taskJson(num(task[0]), task[1], task[2] == "1", task[3])
-        i = i + 1
     }
     return [200, result + "]"]
 }
@@ -285,7 +274,7 @@ fn serve() {
     print "MITQ Tasks API  http://127.0.0.1:" + http.json(port) + "/tasks"
     attempts = []
     resetAt = auth.now() + 60
-    repeat 2147483647 {
+    while true {
         request = http.accept()
         path = request[1]
         if path == "/auth/register" or path == "/auth/login" {
@@ -297,10 +286,8 @@ fn serve() {
             login = http.field(request[3], "login", "")
             if not auth.validLogin(login) { login = "" }
             count = 0
-            i = 0
-            repeat len(attempts) {
-                if attempts[i] == login { count = count + 1 }
-                i = i + 1
+            for attempt in attempts {
+                if attempt == login { count = count + 1 }
             }
             if request[0] != "POST" {
                 result = reject(405, "Use POST")
@@ -318,8 +305,6 @@ fn serve() {
         request = []
         result = []
     }
-    http.close()
-    return db.close(conn)
 }
 
 serve()

@@ -177,7 +177,7 @@ fn scan(s) {
                     if letter(c) {
                         i=endName(s,i+1)
                         text=cut(s,start,i)
-                        if text!="and" and text!="or" and text!="not" { kind=4 }
+                        if text!="and" and text!="or" and text!="not" and text!="while" and text!="for" and text!="in" and text!="break" and text!="continue" { kind=4 }
                     } else {
                         i=i+1
                         text=chr(c)
@@ -207,6 +207,8 @@ ir=vec()
 literals=vec()
 values=vec()
 running=__io("run")
+activeLoop=vec()
+put(activeLoop,false)
 fn token() { return get(get(state,0),get(state,1)) }
 fn peek() { return token()[0] }
 fn lineNo() { return token()[3] }
@@ -485,6 +487,45 @@ fn statement(at) {
         emit(3,len(chain)-1,id,at)
     }
 }
+// Loop exits target the cleanup of the nearest loop. Continues always
+// pass through its back edge, including repeat's decrement and the GC poll.
+fn patchAll(jumps) {
+    i=0
+    repeat size(jumps) { patch(get(jumps,i)); i=i+1 }
+}
+fn loopBody(depth,at,kind,head,test) {
+    parent=get(activeLoop,0)
+    exits=vec()
+    skips=vec()
+    set(activeLoop,0,[kind,exits,skips])
+    program(depth+1)
+    set(activeLoop,0,parent)
+    patchAll(skips)
+    if kind=="repeat" { emit(14,head,0,at) }
+    else { emit("jump",head,0,at) }
+    patch(test)
+    patchAll(exits)
+    if kind=="for" { emit(8,0,0,at) }
+}
+fn forLoop(depth,at) {
+    id=variable(identifier())
+    need("in")
+    mode=0
+    // range is contextual: existing user functions named range still work
+    // in regular expressions. Bounds are evaluated once, left to right.
+    if peek()=="range" and get(get(state,0),get(state,1)+1)[0]=="(" {
+        advance()
+        advance()
+        n=arguments(")",0)
+        if n<1 or n>3 { error(at,"range ожидает от 1 до 3 аргументов") }
+        emit(4,n,0,at)
+        mode=1
+    } else { expression(1,0) }
+    emit(27,mode,0,at)
+    test=emit(28,0,0,at)
+    emit(3,0,id,at)
+    loopBody(depth,at,"for",test,test)
+}
 fn command(depth) {
     at=lineNo()
     if get(state,2)!="" and depth==0 and peek()!="fn" { error(at,"В библиотеке разрешены только объявления fn") }
@@ -513,12 +554,32 @@ fn command(depth) {
             if not take(",") { emit(11,n,0,at); return }
         }
     }
+    if peek()=="break" or peek()=="continue" {
+        action=peek()
+        advance()
+        loop=get(activeLoop,0)
+        if loop==false { error(at,action+" вне цикла") }
+        if action=="break" {
+            // A repeat counter lives on the native stack or in the VM's
+            // loop vector. A break bypasses its normal decrement and pop.
+            drop=0
+            if loop[0]=="repeat" { drop=1 }
+            put(loop[1],emit("jump",0,drop,at))
+        } else { put(loop[2],emit("jump",0,0,at)) }
+        return
+    }
+    if take("while") {
+        head=size(ir)
+        expression(1,0)
+        test=emit(12,0,0,at)
+        loopBody(depth,at,"while",head,test)
+        return
+    }
+    if take("for") { forLoop(depth,at); return }
     if take("repeat") {
         expression(1,0)
         test=emit(13,0,0,at)
-        program(depth+1)
-        emit(14,test+1,0,at)
-        patch(test)
+        loopBody(depth,at,"repeat",test+1,test)
         return
     }
     if take("if") {
@@ -1756,7 +1817,17 @@ fn executeBody(pc,locals,depth) {
             }
             __io("write","\n")
         }
-        if op=="jump" { pc=n }
+        if op=="jump" { level=level-row[2]; pc=n }
+        if op==27 {
+            set(stack,sp-1,__io("iterator",get(stack,sp-1),n))
+        }
+        if op==28 {
+            it=get(stack,sp-1)
+            if __io("advance",it,at) {
+                __io("slot",stack,sp,it[4])
+                sp=sp+1
+            } else { pc=n }
+        }
         if op==12 {
             sp=sp-1
             flag=get(stack,sp)

@@ -83,6 +83,20 @@ mitq examples/desk/main.mtq
 [Смета проекта](examples/estimate/main.mtq) показывает, как [вызывать MITQ из JavaScript и получать события](docs/bridge.md). Изменения клиента `src/webview/client.js` подхватываются при пересборке Native.
 
 
+## Циклы
+
+В MITQ Native есть `repeat` для заданного числа повторений, `while` для проверки условия и `for … in` для обхода массивов и целочисленных диапазонов. Команды `break` и `continue` работают во всех трёх циклах.
+
+```mitq
+for score in [80, 105, 90, -1, 100] {
+    if score == -1 { break }
+    if score > 100 { continue }
+    print score
+}
+```
+
+Программа выведет 80 и 90. Запустите `mitq examples/loops.mtq`, чтобы посмотреть [полный пример](examples/loops.mtq) с подсчётом среднего, обратным отсчётом и циклом `while`. [Синтаксис и правила обхода](docs/guide.md#4-условия-и-циклы).
+
 ## Функции
 
 Запустите `mitq examples/functions.mtq`. [Пример](examples/functions.mtq) показывает, как объявить функцию, передать её как аргумент, вернуть из другой функции и вызвать из массива.

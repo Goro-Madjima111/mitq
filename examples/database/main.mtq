@@ -23,10 +23,8 @@ fn route(conn, request) {
             return http.respond(500, "{\"error\":\"Could not read notes\"}")
         }
         titles = []
-        i = 0
-        repeat len(rows) {
-            titles = append(titles, rows[i][0])
-            i = i + 1
+        for row in rows {
+            titles = append(titles, row[0])
         }
         return http.respond(200, http.json(titles))
     }
@@ -49,11 +47,9 @@ fn serve() {
     port = http.port(8080)
     http.listen(port)
     print "MITQ Notes http://127.0.0.1:" + http.json(port) + "/notes"
-    repeat 2147483647 {
+    while true {
         route(conn, http.accept())
     }
-    http.close()
-    return db.close(conn)
 }
 
 serve()

@@ -11,6 +11,43 @@
       "}"
     ]
   },
+  "While": {
+    "prefix": "while",
+    "body": [
+      "while ${1:condition} {",
+      "\t$0",
+      "}"
+    ],
+    "description": "Повторять, пока условие истинно"
+  },
+  "For each": {
+    "prefix": "for",
+    "body": [
+      "for ${1:item} in ${2:items} {",
+      "\t$0",
+      "}"
+    ],
+    "description": "Обойти элементы массива"
+  },
+  "For range": {
+    "prefix": "forrange",
+    "body": [
+      "for ${1:i} in range(${2:0}, ${3:10}, ${4:1}) {",
+      "\t$0",
+      "}"
+    ],
+    "description": "Обойти диапазон целых чисел без включения правой границы"
+  },
+  "Break": {
+    "prefix": "break",
+    "body": "break$0",
+    "description": "Завершить ближайший цикл"
+  },
+  "Continue": {
+    "prefix": "continue",
+    "body": "continue$0",
+    "description": "Перейти к следующей итерации ближайшего цикла"
+  },
   "Condition": {
     "prefix": "if",
     "body": [
@@ -104,15 +141,14 @@
       "",
       "http.requireBearer()",
       "http.listen(http.port(${1:8080}))",
-      "repeat 2147483647 {",
+      "while true {",
       "    request = http.accept()",
       "    if request[0] == \"GET\" and request[1] == \"${2:/health}\" {",
       "        http.respond(200, http.json(\"${3:ok}\"))",
       "    } else {",
       "        http.respond(404, http.json(\"Not found\"))",
       "    }",
-      "}",
-      "http.close()"
+      "}"
     ],
     "description": "HTTP API with Bearer authentication (set MITQ_API_TOKEN)"
   },
@@ -124,7 +160,7 @@
       "",
       "auth.init()",
       "http.listen(http.port(${1:8080}))",
-      "repeat 2147483647 {",
+      "while true {",
       "    request = http.accept()",
       "    claims = auth.claims(http.bearer())",
       "    if len(claims) == 3 {",
@@ -133,8 +169,7 @@
       "    } else {",
       "        http.respond(401, http.json(\"Sign in required\"))",
       "    }",
-      "}",
-      "http.close()"
+      "}"
     ],
     "description": "Check a signed MITQ JWT and show its subject (set MITQ_JWT_SECRET)"
   },

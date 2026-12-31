@@ -1,0 +1,22 @@
+// Stop collecting scores at -1. Skip invalid scores before that point.
+scores = [80, 105, 90, -1, 100]
+total = 0
+count = 0
+for score in scores {
+    if score == -1 { break }
+    if score < 0 or score > 100 { continue }
+    total = total + score
+    count = count + 1
+}
+
+if count > 0 { print "Average:", total / count }
+
+for i in range(3, 0, -1) {
+    print i
+}
+
+points = 1
+while points < 10 {
+    points = points * 2
+}
+print "Points:", points

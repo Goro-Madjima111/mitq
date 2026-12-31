@@ -161,7 +161,7 @@ import http
 
 http.requireBearer()
 http.listen(http.port(8081))
-repeat 2147483647 {
+while true {
     request = http.accept()
     if request[0] == "GET" and request[1] == "/hello" {
         http.respond(200, http.json("Привет из MITQ"))
@@ -169,7 +169,6 @@ repeat 2147483647 {
         http.respond(404, http.json("Not found"))
     }
 }
-http.close()
 ```
 
 | Вызов | Назначение |
