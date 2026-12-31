@@ -113,6 +113,50 @@
     "body": "${1:total} /= ${2:value}$0",
     "description": "Разделить на число"
   },
+  "Dictionary": {
+    "prefix": "dict",
+    "body": [
+      "${1:user} = {",
+      "\t\"${2:name}\": ${3:\"Alex\"},",
+      "\t\"${4:score}\": ${5:0}",
+      "}$0"
+    ],
+    "description": "Создать словарь со строковыми ключами"
+  },
+  "Dictionary entry": {
+    "prefix": "dictset",
+    "body": "${1:user}[\"${2:score}\"] = ${3:10}$0",
+    "description": "Добавить или заменить значение по ключу"
+  },
+  "Dictionary loop": {
+    "prefix": "fordict",
+    "body": [
+      "for ${1:key} in ${2:user} {",
+      "\tprint $1, $2[$1]",
+      "}$0"
+    ],
+    "description": "Обойти ключи в порядке добавления"
+  },
+  "Dictionary membership": {
+    "prefix": "has",
+    "body": "has(${1:user}, \"${2:name}\")$0",
+    "description": "Проверить наличие ключа"
+  },
+  "Dictionary fallback": {
+    "prefix": "getOr",
+    "body": "getOr(${1:user}, \"${2:score}\", ${3:0})$0",
+    "description": "Прочитать значение или вернуть запасное"
+  },
+  "Dictionary keys": {
+    "prefix": "keys",
+    "body": "keys(${1:user})$0",
+    "description": "Получить массив ключей словаря"
+  },
+  "Dictionary removal": {
+    "prefix": "remove",
+    "body": "${1:user} = remove($1, \"${2:score}\")$0",
+    "description": "Сохранить словарь без указанного ключа"
+  },
   "fn": {
     "prefix": "fn",
     "body": [

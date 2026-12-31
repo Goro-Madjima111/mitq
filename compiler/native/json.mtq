@@ -43,6 +43,20 @@ fn writeJson(out,v,depth) {
         return 0
     }
     if kind==5 { addText(out,"null"); return 0 }
+    if kind==8 {
+        if n>16384 { fail("JSON object limit") }
+        addText(out,"{")
+        i=0
+        repeat n {
+            if i { addText(out,",") }
+            writeJson(out,load(v+24+i*16),depth)
+            addText(out,":")
+            writeJson(out,load(v+32+i*16),depth+1)
+            i=i+1
+        }
+        addText(out,"}")
+        return 0
+    }
     if kind==4 {
         addText(out,"[")
         i=0
@@ -78,7 +92,7 @@ fn writeJson(out,v,depth) {
 fn jsonEncode(v) {
     capacity=128
     if load(v)==3 { capacity=load(v+8)*6+2 }
-    if load(v)==4 or capacity>1048576 { capacity=1048576 }
+    if load(v)==4 or load(v)==8 or capacity>1048576 { capacity=1048576 }
     out=text(capacity)
     store(out+8,0)
     writeJson(out,v,0)
@@ -213,26 +227,48 @@ fn jsonValue(cursor,p,end,depth) {
     if c==116 and end-p>=4 and equalBytes(p,"true"+16,4) { store(cursor,p+4); return truth(1) }
     if c==102 and end-p>=5 and equalBytes(p,"false"+16,5) { store(cursor,p+5); return truth(0) }
     if c==110 and end-p>=4 and equalBytes(p,"null"+16,4) { store(cursor,p+4); return box(5,0) }
-    if c==91 {
+    if c==91 or c==123 {
+        object=c==123
+        close=c+2
         p=jsonSpace(p+1,end)
-        if p<end and load8(p)==93 { store(cursor,p+1); return array(0) }
+        if p<end and load8(p)==close {
+            store(cursor,p+1)
+            if object { return newDict(0) }
+            return array(0)
+        }
         items=array(8)
         n=0
         repeat 16384 {
-            item=jsonValue(cursor,p,end,depth+1)
-            if item==0 { return 0 }
             if n==load(items+8) {
                 larger=array(n*2)
                 copy(larger+16,items+16,n*8)
                 items=larger
             }
+            if object {
+                if p>=end or load8(p)!=34 { return 0 }
+                key=jsonString(cursor,p+1,end)
+                if key==0 { return 0 }
+                p=jsonSpace(load(cursor),end)
+                if p>=end or load8(p)!=58 { return 0 }
+                p=jsonSpace(p+1,end)
+                store(items+16+n*8,key)
+                n=n+1
+            }
+            item=jsonValue(cursor,p,end,depth+1)
+            if item==0 { return 0 }
             store(items+16+n*8,item)
             n=n+1
             p=jsonSpace(load(cursor),end)
             if p>=end { return 0 }
-            if load8(p)==93 {
+            if load8(p)==close {
                 store(cursor,p+1)
                 store(items+8,n)
+                if object {
+                    result=dictOf(items)
+                    // Ambiguous JSON fields must not silently overwrite a value.
+                    if load(result+8)!=n/2 { return 0 }
+                    return result
+                }
                 return items
             }
             if load8(p)!=44 { return 0 }

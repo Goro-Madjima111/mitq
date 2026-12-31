@@ -1,0 +1,18 @@
+// Считаем голоса в порядке первого появления имени.
+votes = ["Ani", "Aram", "Ani", "Mariam", "Aram", "Ani"]
+counts = {}
+for name in votes {
+    counts[name] = getOr(counts, name, 0) + 1
+}
+
+for name in counts {
+    print name, counts[name]
+}
+
+// Удаление меняет только новую версию словаря.
+report = {"title": "Votes", "results": counts, "draft": true}
+report["results"]["Aram"] += 1
+report = remove(report, "draft")
+print keys(report)
+print has(report, "draft")
+print counts["Aram"], report["results"]["Aram"]

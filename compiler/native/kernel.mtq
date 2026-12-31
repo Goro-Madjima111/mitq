@@ -91,6 +91,7 @@ fn expect(v,kind) {
         if kind==1 { fail("Ожидалось число") }
         if kind==2 { fail("Ожидалось true или false") }
         if kind==4 { fail("Ожидался массив") }
+        if kind==8 { fail("Ожидался словарь") }
         if kind==6 { fail("Значение нельзя вызвать как функцию") }
         fail("Unexpected value type")
     }
@@ -145,8 +146,13 @@ fn rangeInteger(v) {
     if i< -limit or i>limit or not fpEq(asFloat(i),load(v+8)) { fail("range ожидает целые числа от -9007199254740991 до 9007199254740991") }
     return i
 }
+fn collectionSize(v) {
+    if load(check(v))==8 { return load(v+8) }
+    if load(v)!=4 { fail("Ожидался массив или словарь") }
+    return load(v+8)
+}
 fn newIterator(source,mode) {
-    count=expect(source,4)
+    count=collectionSize(source)
     start=0
     stop=count
     step=1
@@ -180,6 +186,7 @@ fn nextItem(it) {
     if (step>0 and i>=stop) or (step<0 and i<=stop) { return 0 }
     item=current
     if load(source)==4 { item=indexAt(source,current) }
+    if load(source)==8 { item=load(source+24+16*i) }
     store(it+24,integer(i+step))
     store(it+48,item)
     return item
@@ -278,7 +285,100 @@ fn arrayOf(args,n) {
     }
     return out
 }
+// Kind 8: count, capacity, ordered key/value pairs, then a table of
+// offsets to keys. Only the pairs contain pointers for the collector.
+fn newDict(capacity) {
+    d=heap(32+32*capacity)
+    store(d,8)
+    store(d+16,capacity)
+    return d
+}
+fn dictSlot(d,k) {
+    if load(check(k))!=3 { fail("Ключ словаря должен быть строкой") }
+    cap=load(d+16)
+    slots=2*cap+1
+    table=d+24+16*cap
+    h=0
+    i=0
+    repeat load(k+8) {
+        h=(h*257+load8(k+16+i))%2147483647
+        i=i+1
+    }
+    pos=h%slots
+    repeat slots {
+        slot=table+8*pos
+        offset=load(slot)
+        if offset==0 or same(load(d+offset),k) { return slot }
+        pos=pos+1
+        if pos==slots { pos=0 }
+    }
+    fail("Invalid dictionary table")
+}
+// Mutate only a fresh dictionary, never a value visible to user code.
+fn dictPut(d,k,v) {
+    slot=dictSlot(d,k)
+    offset=load(slot)
+    if offset==0 {
+        n=load(d+8)
+        if n>=load(d+16) { fail("Invalid dictionary capacity") }
+        offset=24+16*n
+        store(slot,offset)
+        store(d+offset,k)
+        store(d+8,n+1)
+    }
+    store(d+offset+8,v)
+}
+fn dictOf(items) {
+    n=expect(items,4)/2
+    out=newDict(n)
+    p=items+16
+    repeat n {
+        dictPut(out,load(p),load(p+8))
+        p=p+16
+    }
+    return out
+}
+fn dictCopy(d,capacity,skip) {
+    out=newDict(capacity)
+    p=24
+    repeat load(d+8) {
+        if p!=skip { dictPut(out,load(d+p),load(d+p+8)) }
+        p=p+16
+    }
+    return out
+}
+fn dictCall(id,args) {
+    n=expect(args,4)
+    wanted=2
+    if id==43 { wanted=3 }
+    if id==44 { wanted=1 }
+    if n!=wanted { fail("Неверное число аргументов") }
+    d=load(args+16)
+    count=expect(d,8)
+    if id==44 {
+        out=array(count)
+        i=0
+        repeat count { store(out+16+8*i,load(d+24+16*i)); i=i+1 }
+        return out
+    }
+    offset=load(dictSlot(d,load(args+24)))
+    if id==42 { return truth(offset!=0) }
+    if id==43 {
+        if offset==0 { return load(args+32) }
+        return load(d+offset+8)
+    }
+    if id==45 {
+        if offset==0 { return d }
+        return dictCopy(d,count-1,offset)
+    }
+    fail("Invalid dictionary operation")
+}
 fn index(v,k) {
+    if load(check(v))==8 {
+        offset=load(dictSlot(v,k))
+        if offset==0 { fail("Ключ не найден в словаре") }
+        return offset+8
+    }
     n=expect(v,4)
     i=value(k)
     if i<0 or i>=n or not fpEq(load(k+8),asFloat(i)) { fail("Индекс вне массива") }
@@ -287,7 +387,22 @@ fn index(v,k) {
 fn indexAt(v,k) { return load(v+index(v,k)) }
 fn change(v,args,n) {
     if n==0 { return load(args) }
-    pos=index(v,load(args+8*n))
+    k=load(args+8*n)
+    if load(check(v))==8 {
+        offset=load(dictSlot(v,k))
+        if offset==0 {
+            if n>1 { fail("Ключ не найден в словаре") }
+            out=dictCopy(v,load(v+8)+1,0)
+            dictPut(out,k,load(args))
+            return out
+        }
+        bytes=32+32*load(v+16)
+        out=heap(bytes)
+        copy(out,v,bytes)
+        store(out+offset+8,change(load(v+offset+8),args,n-1))
+        return out
+    }
+    pos=index(v,k)
     out=array(load(v+8))
     copy(out+16,v+16,8*load(v+8))
     store(out+pos,change(load(v+pos),args,n-1))
@@ -460,6 +575,18 @@ fn display(v,depth) {
         say("]")
     }
     if kind==5 { say("nil") }
+    if kind==8 {
+        say("{")
+        i=0
+        repeat x {
+            if i>0 { say(", ") }
+            say(load(v+24+16*i))
+            say(": ")
+            display(load(v+32+16*i),depth+1)
+            i=i+1
+        }
+        say("}")
+    }
     if kind==6 { say("<fn "); writeAll(load(base()+16),v+32,load(v+24)); say(">") }
     return 0
 }
@@ -883,12 +1010,19 @@ fn vecAdd(v,x) {
 }
 // Interpreter frames are vectors, distinct from the native stack frames.
 // The global table holds unbound names as null and callable names as IDs.
+fn dictId(name) {
+    if same(name,"has") { return 42 }
+    if same(name,"getOr") { return 43 }
+    if same(name,"keys") { return 44 }
+    if same(name,"remove") { return 45 }
+    return 0
+}
 fn symbol(name,user) {
     n=expect(name,3)
     addr=base()+128
     count=load(addr)
     if count>=16384 { fail("Too many symbols") }
-    if user or dbId(name)!=0 or authId(name)!=0 or httpId(name)!=0 or webId(name)!=0 or same(name,"num") or same(name,"len") or same(name,"input") or same(name,"append") {
+    if user or dictId(name)!=0 or dbId(name)!=0 or authId(name)!=0 or httpId(name)!=0 or webId(name)!=0 or same(name,"num") or same(name,"len") or same(name,"input") or same(name,"append") {
         v=alloc(32+n)
         store(v,6)
         store(v+8,-1)
@@ -911,6 +1045,7 @@ fn at(v,id) {
     return load(v+24)+8*id
 }
 fn vmHost(name,args,n,a,b) {
+    if same(name,"dictCall") { return dictCall(dictId(a),b) }
     if same(name,"symbol") { symbol(a,boolean(b)); return box(5,0) }
     if same(name,"reserve") {
         count=value(b)
@@ -1005,6 +1140,7 @@ fn host(args,n) {
         if same(name,"write") { display(a,0); return box(5,0) }
         if same(name,"size") { return integer(load(check(a)+8)) }
         if same(name,"type") { return integer(load(a)) }
+        if same(name,"dict") { return dictOf(a) }
         if same(name,"floor") {
             i=value(a)
             if fpLt(load(a+8),asFloat(i)) { i=i-1 }
@@ -1097,7 +1233,8 @@ fn invoke(fnValue,args,n) {
         if n==1 { display(load(args),0) }
         return readText(load(base()+24),1)
     }
-    if arity==65537 and n==1 { return integer(expect(load(args),4)) }
+    if arity>=65578 and arity<=65581 { return dictCall(arity-65536,arrayOf(args,n)) }
+    if arity==65537 and n==1 { return integer(collectionSize(load(args))) }
     if arity==65538 and n==2 { return extend(load(args+8),load(args)) }
     if arity==65540 and n==1 {
         v=load(args)

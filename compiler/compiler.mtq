@@ -243,6 +243,7 @@ fn builtinName(t) {
     if get(state,7) and authName(t) { return true }
     if get(state,6) and httpName(t) { return true }
     if t=="input" or t=="num" or t=="append" or t=="len" { return true }
+    if t=="has" or t=="getOr" or t=="keys" or t=="remove" { return true }
     if get(state,4)==2 and t=="__io" { return true }
     if get(state,4)!=1 { return false }
     return t=="webview.file" or t=="webview.url" or t=="webview.html" or t=="webview.bind" or t=="webview.emit"
@@ -325,6 +326,17 @@ fn arguments(end,depth) {
         if not take(",") { need(end); return n }
     }
 }
+fn dictionaryItems(depth) {
+    n=0
+    repeat size(get(state,0)) {
+        if take("}") { return n }
+        expression(1,depth+1)
+        need(":")
+        expression(1,depth+1)
+        n=n+2
+        if not take(",") { need("}"); return n }
+    }
+}
 fn postfix(depth) {
     repeat size(get(state,0)) {
         at=lineNo()
@@ -360,7 +372,8 @@ fn expression(minimum,depth) {
                 n=arguments("]",depth)
                 emit(4,n,0,at)
             } else {
-                if take("#literal") { literal(t[1],t[2],at) }
+                if take("{") { emit(31,dictionaryItems(depth),0,at) }
+                else if take("#literal") { literal(t[1],t[2],at) }
                 else {
                     if take("true") { literal(2,1,at) }
                     else {
@@ -1761,12 +1774,14 @@ fn systemCall(name,args,at) {
         if len(args)==1 { __io("write",args[0]) }
         return __io("read",at)
     }
+    if name=="has" or name=="getOr" or name=="keys" or name=="remove" {
+        return __io("dictCall",name,args)
+    }
     if name=="len" or name=="append" or name=="num" {
         n=1
         if name=="append" { n=2 }
         if len(args)!=n { error(at,"Неверное число аргументов") }
         if name=="num" { return __io("number",args[0],at) }
-        if __io("type",args[0])!=4 { error(at,"Ожидался массив") }
         if name=="len" { return len(args[0]) }
         return __io("append",args[0],args[1],at)
     }
@@ -1806,9 +1821,11 @@ fn executeBody(pc,locals,depth) {
             sp=sp-n-1
             __io("assign",locals,row[2],stack,sp,n,at)
         }
-        if op==4 {
+        if op==4 or op==31 {
             sp=sp-n
-            __io("slot",stack,sp,__io("items",stack,sp,n,at))
+            items=__io("items",stack,sp,n,at)
+            if op==31 { items=__io("dict",items) }
+            __io("slot",stack,sp,items)
             sp=sp+1
         }
         if op==5 {

@@ -86,6 +86,7 @@ fn collect() {
         if v==0 { sweep(); return 0 }
         store(base()+152,load(v-8))
         if load(v)==4 { roots(v+16,load(v+8)) }
+        if load(v)==8 { roots(v+24,2*load(v+8)) }
         if load(v)==7 and load(v+24)!=0 { trace(load(v+24)-16) }
     }
 }

@@ -202,14 +202,15 @@ fn armRow(row,locals,raw) {
         if slot==0 { armGlobal(id); emitBytes(/* str x0,[x28,x3] */ (word(0xf8236b80p0))) }
         else { armSlot(slot); emitBytes(/* str x0,[x2] */ (word(0xf9000040p0))) }
     }
-    if op==4 or op==11 {
+    if op==4 or op==11 or op==31 {
         emitBytes(/* mov x0,x26 */ (word(0xaa1a03e0p0)))
         armPush()
         armConst(n)
-        if op==4 { armCall(kernelId("arrayOf"),2) }
-        else { armCall(kernelId("printLine"),2) }
+        if op==11 { armCall(kernelId("printLine"),2) }
+        else { armCall(kernelId("arrayOf"),2) }
         armDrop(n)
-        if op==4 { armPush() }
+        if op!=11 { armPush() }
+        if op==31 { armCall(kernelId("dictOf"),1); armPush() }
     }
     if op==5 { armCall(kernelId("indexAt"),2); armPush() }
     if op==30 {

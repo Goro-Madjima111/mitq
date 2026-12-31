@@ -202,6 +202,10 @@ fn enterFrame(id,pc) {
     }
 }
 fn nativeBuiltin(name) {
+    if name=="has" { return 42 }
+    if name=="getOr" { return 43 }
+    if name=="keys" { return 44 }
+    if name=="remove" { return 45 }
     if get(state,8) {
         if name=="db.sqlite" { return 31 }
         if name=="db.postgres" { return 32 }
@@ -357,13 +361,14 @@ fn generate() {
             }
             writeVar(locals,id)
         }
-        if op==4 or op==11 {
+        if op==4 or op==11 or op==31 {
             emitBytes("\x54")
             pushInt(n)
-            if op==4 { helper(kernelId("arrayOf"),2) }
-            else { helper(kernelId("printLine"),2) }
+            if op==11 { helper(kernelId("printLine"),2) }
+            else { helper(kernelId("arrayOf"),2) }
             emitBytes("\x48\x81\xc4"+word(8*n))
-            if op==4 { emitBytes("\x50") }
+            if op!=11 { emitBytes("\x50") }
+            if op==31 { helper(kernelId("dictOf"),1); emitBytes("\x50") }
         }
         if op==5 { helper(kernelId("indexAt"),2); emitBytes("\x50") }
         if op==30 {

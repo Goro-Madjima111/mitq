@@ -341,6 +341,27 @@ try {
     auth=await login('alice');
     assert.equal((await request('GET','/tasks',200)).length,2);
   });
+  // Nested dictionaries survive JSON escaping, HTTP field lookup and snapshots.
+  run('install','http');
+  const dictApp=join(dir,process.platform==='win32'?'objects.exe':'objects');
+  writeFileSync(src,[
+    'import http',
+    'value={"name":"Անի","extra":{"a\\"b":[true,{},{"x":1}]},"a":1,"b":2,"c":3,"d":4}',
+    'body=http.json({"data":value})',
+    'print http.save(http.field(body,"data",{}))',
+    'print http.json(http.load({}))',
+    'print http.field("{\\"data\\":{\\"x\\":1,\\"x\\":2}}","data",{"fallback":true})["fallback"]',
+    'print http.field("{\\"data\\":{\\"x\\":1,}}","data",{})'
+  ].join('\n'));
+  const expectedObject={name:'Անի',extra:{'a"b':[true,{},{x:1}]},a:1,b:2,c:3,d:4};
+  const expectedLines=['true',JSON.stringify(expectedObject),'true','{}'];
+  assert.deepEqual(run(src).trim().split(/\r?\n/),expectedLines);
+  run('build',src,'-o',dictApp);
+  const objects=spawnSync(dictApp,[],{...options,encoding:'utf8',timeout:8000});
+  assert.equal(objects.status,0,objects.stderr);
+  assert.deepEqual(objects.stdout.trim().split(/\r?\n/),expectedLines);
+  assert.deepEqual(JSON.parse(readFileSync(file,'utf8')),expectedObject);
+  run('remove','http');
   // A local module from an older project should not be shadowed by a builtin.
   writeFileSync(join(dir,'http.mtq'),'fn json(v){return v + 1}');
   writeFileSync(src,'import http print http.json(41)');

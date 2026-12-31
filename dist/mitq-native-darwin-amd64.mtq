@@ -243,6 +243,7 @@ fn builtinName(t) {
     if get(state,7) and authName(t) { return true }
     if get(state,6) and httpName(t) { return true }
     if t=="input" or t=="num" or t=="append" or t=="len" { return true }
+    if t=="has" or t=="getOr" or t=="keys" or t=="remove" { return true }
     if get(state,4)==2 and t=="__io" { return true }
     if get(state,4)!=1 { return false }
     return t=="webview.file" or t=="webview.url" or t=="webview.html" or t=="webview.bind" or t=="webview.emit"
@@ -325,6 +326,17 @@ fn arguments(end,depth) {
         if not take(",") { need(end); return n }
     }
 }
+fn dictionaryItems(depth) {
+    n=0
+    repeat size(get(state,0)) {
+        if take("}") { return n }
+        expression(1,depth+1)
+        need(":")
+        expression(1,depth+1)
+        n=n+2
+        if not take(",") { need("}"); return n }
+    }
+}
 fn postfix(depth) {
     repeat size(get(state,0)) {
         at=lineNo()
@@ -360,7 +372,8 @@ fn expression(minimum,depth) {
                 n=arguments("]",depth)
                 emit(4,n,0,at)
             } else {
-                if take("#literal") { literal(t[1],t[2],at) }
+                if take("{") { emit(31,dictionaryItems(depth),0,at) }
+                else if take("#literal") { literal(t[1],t[2],at) }
                 else {
                     if take("true") { literal(2,1,at) }
                     else {
@@ -692,12 +705,14 @@ fn systemCall(name,args,at) {
         if len(args)==1 { __io("write",args[0]) }
         return __io("read",at)
     }
+    if name=="has" or name=="getOr" or name=="keys" or name=="remove" {
+        return __io("dictCall",name,args)
+    }
     if name=="len" or name=="append" or name=="num" {
         n=1
         if name=="append" { n=2 }
         if len(args)!=n { error(at,"Неверное число аргументов") }
         if name=="num" { return __io("number",args[0],at) }
-        if __io("type",args[0])!=4 { error(at,"Ожидался массив") }
         if name=="len" { return len(args[0]) }
         return __io("append",args[0],args[1],at)
     }
@@ -737,9 +752,11 @@ fn executeBody(pc,locals,depth) {
             sp=sp-n-1
             __io("assign",locals,row[2],stack,sp,n,at)
         }
-        if op==4 {
+        if op==4 or op==31 {
             sp=sp-n
-            __io("slot",stack,sp,__io("items",stack,sp,n,at))
+            items=__io("items",stack,sp,n,at)
+            if op==31 { items=__io("dict",items) }
+            __io("slot",stack,sp,items)
             sp=sp+1
         }
         if op==5 {
@@ -939,6 +956,7 @@ put(kernel,"        v=load(base()+152)\n")
 put(kernel,"        if v==0 { sweep(); return 0 }\n")
 put(kernel,"        store(base()+152,load(v-8))\n")
 put(kernel,"        if load(v)==4 { roots(v+16,load(v+8)) }\n")
+put(kernel,"        if load(v)==8 { roots(v+24,2*load(v+8)) }\n")
 put(kernel,"        if load(v)==7 and load(v+24)!=0 { trace(load(v+24)-16) }\n")
 put(kernel,"    }\n")
 put(kernel,"}\n")
@@ -1064,6 +1082,7 @@ put(kernel,"    if load(check(v))!=kind {\n")
 put(kernel,"        if kind==1 { fail(\"Ожидалось число\") }\n")
 put(kernel,"        if kind==2 { fail(\"Ожидалось true или false\") }\n")
 put(kernel,"        if kind==4 { fail(\"Ожидался массив\") }\n")
+put(kernel,"        if kind==8 { fail(\"Ожидался словарь\") }\n")
 put(kernel,"        if kind==6 { fail(\"Значение нельзя вызвать как функцию\") }\n")
 put(kernel,"        fail(\"Unexpected value type\")\n")
 put(kernel,"    }\n")
@@ -1118,8 +1137,13 @@ put(kernel,"    limit=unit()*2-1\n")
 put(kernel,"    if i< -limit or i>limit or not fpEq(asFloat(i),load(v+8)) { fail(\"range ожидает целые числа от -9007199254740991 до 9007199254740991\") }\n")
 put(kernel,"    return i\n")
 put(kernel,"}\n")
+put(kernel,"fn collectionSize(v) {\n")
+put(kernel,"    if load(check(v))==8 { return load(v+8) }\n")
+put(kernel,"    if load(v)!=4 { fail(\"Ожидался массив или словарь\") }\n")
+put(kernel,"    return load(v+8)\n")
+put(kernel,"}\n")
 put(kernel,"fn newIterator(source,mode) {\n")
-put(kernel,"    count=expect(source,4)\n")
+put(kernel,"    count=collectionSize(source)\n")
 put(kernel,"    start=0\n")
 put(kernel,"    stop=count\n")
 put(kernel,"    step=1\n")
@@ -1153,6 +1177,7 @@ put(kernel,"    step=value(load(it+40))\n")
 put(kernel,"    if (step>0 and i>=stop) or (step<0 and i<=stop) { return 0 }\n")
 put(kernel,"    item=current\n")
 put(kernel,"    if load(source)==4 { item=indexAt(source,current) }\n")
+put(kernel,"    if load(source)==8 { item=load(source+24+16*i) }\n")
 put(kernel,"    store(it+24,integer(i+step))\n")
 put(kernel,"    store(it+48,item)\n")
 put(kernel,"    return item\n")
@@ -1251,7 +1276,100 @@ put(kernel,"        i=i+1\n")
 put(kernel,"    }\n")
 put(kernel,"    return out\n")
 put(kernel,"}\n")
+put(kernel,"// Kind 8: count, capacity, ordered key/value pairs, then a table of\n")
+put(kernel,"// offsets to keys. Only the pairs contain pointers for the collector.\n")
+put(kernel,"fn newDict(capacity) {\n")
+put(kernel,"    d=heap(32+32*capacity)\n")
+put(kernel,"    store(d,8)\n")
+put(kernel,"    store(d+16,capacity)\n")
+put(kernel,"    return d\n")
+put(kernel,"}\n")
+put(kernel,"fn dictSlot(d,k) {\n")
+put(kernel,"    if load(check(k))!=3 { fail(\"Ключ словаря должен быть строкой\") }\n")
+put(kernel,"    cap=load(d+16)\n")
+put(kernel,"    slots=2*cap+1\n")
+put(kernel,"    table=d+24+16*cap\n")
+put(kernel,"    h=0\n")
+put(kernel,"    i=0\n")
+put(kernel,"    repeat load(k+8) {\n")
+put(kernel,"        h=(h*257+load8(k+16+i))%2147483647\n")
+put(kernel,"        i=i+1\n")
+put(kernel,"    }\n")
+put(kernel,"    pos=h%slots\n")
+put(kernel,"    repeat slots {\n")
+put(kernel,"        slot=table+8*pos\n")
+put(kernel,"        offset=load(slot)\n")
+put(kernel,"        if offset==0 or same(load(d+offset),k) { return slot }\n")
+put(kernel,"        pos=pos+1\n")
+put(kernel,"        if pos==slots { pos=0 }\n")
+put(kernel,"    }\n")
+put(kernel,"    fail(\"Invalid dictionary table\")\n")
+put(kernel,"}\n")
+put(kernel,"// Mutate only a fresh dictionary, never a value visible to user code.\n")
+put(kernel,"fn dictPut(d,k,v) {\n")
+put(kernel,"    slot=dictSlot(d,k)\n")
+put(kernel,"    offset=load(slot)\n")
+put(kernel,"    if offset==0 {\n")
+put(kernel,"        n=load(d+8)\n")
+put(kernel,"        if n>=load(d+16) { fail(\"Invalid dictionary capacity\") }\n")
+put(kernel,"        offset=24+16*n\n")
+put(kernel,"        store(slot,offset)\n")
+put(kernel,"        store(d+offset,k)\n")
+put(kernel,"        store(d+8,n+1)\n")
+put(kernel,"    }\n")
+put(kernel,"    store(d+offset+8,v)\n")
+put(kernel,"}\n")
+put(kernel,"fn dictOf(items) {\n")
+put(kernel,"    n=expect(items,4)/2\n")
+put(kernel,"    out=newDict(n)\n")
+put(kernel,"    p=items+16\n")
+put(kernel,"    repeat n {\n")
+put(kernel,"        dictPut(out,load(p),load(p+8))\n")
+put(kernel,"        p=p+16\n")
+put(kernel,"    }\n")
+put(kernel,"    return out\n")
+put(kernel,"}\n")
+put(kernel,"fn dictCopy(d,capacity,skip) {\n")
+put(kernel,"    out=newDict(capacity)\n")
+put(kernel,"    p=24\n")
+put(kernel,"    repeat load(d+8) {\n")
+put(kernel,"        if p!=skip { dictPut(out,load(d+p),load(d+p+8)) }\n")
+put(kernel,"        p=p+16\n")
+put(kernel,"    }\n")
+put(kernel,"    return out\n")
+put(kernel,"}\n")
+put(kernel,"fn dictCall(id,args) {\n")
+put(kernel,"    n=expect(args,4)\n")
+put(kernel,"    wanted=2\n")
+put(kernel,"    if id==43 { wanted=3 }\n")
+put(kernel,"    if id==44 { wanted=1 }\n")
+put(kernel,"    if n!=wanted { fail(\"Неверное число аргументов\") }\n")
+put(kernel,"    d=load(args+16)\n")
+put(kernel,"    count=expect(d,8)\n")
+put(kernel,"    if id==44 {\n")
+put(kernel,"        out=array(count)\n")
+put(kernel,"        i=0\n")
+put(kernel,"        repeat count { store(out+16+8*i,load(d+24+16*i)); i=i+1 }\n")
+put(kernel,"        return out\n")
+put(kernel,"    }\n")
+put(kernel,"    offset=load(dictSlot(d,load(args+24)))\n")
+put(kernel,"    if id==42 { return truth(offset!=0) }\n")
+put(kernel,"    if id==43 {\n")
+put(kernel,"        if offset==0 { return load(args+32) }\n")
+put(kernel,"        return load(d+offset+8)\n")
+put(kernel,"    }\n")
+put(kernel,"    if id==45 {\n")
+put(kernel,"        if offset==0 { return d }\n")
+put(kernel,"        return dictCopy(d,count-1,offset)\n")
+put(kernel,"    }\n")
+put(kernel,"    fail(\"Invalid dictionary operation\")\n")
+put(kernel,"}\n")
 put(kernel,"fn index(v,k) {\n")
+put(kernel,"    if load(check(v))==8 {\n")
+put(kernel,"        offset=load(dictSlot(v,k))\n")
+put(kernel,"        if offset==0 { fail(\"Ключ не найден в словаре\") }\n")
+put(kernel,"        return offset+8\n")
+put(kernel,"    }\n")
 put(kernel,"    n=expect(v,4)\n")
 put(kernel,"    i=value(k)\n")
 put(kernel,"    if i<0 or i>=n or not fpEq(load(k+8),asFloat(i)) { fail(\"Индекс вне массива\") }\n")
@@ -1260,7 +1378,22 @@ put(kernel,"}\n")
 put(kernel,"fn indexAt(v,k) { return load(v+index(v,k)) }\n")
 put(kernel,"fn change(v,args,n) {\n")
 put(kernel,"    if n==0 { return load(args) }\n")
-put(kernel,"    pos=index(v,load(args+8*n))\n")
+put(kernel,"    k=load(args+8*n)\n")
+put(kernel,"    if load(check(v))==8 {\n")
+put(kernel,"        offset=load(dictSlot(v,k))\n")
+put(kernel,"        if offset==0 {\n")
+put(kernel,"            if n>1 { fail(\"Ключ не найден в словаре\") }\n")
+put(kernel,"            out=dictCopy(v,load(v+8)+1,0)\n")
+put(kernel,"            dictPut(out,k,load(args))\n")
+put(kernel,"            return out\n")
+put(kernel,"        }\n")
+put(kernel,"        bytes=32+32*load(v+16)\n")
+put(kernel,"        out=heap(bytes)\n")
+put(kernel,"        copy(out,v,bytes)\n")
+put(kernel,"        store(out+offset+8,change(load(v+offset+8),args,n-1))\n")
+put(kernel,"        return out\n")
+put(kernel,"    }\n")
+put(kernel,"    pos=index(v,k)\n")
 put(kernel,"    out=array(load(v+8))\n")
 put(kernel,"    copy(out+16,v+16,8*load(v+8))\n")
 put(kernel,"    store(out+pos,change(load(v+pos),args,n-1))\n")
@@ -1433,6 +1566,18 @@ put(kernel,"        }\n")
 put(kernel,"        say(\"]\")\n")
 put(kernel,"    }\n")
 put(kernel,"    if kind==5 { say(\"nil\") }\n")
+put(kernel,"    if kind==8 {\n")
+put(kernel,"        say(\"{\")\n")
+put(kernel,"        i=0\n")
+put(kernel,"        repeat x {\n")
+put(kernel,"            if i>0 { say(\", \") }\n")
+put(kernel,"            say(load(v+24+16*i))\n")
+put(kernel,"            say(\": \")\n")
+put(kernel,"            display(load(v+32+16*i),depth+1)\n")
+put(kernel,"            i=i+1\n")
+put(kernel,"        }\n")
+put(kernel,"        say(\"}\")\n")
+put(kernel,"    }\n")
 put(kernel,"    if kind==6 { say(\"<fn \"); writeAll(load(base()+16),v+32,load(v+24)); say(\">\") }\n")
 put(kernel,"    return 0\n")
 put(kernel,"}\n")
@@ -2156,6 +2301,20 @@ put(kernel,"        if n { addText(out,\"true\") } else { addText(out,\"false\")
 put(kernel,"        return 0\n")
 put(kernel,"    }\n")
 put(kernel,"    if kind==5 { addText(out,\"null\"); return 0 }\n")
+put(kernel,"    if kind==8 {\n")
+put(kernel,"        if n>16384 { fail(\"JSON object limit\") }\n")
+put(kernel,"        addText(out,\"{\")\n")
+put(kernel,"        i=0\n")
+put(kernel,"        repeat n {\n")
+put(kernel,"            if i { addText(out,\",\") }\n")
+put(kernel,"            writeJson(out,load(v+24+i*16),depth)\n")
+put(kernel,"            addText(out,\":\")\n")
+put(kernel,"            writeJson(out,load(v+32+i*16),depth+1)\n")
+put(kernel,"            i=i+1\n")
+put(kernel,"        }\n")
+put(kernel,"        addText(out,\"}\")\n")
+put(kernel,"        return 0\n")
+put(kernel,"    }\n")
 put(kernel,"    if kind==4 {\n")
 put(kernel,"        addText(out,\"[\")\n")
 put(kernel,"        i=0\n")
@@ -2191,7 +2350,7 @@ put(kernel,"}\n")
 put(kernel,"fn jsonEncode(v) {\n")
 put(kernel,"    capacity=128\n")
 put(kernel,"    if load(v)==3 { capacity=load(v+8)*6+2 }\n")
-put(kernel,"    if load(v)==4 or capacity>1048576 { capacity=1048576 }\n")
+put(kernel,"    if load(v)==4 or load(v)==8 or capacity>1048576 { capacity=1048576 }\n")
 put(kernel,"    out=text(capacity)\n")
 put(kernel,"    store(out+8,0)\n")
 put(kernel,"    writeJson(out,v,0)\n")
@@ -2326,26 +2485,48 @@ put(kernel,"    if c==34 { return jsonString(cursor,p+1,end) }\n")
 put(kernel,"    if c==116 and end-p>=4 and equalBytes(p,\"true\"+16,4) { store(cursor,p+4); return truth(1) }\n")
 put(kernel,"    if c==102 and end-p>=5 and equalBytes(p,\"false\"+16,5) { store(cursor,p+5); return truth(0) }\n")
 put(kernel,"    if c==110 and end-p>=4 and equalBytes(p,\"null\"+16,4) { store(cursor,p+4); return box(5,0) }\n")
-put(kernel,"    if c==91 {\n")
+put(kernel,"    if c==91 or c==123 {\n")
+put(kernel,"        object=c==123\n")
+put(kernel,"        close=c+2\n")
 put(kernel,"        p=jsonSpace(p+1,end)\n")
-put(kernel,"        if p<end and load8(p)==93 { store(cursor,p+1); return array(0) }\n")
+put(kernel,"        if p<end and load8(p)==close {\n")
+put(kernel,"            store(cursor,p+1)\n")
+put(kernel,"            if object { return newDict(0) }\n")
+put(kernel,"            return array(0)\n")
+put(kernel,"        }\n")
 put(kernel,"        items=array(8)\n")
 put(kernel,"        n=0\n")
 put(kernel,"        repeat 16384 {\n")
-put(kernel,"            item=jsonValue(cursor,p,end,depth+1)\n")
-put(kernel,"            if item==0 { return 0 }\n")
 put(kernel,"            if n==load(items+8) {\n")
 put(kernel,"                larger=array(n*2)\n")
 put(kernel,"                copy(larger+16,items+16,n*8)\n")
 put(kernel,"                items=larger\n")
 put(kernel,"            }\n")
+put(kernel,"            if object {\n")
+put(kernel,"                if p>=end or load8(p)!=34 { return 0 }\n")
+put(kernel,"                key=jsonString(cursor,p+1,end)\n")
+put(kernel,"                if key==0 { return 0 }\n")
+put(kernel,"                p=jsonSpace(load(cursor),end)\n")
+put(kernel,"                if p>=end or load8(p)!=58 { return 0 }\n")
+put(kernel,"                p=jsonSpace(p+1,end)\n")
+put(kernel,"                store(items+16+n*8,key)\n")
+put(kernel,"                n=n+1\n")
+put(kernel,"            }\n")
+put(kernel,"            item=jsonValue(cursor,p,end,depth+1)\n")
+put(kernel,"            if item==0 { return 0 }\n")
 put(kernel,"            store(items+16+n*8,item)\n")
 put(kernel,"            n=n+1\n")
 put(kernel,"            p=jsonSpace(load(cursor),end)\n")
 put(kernel,"            if p>=end { return 0 }\n")
-put(kernel,"            if load8(p)==93 {\n")
+put(kernel,"            if load8(p)==close {\n")
 put(kernel,"                store(cursor,p+1)\n")
 put(kernel,"                store(items+8,n)\n")
+put(kernel,"                if object {\n")
+put(kernel,"                    result=dictOf(items)\n")
+put(kernel,"                    // Ambiguous JSON fields must not silently overwrite a value.\n")
+put(kernel,"                    if load(result+8)!=n/2 { return 0 }\n")
+put(kernel,"                    return result\n")
+put(kernel,"                }\n")
 put(kernel,"                return items\n")
 put(kernel,"            }\n")
 put(kernel,"            if load8(p)!=44 { return 0 }\n")
@@ -4826,12 +5007,19 @@ put(kernel,"    return integer(n)\n")
 put(kernel,"}\n")
 put(kernel,"// Interpreter frames are vectors, distinct from the native stack frames.\n")
 put(kernel,"// The global table holds unbound names as null and callable names as IDs.\n")
+put(kernel,"fn dictId(name) {\n")
+put(kernel,"    if same(name,\"has\") { return 42 }\n")
+put(kernel,"    if same(name,\"getOr\") { return 43 }\n")
+put(kernel,"    if same(name,\"keys\") { return 44 }\n")
+put(kernel,"    if same(name,\"remove\") { return 45 }\n")
+put(kernel,"    return 0\n")
+put(kernel,"}\n")
 put(kernel,"fn symbol(name,user) {\n")
 put(kernel,"    n=expect(name,3)\n")
 put(kernel,"    addr=base()+128\n")
 put(kernel,"    count=load(addr)\n")
 put(kernel,"    if count>=16384 { fail(\"Too many symbols\") }\n")
-put(kernel,"    if user or dbId(name)!=0 or authId(name)!=0 or httpId(name)!=0 or webId(name)!=0 or same(name,\"num\") or same(name,\"len\") or same(name,\"input\") or same(name,\"append\") {\n")
+put(kernel,"    if user or dictId(name)!=0 or dbId(name)!=0 or authId(name)!=0 or httpId(name)!=0 or webId(name)!=0 or same(name,\"num\") or same(name,\"len\") or same(name,\"input\") or same(name,\"append\") {\n")
 put(kernel,"        v=alloc(32+n)\n")
 put(kernel,"        store(v,6)\n")
 put(kernel,"        store(v+8,-1)\n")
@@ -4854,6 +5042,7 @@ put(kernel,"    if id<0 or id>=expect(v,7) { fail(\"Invalid buffer index\") }\n"
 put(kernel,"    return load(v+24)+8*id\n")
 put(kernel,"}\n")
 put(kernel,"fn vmHost(name,args,n,a,b) {\n")
+put(kernel,"    if same(name,\"dictCall\") { return dictCall(dictId(a),b) }\n")
 put(kernel,"    if same(name,\"symbol\") { symbol(a,boolean(b)); return box(5,0) }\n")
 put(kernel,"    if same(name,\"reserve\") {\n")
 put(kernel,"        count=value(b)\n")
@@ -4948,6 +5137,7 @@ put(kernel,"        if same(name,\"read\") { return readText(load(base()+24),1) 
 put(kernel,"        if same(name,\"write\") { display(a,0); return box(5,0) }\n")
 put(kernel,"        if same(name,\"size\") { return integer(load(check(a)+8)) }\n")
 put(kernel,"        if same(name,\"type\") { return integer(load(a)) }\n")
+put(kernel,"        if same(name,\"dict\") { return dictOf(a) }\n")
 put(kernel,"        if same(name,\"floor\") {\n")
 put(kernel,"            i=value(a)\n")
 put(kernel,"            if fpLt(load(a+8),asFloat(i)) { i=i-1 }\n")
@@ -5051,7 +5241,8 @@ put(kernel,"        if n>1 { fail(\"Неверное число аргумент
 put(kernel,"        if n==1 { display(load(args),0) }\n")
 put(kernel,"        return readText(load(base()+24),1)\n")
 put(kernel,"    }\n")
-put(kernel,"    if arity==65537 and n==1 { return integer(expect(load(args),4)) }\n")
+put(kernel,"    if arity>=65578 and arity<=65581 { return dictCall(arity-65536,arrayOf(args,n)) }\n")
+put(kernel,"    if arity==65537 and n==1 { return integer(collectionSize(load(args))) }\n")
 put(kernel,"    if arity==65538 and n==2 { return extend(load(args+8),load(args)) }\n")
 put(kernel,"    if arity==65540 and n==1 {\n")
 put(kernel,"        v=load(args)\n")
@@ -5271,14 +5462,15 @@ fn armRow(row,locals,raw) {
         if slot==0 { armGlobal(id); emitBytes(/* str x0,[x28,x3] */ (word(0xf8236b80p0))) }
         else { armSlot(slot); emitBytes(/* str x0,[x2] */ (word(0xf9000040p0))) }
     }
-    if op==4 or op==11 {
+    if op==4 or op==11 or op==31 {
         emitBytes(/* mov x0,x26 */ (word(0xaa1a03e0p0)))
         armPush()
         armConst(n)
-        if op==4 { armCall(kernelId("arrayOf"),2) }
-        else { armCall(kernelId("printLine"),2) }
+        if op==11 { armCall(kernelId("printLine"),2) }
+        else { armCall(kernelId("arrayOf"),2) }
         armDrop(n)
-        if op==4 { armPush() }
+        if op!=11 { armPush() }
+        if op==31 { armCall(kernelId("dictOf"),1); armPush() }
     }
     if op==5 { armCall(kernelId("indexAt"),2); armPush() }
     if op==30 {
@@ -5803,6 +5995,10 @@ fn enterFrame(id,pc) {
     }
 }
 fn nativeBuiltin(name) {
+    if name=="has" { return 42 }
+    if name=="getOr" { return 43 }
+    if name=="keys" { return 44 }
+    if name=="remove" { return 45 }
     if get(state,8) {
         if name=="db.sqlite" { return 31 }
         if name=="db.postgres" { return 32 }
@@ -5958,13 +6154,14 @@ fn generate() {
             }
             writeVar(locals,id)
         }
-        if op==4 or op==11 {
+        if op==4 or op==11 or op==31 {
             emitBytes("\x54")
             pushInt(n)
-            if op==4 { helper(kernelId("arrayOf"),2) }
-            else { helper(kernelId("printLine"),2) }
+            if op==11 { helper(kernelId("printLine"),2) }
+            else { helper(kernelId("arrayOf"),2) }
             emitBytes("\x48\x81\xc4"+word(8*n))
-            if op==4 { emitBytes("\x50") }
+            if op!=11 { emitBytes("\x50") }
+            if op==31 { helper(kernelId("dictOf"),1); emitBytes("\x50") }
         }
         if op==5 { helper(kernelId("indexAt"),2); emitBytes("\x50") }
         if op==30 {

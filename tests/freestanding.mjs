@@ -88,6 +88,14 @@ try{
     [['1000','first! true\nlast! true\n']]);
   assert.equal(run(join(dir,'loop-gc'+ext),[],'150000'),'first! true\nlast! true\n');
   compare('operators',readFileSync(join(root,'examples/operators.mtq'),'utf8'),[['','Grade B\nPoints 20\n']]);
+  compare('dictionaries',readFileSync(join(root,'examples/dictionaries.mtq'),'utf8'),
+    [['','Ani 3\nAram 2\nMariam 1\n[title, results]\nfalse\n2 3\n']]);
+  writeFileSync(join(dir,'catalog.mtq'),'fn lookup(d,k){if has(d,k){return d[k]} return getOr(d,k,"missing")}');
+  compare('dict-module','import catalog print catalog.lookup({"Ani":5},input())',[['Ani','5\n'],['Aram','missing\n']]);
+  compare('dict-gc',
+    'd={input()+"!":[{"value":"a"+"b"}]} original=d for k in d {repeat num(input()) {tmp={k:[1,2,3]}} d[k][0]["value"]+="!" print k,d[k][0]["value"],original[k][0]["value"]}',
+    [['hi\n1000\n','hi! ab! ab\n']]);
+  assert.equal(run(join(dir,'dict-gc'+ext),[],'hi\n150000\n'),'hi! ab! ab\n');
   compare('update-gc',
     'fn work(n){repeat n {tmp=[n,[n+1]]} return "!"} a=[["a"+"b"]] a[num(input())][num(input())]+=work(num(input())) print a[0][0],input()',
     [['0\n0\n1000\nlast\n','ab! last\n']]);

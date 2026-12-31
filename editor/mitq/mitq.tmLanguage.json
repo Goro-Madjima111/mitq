@@ -11,6 +11,14 @@
       "end": "\\*/"
     },
     {
+      "name": "support.type.property-name.mitq",
+      "match": "\"(?:[^\"\\\\]|\\\\.)*\"(?=\\s*:)"
+    },
+    {
+      "name": "punctuation.separator.key-value.mitq",
+      "match": ":"
+    },
+    {
       "name": "string.quoted.double.mitq",
       "begin": "\"",
       "end": "\"|$",
@@ -60,7 +68,7 @@
     },
     {
       "name": "support.function.mitq",
-      "match": "\\bprint\\b|\\b(input|len|append|num)\\b(?=\\s*\\()"
+      "match": "\\bprint\\b|\\b(input|len|append|num|has|getOr|keys|remove)\\b(?=\\s*\\()"
     },
     {
       "name": "constant.language.mitq",
