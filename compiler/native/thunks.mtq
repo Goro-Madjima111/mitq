@@ -26,30 +26,48 @@ fn webPrimitives() {
     prim("abortCall","\x49\x8b\xa7\xf8\x00\x00\x00\x49\x8b\xaf\x00\x01\x00\x00\x49\xc7\x87\xf8\x00\x00\x00\x00\x00\x00\x00\x31\xc0")
 }
 
-// Fixed-arity C calls for libcrypto / CommonCrypto. The Windows path uses
-// winCall for CNG instead. No foreign pointer is exposed to user programs.
-fn authPrimitives() {
+// Fixed-arity C calls for system crypto and database libraries. The Windows path uses
+// winCall instead. No foreign pointer is exposed to user programs.
+fn foreignPrimitives() {
     slots=objBase+size(symbols)
+    // sqlite3_bind_double(stmt, index, value) has a floating-point argument.
+    // Stack words passed by MITQ: value bits, index, stmt, function pointer.
+    if withDb {
+        if os==2 or os==4 {
+            // d0, x1, x0, x16. Tail call with the caller's link register.
+            armPrim("bindDouble",word(0xfd400120p0)+word(0xf9400521p0)+word(0xf9400920p0)+word(0xf9400d30p0)+word(0xd61f0200p0))
+        } else {
+            start="\x55\x48\x89\xe5\x48\x83\xe4\xf0\x4c\x8b\x5f\x18"
+            if os==1 {
+                // Win64: RCX, RDX, XMM2 and 32 bytes of home space.
+                args="\x48\x83\xec\x20\x48\x8b\x4f\x10\x48\x8b\x57\x08\xf3\x0f\x7e\x17"
+            } else {
+                // SysV: RDI, RSI, XMM0.
+                args="\xf3\x0f\x7e\x07\x48\x8b\x77\x08\x48\x8b\x7f\x10"
+            }
+            prim("bindDouble",start+args+"\x41\xff\xd3\xc9")
+        }
+    }
     if os==2 or os==4 {
         if os==4 {
-            mark(fnBase+kernelId("authLoader"))
+            mark(fnBase+kernelId("nativeLoader"))
             emitBytes(word(0x100000a0p0)+word(0x98000061p0)+word(0x8b010000p0)+word(0xd65f03c0p0))
             rel("",slots)
-        } else { armPrim("authLoader",word(0xd2a60000p0)) }
+        } else { armPrim("nativeLoader",word(0xd2a60000p0)) }
         // X0..X7, then the ninth argument on the aligned system stack.
         code=word(0xd10083ffp0)+word(0xa9017bfdp0)+word(0xf940012ap0)+word(0xf90003eap0)
         i=0
         repeat 8 { code=code+word(0xf9400120p0+(8-i)*1024+i); i=i+1 }
-        armPrim("cryptoCall",code+word(0xf9402530p0)+word(0xd63f0200p0)+word(0xa9417bfdp0)+word(0x910083ffp0))
+        armPrim("nativeCall",code+word(0xf9402530p0)+word(0xd63f0200p0)+word(0xa9417bfdp0)+word(0x910083ffp0))
     } else {
         if os==3 {
-            mark(fnBase+kernelId("authLoader"))
+            mark(fnBase+kernelId("nativeLoader"))
             rel("\x48\x8d\x05",slots)
             emitBytes("\xc3")
-        } else { prim("authLoader","\xb8"+word(805306368)) }
+        } else { prim("nativeLoader","\xb8"+word(805306368)) }
         // SysV AMD64: rdi,rsi,rdx,rcx,r8,r9 and three stack arguments.
         code="\x55\x48\x89\xe5\x48\x83\xe4\xf0\x6a\x00\xff\x37\xff\x77\x08\xff\x77\x10"
         code=code+"\x4c\x8b\x5f\x48\x4c\x8b\x4f\x18\x4c\x8b\x47\x20\x48\x8b\x4f\x28"
-        prim("cryptoCall",code+"\x48\x8b\x57\x30\x48\x8b\x77\x38\x48\x8b\x7f\x40\x31\xc0\x41\xff\xd3\xc9")
+        prim("nativeCall",code+"\x48\x8b\x57\x30\x48\x8b\x77\x38\x48\x8b\x7f\x40\x31\xc0\x41\xff\xd3\xc9")
     }
 }

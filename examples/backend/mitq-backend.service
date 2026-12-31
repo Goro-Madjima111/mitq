@@ -1,6 +1,6 @@
 [Unit]
 Description=MITQ Tasks API
-After=network.target
+After=network-online.target
 
 [Service]
 Type=simple
@@ -10,7 +10,7 @@ StateDirectoryMode=0700
 WorkingDirectory=/var/lib/mitq-backend
 EnvironmentFile=/etc/mitq/backend.env
 ExecStart=/usr/local/bin/MITQ-Backend
-Restart=on-failure
+Restart=always
 RestartSec=5s
 UMask=0077
 NoNewPrivileges=yes
@@ -18,7 +18,7 @@ PrivateTmp=yes
 PrivateDevices=yes
 ProtectHome=yes
 ProtectSystem=strict
-RestrictAddressFamilies=AF_INET
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
 CapabilityBoundingSet=
 LockPersonality=yes
 

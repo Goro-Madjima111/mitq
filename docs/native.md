@@ -45,11 +45,17 @@ print geometry.distanceSquared(3, 4)
 
 ## API задач и HTTPS
 
-Выполните `mitq install http` и `mitq install auth`. Задайте новый `MITQ_JWT_SECRET` из 64 случайных шестнадцатеричных символов. Запустите `mitq examples/backend/main.mtq` или соберите отдельный файл командой `mitq build examples/backend/main.mtq -o Tasks`. Сервер слушает `127.0.0.1`, порт по умолчанию 8080 можно изменить через `MITQ_PORT`.
+Выполните `mitq install http`, `mitq install auth` и `mitq install db`. Для новой базы задайте `MITQ_JWT_SECRET` из 64 случайных шестнадцатеричных символов. При переносе существующих пользователей сохраните их прежний ключ подписи. По умолчанию сервер использует SQLite (`mitq-data.sqlite3`). Для PostgreSQL задайте `MITQ_DATABASE_URL` до первого запуска. Запустите `mitq examples/backend/main.mtq` или соберите отдельный файл командой `mitq build examples/backend/main.mtq -o Tasks`. Сервер слушает `127.0.0.1`, порт по умолчанию 8080 можно изменить через `MITQ_PORT`.
 
 Зарегистрируйтесь через `POST /auth/register` и войдите через `POST /auth/login`. Для остальных запросов нужен выданный JWT. Пользователь видит свои задачи, администратор управляет всеми задачами и ролями. [Инструкция, примеры запросов и справочник функций](../examples/backend/README.md) · [HTTPS через Caddy](../examples/backend/SERVER.md).
 
 Пакет `auth` вызывает системные библиотеки криптографии. Для Windows используется CNG, для macOS — CommonCrypto, для Linux нужны glibc и OpenSSL 3 (`libcrypto.so.3`).
+
+## SQLite и PostgreSQL
+
+Команда `mitq install db` регистрирует SQL-пакет. Для SQLite используются системные библиотеки Windows и macOS, в Linux с glibc нужна `libsqlite3.so.0`. Для PostgreSQL установите клиентскую библиотеку libpq подходящей архитектуры. Переменная `MITQ_LIBPQ` задаёт абсолютный путь к ней.
+
+Установите также `mitq install http` и следуйте [инструкции к API заметок](../examples/database/README.md). В архиве MITQ Native эта инструкция находится в `examples/database/README.md`. Команда `mitq build examples/database/main.mtq -o Notes` собирает один сервер для обеих СУБД. Драйвер выбирается при запуске через `MITQ_DATABASE_URL`.
 
 ## WebView
 

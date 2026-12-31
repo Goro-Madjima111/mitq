@@ -4,6 +4,7 @@ import {spawn,spawnSync} from 'node:child_process';
 import {once} from 'node:events';
 import {randomBytes} from 'node:crypto';
 import {createServer} from 'node:net';
+import {createSocket} from 'node:dgram';
 import {request} from 'node:https';
 import {tmpdir} from 'node:os';
 import {mkdtempSync,readFileSync,rmSync,readdirSync} from 'node:fs';
@@ -22,6 +23,7 @@ const env={...process.env,MITQ_HOME:join(dir,'modules'),HOME:dir,USERPROFILE:dir
 delete env.MITQ_API_TOKEN;
 delete env.MITQ_JWT_SECRET;
 delete env.MITQ_ADMIN_PASSWORD;
+delete env.MITQ_DATABASE_URL;
 const options={cwd:dir,windowsHide:true,env};
 const children=[];
 const config=name=>['--config',join(folder,name),'--adapter','caddyfile'];
@@ -43,6 +45,23 @@ async function reserve(){
   const socket=createServer().listen(0,'127.0.0.1');
   await once(socket,'listening');
   return socket;
+}
+// Caddy also binds UDP for HTTP/3. Windows can reserve a different
+// range of ports for TCP, so let UDP choose first and check both.
+async function reserveTLS(){
+  for(let i=0;i<20;i++){
+    const udp=createSocket('udp4');
+    udp.bind(0,'127.0.0.1');
+    await once(udp,'listening');
+    const tcp=createServer().listen(udp.address().port,'127.0.0.1');
+    try{
+      await once(tcp,'listening');
+      return tcp;
+    } catch(e){
+      if(!['EADDRINUSE','EACCES'].includes(e.code))throw e;
+    } finally {udp.close();}
+  }
+  throw Error('No shared TCP and UDP port for TLS');
 }
 async function waitFor(child,check){
   for(let i=0;i<150 && child.exitCode===null;i++){
@@ -76,13 +95,14 @@ function send(path,headers=auth,body,servername='localhost'){
   });
 }
 try {
-  const a=await reserve(),b=await reserve();
+  const a=await reserve(),b=await reserveTLS();
   env.MITQ_PORT=String(a.address().port);
   env.MITQ_TLS_PORT=String(b.address().port);
   a.close();b.close();
   if(!process.argv[4]){
     run(compiler,['install','http']);
     run(compiler,['install','auth']);
+    run(compiler,['install','db']);
     run(compiler,['build',join(folder,'main.mtq'),'-o',app]);
   }
   run(caddy,['validate',...config('Caddyfile')]);

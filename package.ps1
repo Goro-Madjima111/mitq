@@ -12,6 +12,7 @@ try {
     foreach($file in $files) {
         $name='MITQ/'+[IO.Path]::GetRelativePath($root,$file.FullName).Replace('\','/')
         if ($file.Name -in 'mitq-data.json','mitq-data.json.tmp'){continue}
+        if ($file.Name -match '\.(sqlite3?|db)(-.*)?$'){continue}
         if ($file.Name -match '^(backend\.env(\..*)?|\.env(\..*)?)$|\.(pem|key|pfx|p12)$'){continue}
         if ($name -match '/\.git(/|$)|^MITQ/examples/check/|^MITQ/dist/testview(-compiler)?\.(exe|rt)$'){continue}
         if ($name -match '__pycache__|\.pyc?$'){throw "Unexpected source $name"}

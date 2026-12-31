@@ -39,7 +39,7 @@ function checkArmAssets(image,end) {
 }
 
 // Console programs have one static PT_LOAD. The compiler has an optional
-// dynamic table but no PT_INTERP. Only a GUI executable requests a loader.
+// dynamic table but no PT_INTERP. GUI, auth and db apps request a loader.
 export function checkLinux(image,arch,mode) {
   const u16=i=>image.readUInt16LE(i),u32=i=>image.readUInt32LE(i);
   const u64=i=>Number(image.readBigUInt64LE(i));
@@ -61,7 +61,7 @@ export function checkLinux(image,arch,mode) {
     assert.deepEqual(ph.map(h=>h.type),[1]);
     return;
   }
-  if(arch==='arm64'&&mode!=='auth')checkArmAssets(image,loads.find(h=>h.flags===5).length);
+  if(arch==='arm64'&&mode!=='auth'&&mode!=='db')checkArmAssets(image,loads.find(h=>h.flags===5).length);
   const interpreter=ph.find(h=>h.type===3);
   if(mode==='compiler')assert.equal(interpreter,undefined);
   else assert.equal(image.toString('ascii',interpreter.off,interpreter.off+interpreter.length-1),
@@ -91,6 +91,11 @@ export function checkLinux(image,arch,mode) {
     assert.equal(name(u32(offset(entries.get(6))+24*u32(r+12))),['dlopen','dlsym'][i]);
   }
   assert.ok(!image.includes(Buffer.from('/usr/bin/gjs')));
+  if(mode==='db'){
+    for(const symbol of ['libsqlite3.so.0','libpq.so.5','sqlite3_prepare_v2','PQexecParams'])
+      assert.ok(image.includes(Buffer.from(symbol)),symbol);
+    return;
+  }
   if(mode==='auth'){
     for(const symbol of ['libcrypto.so.3','PKCS5_PBKDF2_HMAC'])
       assert.ok(image.includes(Buffer.from(symbol)),symbol);
@@ -134,7 +139,9 @@ export function checkMach(image,arch,mode='app') {
   const hasWebView=image.includes(Buffer.from('webview.file'));
   const hasAuth=image.includes(Buffer.from('CCKeyDerivationPBKDF'));
   if(hasAuth)assert.ok(image.includes(Buffer.from('CCHmac')));
-  if(hasWebView||hasAuth){
+  const hasDb=image.includes(Buffer.from('sqlite3_prepare_v2'));
+  if(mode==='db')assert.ok(hasDb&&image.includes(Buffer.from('PQexecParams')));
+  if(hasWebView||hasAuth||hasDb){
     assert.ok(data && info);
     assert.equal(le(data+60),3); // writable data, no execute
     const slots=le(data+40);

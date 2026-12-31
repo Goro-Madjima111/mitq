@@ -2,7 +2,7 @@
 // +720 initialized, +728..759 JWT key, +760 provider, +768 HMAC algorithm,
 // +776 clock, +784 FILETIME, +792..808 cached native entry points.
 fn cryptoSymbol(handle,name) {
-    address=cryptoCall(load(authLoader()+8),handle,name+16,0,0,0,0,0,0,0)
+    address=nativeCall(load(nativeLoader()+8),handle,name+16,0,0,0,0,0,0,0)
     if address==0 { fail(join2("Missing crypto symbol: ",name)) }
     return address
 }
@@ -17,10 +17,10 @@ fn cryptoInit() {
         store(base()+808,proc(dll,"BCryptGenRandom"))
         return 0
     }
-    if load(authLoader())==0 { fail("auth requires the system dynamic loader") }
+    if load(nativeLoader())==0 { fail("auth requires the system dynamic loader") }
     path="libcrypto.so.3"
     if archId()>=3 { path="/usr/lib/libSystem.B.dylib" }
-    dll=cryptoCall(load(authLoader()),path+16,2,0,0,0,0,0,0,0)
+    dll=nativeCall(load(nativeLoader()),path+16,2,0,0,0,0,0,0,0)
     if dll==0 { fail(join2("auth requires ",path)) }
     store(base()+760,dll)
     store(base()+776,cryptoSymbol(dll,"time"))
@@ -30,7 +30,7 @@ fn cryptoInit() {
     } else {
         store(base()+792,cryptoSymbol(dll,"PKCS5_PBKDF2_HMAC"))
         store(base()+800,cryptoSymbol(dll,"HMAC"))
-        digest=cryptoCall(cryptoSymbol(dll,"EVP_sha256"),0,0,0,0,0,0,0,0,0)
+        digest=nativeCall(cryptoSymbol(dll,"EVP_sha256"),0,0,0,0,0,0,0,0,0)
         if digest==0 { fail("OpenSSL SHA256 unavailable") }
         store(base()+768,digest)
     }
@@ -40,7 +40,7 @@ fn authTime() {
     if platform()==1 {
         api(clock,base()+784,0,0,0)
         seconds=load(base()+784)/10000000-116444736*100
-    } else { seconds=cryptoCall(clock,0,0,0,0,0,0,0,0,0) }
+    } else { seconds=nativeCall(clock,0,0,0,0,0,0,0,0,0) }
     if seconds<1 { fail("System clock unavailable") }
     return seconds
 }
@@ -65,9 +65,9 @@ fn derivePassword(password,salt) {
     } else {
         if archId()>=3 {
             // kCCPBKDF2 = 2, kCCPRFHmacAlgSHA256 = 3.
-            ok=cryptoCall(derive,2,password+16,n,salt+16,16,3,600000,result+16,32)==0
+            ok=nativeCall(derive,2,password+16,n,salt+16,16,3,600000,result+16,32)==0
         } else {
-            ok=cryptoCall(derive,password+16,n,salt+16,16,600000,load(base()+768),32,result+16,0)==1
+            ok=nativeCall(derive,password+16,n,salt+16,16,600000,load(base()+768),32,result+16,0)==1
         }
     }
     if not ok { fail("Password derivation failed") }
@@ -82,9 +82,9 @@ fn signHS256(message) {
     } else {
         if archId()>=3 {
             // kCCHmacAlgSHA256 = 2.
-            cryptoCall(sign,2,base()+728,32,message+16,n,result+16,0,0,0)
+            nativeCall(sign,2,base()+728,32,message+16,n,result+16,0,0,0)
             ok=1
-        } else { ok=cryptoCall(sign,load(base()+768),base()+728,32,message+16,n,result+16,0,0)==result+16 }
+        } else { ok=nativeCall(sign,load(base()+768),base()+728,32,message+16,n,result+16,0,0)==result+16 }
     }
     if not ok { fail("HMAC failed") }
     return result

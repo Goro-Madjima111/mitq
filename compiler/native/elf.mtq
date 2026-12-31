@@ -10,7 +10,7 @@ fn elfHeader(cpu,entry,segments) {
     return h+q(entry)+q(64)+zeros(12)+word(64+56*65536)+word(segments)+word(0)
 }
 fn elfCodeOffset() {
-    if not tool and get(state,4)!=1 and not get(state,7) { return 120 }
+    if not tool and get(state,4)!=1 and not get(state,7) and not get(state,8) { return 120 }
     return 4096
 }
 fn elf(code) {

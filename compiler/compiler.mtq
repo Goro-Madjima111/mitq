@@ -197,9 +197,9 @@ fn scan(s) {
     }
 }
 
-// Parser state: token stream, cursor, module, function, output kind, console.
+// Parser state: token stream, cursor, module, function, output kind, console, HTTP, auth, db.
 state=vec()
-put(state,0); put(state,0); put(state,""); put(state,false); put(state,0); put(state,false); put(state,false); put(state,false)
+put(state,0); put(state,0); put(state,""); put(state,false); put(state,0); put(state,false); put(state,false); put(state,false); put(state,false)
 symbols=vec()
 parameters=vec()
 imports=vec()
@@ -227,6 +227,9 @@ fn identifier() {
     advance()
     return t
 }
+fn dbName(t) {
+    return t=="db.sqlite" or t=="db.postgres" or t=="db.exec" or t=="db.query" or t=="db.begin" or t=="db.commit" or t=="db.rollback" or t=="db.close" or t=="db.error" or t=="db.null" or t=="db.connect"
+}
 fn authName(t) {
     return t=="auth.init" or t=="auth.validLogin" or t=="auth.hash" or t=="auth.verify" or t=="auth.adminHash" or t=="auth.issue" or t=="auth.claims" or t=="auth.now"
 }
@@ -234,6 +237,7 @@ fn httpName(t) {
     return t=="http.listen" or t=="http.accept" or t=="http.respond" or t=="http.close" or t=="http.json" or t=="http.field" or t=="http.load" or t=="http.save" or t=="http.size" or t=="http.requireBearer" or t=="http.port" or t=="http.bearer"
 }
 fn builtinName(t) {
+    if get(state,8) and dbName(t) { return true }
     if get(state,7) and authName(t) { return true }
     if get(state,6) and httpName(t) { return true }
     if t=="input" or t=="num" or t=="append" or t=="len" { return true }
@@ -422,6 +426,11 @@ fn module(at) {
     if __io("find",imports,name)>=0 { return }
     s=__io("module",name,at)
     put(imports,name)
+    if name=="db" and s=="db 1.0.0\n" {
+        if get(state,4)==2 { error(at,"db is not available in compiler mode") }
+        set(state,8,true)
+        return
+    }
     if name=="auth" and s=="auth 1.0.0\n" {
         if get(state,4)==2 { error(at,"auth is not available in compiler mode") }
         set(state,7,true)
@@ -1658,6 +1667,7 @@ fn bridgeCall(name,args,at) {
     return __io("bind",webDispatch)
 }
 fn systemCall(name,args,at) {
+    if get(state,8) and dbName(name) { return __io("db",name,args) }
     if get(state,7) and authName(name) { return __io("auth",name,args) }
     if get(state,6) and httpName(name) { return __io("http",name,args) }
     if name=="input" {

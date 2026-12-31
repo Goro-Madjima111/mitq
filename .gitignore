@@ -6,6 +6,12 @@ examples/check
 promt.txt
 mitq-data.json
 mitq-data.json.tmp
+*.sqlite
+*.sqlite3
+*.db
+*.sqlite-*
+*.sqlite3-*
+*.db-*
 .env
 .env.*
 backend.env

@@ -1,238 +1,288 @@
 import http
 import auth
+import db
 
-// Snapshot [nextId, tasks, users]. Task [id, title, done, owner].
-// Account [login, passwordRecord, role, sessionVersion].
-fn findUser(users, login) {
+// Only the initial upgrade reads JSON. Tables and the version marker
+// are committed together. A failed import can be retried from the same file.
+fn schema(conn) {
+    users = "CREATE TABLE IF NOT EXISTS mitq_users (login TEXT PRIMARY KEY NOT NULL, password_hash TEXT,"
+    users = users + " role TEXT NOT NULL CHECK (role IN ('user','admin')), signup_order INTEGER NOT NULL UNIQUE,"
+    users = users + " session_version INTEGER NOT NULL CHECK (session_version BETWEEN 1 AND 2147483647 AND CAST(session_version AS INTEGER) = session_version),"
+    users = users + " CHECK (login <> 'admin' OR role = 'admin'), CHECK (password_hash IS NOT NULL OR login = 'admin'),"
+    users = users + " CHECK (length(password_hash) = 118 AND substr(password_hash,1,21) = 'pbkdf2-sha256$600000$' AND substr(password_hash,54,1) = '$'))"
+    tasks = "CREATE TABLE IF NOT EXISTS mitq_tasks (id BIGINT PRIMARY KEY NOT NULL CHECK (id > 0 AND CAST(id AS BIGINT) = id),"
+    tasks = tasks + " title TEXT NOT NULL CHECK (length(title) > 0), done INTEGER NOT NULL CHECK (done IN (0,1)),"
+    tasks = tasks + " owner TEXT NOT NULL REFERENCES mitq_users(login))"
+    return db.exec(conn, users) and db.exec(conn, tasks) and db.exec(conn, "CREATE INDEX IF NOT EXISTS mitq_tasks_owner ON mitq_tasks(owner, id)")
+}
+
+fn addUser(conn, login, record, role, version) {
+    sql = "INSERT INTO mitq_users (login,password_hash,role,session_version,signup_order) SELECT $1,$2,$3,$4,COALESCE(MAX(signup_order),0)+1 FROM mitq_users"
+    return db.exec(conn, sql, [login, record, role, version])
+}
+
+fn saveTask(conn, id, title, done, owner) {
+    flag = 0
+    if done { flag = 1 }
+    return db.exec(conn, "INSERT INTO mitq_tasks (id,title,done,owner) VALUES ($1,$2,$3,$4)", [id, title, flag, owner])
+}
+
+fn migrate(conn) {
+    counts = db.query(conn, "SELECT (SELECT COUNT(*) FROM mitq_users), (SELECT COUNT(*) FROM mitq_tasks)")
+    if counts == false or counts[0][0] != "0" or counts[0][1] != "0" { return false }
+    old = http.load([1, [], []])
+    // [nextId, tasks] or [nextId, tasks, users]. Only the latter has owners.
+    if len(old) != 2 and len(old) != 3 { return false }
+    nextId = old[0]
+    tasks = old[1]
+    users = []
+    if len(old) == 3 { users = old[2] }
+    if nextId < 1 or len(tasks) > 200 or len(users) > 201 { return false }
+    if not db.exec(conn, "INSERT INTO mitq_meta VALUES (1,1,$1)", [nextId]) { return false }
     i = 0
+    hasAdmin = false
     repeat len(users) {
-        if users[i][0] == login { return i }
+        user = users[i]
+        if len(user) != 4 or not auth.validLogin(user[0]) or http.size(user[1]) != 118 { return false }
+        if user[3] < 1 or user[3] > 2147483647 { return false }
+        if user[0] == "admin" { hasAdmin = true }
+        if not addUser(conn, user[0], user[1], user[2], user[3]) { return false }
         i = i + 1
-    }
-    return -1
-}
-
-fn profile(user) {
-    return "{\"login\":" + http.json(user[0]) + ",\"role\":" + http.json(user[2]) + "}"
-}
-
-fn publicUsers(users) {
-    out = "["
-    i = 0
-    repeat len(users) {
-        if i > 0 { out = out + "," }
-        out = out + profile(users[i])
-        i = i + 1
-    }
-    return out + "]"
-}
-
-fn reject(state, status, reason) {
-    http.respond(status, "{\"error\":" + http.json(reason) + "}")
-    return state
-}
-
-fn commitChange(oldState, newState, status, body) {
-    if not http.save(newState) { return reject(oldState, 500, "Could not save changes") }
-    http.respond(status, body)
-    return newState
-}
-
-// A signed token alone never grants a role. The account must still match.
-fn currentUser(users) {
-    claims = auth.claims(http.bearer())
-    if len(claims) != 3 { return -1 }
-    i = findUser(users, claims[0])
-    if i < 0 { return -1 }
-    if users[i][2] != claims[1] or users[i][3] != claims[2] { return -1 }
-    return i
-}
-
-fn register(state, login, password) {
-    users = state[2]
-    if not auth.validLogin(login) {
-        return reject(state, 400, "Use 3-32 lowercase letters, digits or underscores, starting with a letter")
-    }
-    if login == "admin" or findUser(users, login) >= 0 {
-        return reject(state, 409, "Login unavailable")
-    }
-    if len(users) >= 200 { return reject(state, 409, "Account limit reached") }
-    record = auth.hash(password)
-    if record == "" { return reject(state, 400, "Password requires 15-128 printable ASCII characters including an English letter") }
-    user = [login, record, "user", 1]
-    return commitChange(state, [state[0], state[1], append(users, user)], 201, profile(user))
-}
-
-fn signIn(state, login, password) {
-    users = state[2]
-    i = findUser(users, login)
-    record = ""
-    if i >= 0 { record = users[i][1] }
-    if not auth.verify(password, record) or i < 0 {
-        return reject(state, 401, "Invalid login or password")
-    }
-    user = users[i]
-    token = auth.issue(user[0], user[2], user[3])
-    http.respond(200, "{\"access_token\":" + http.json(token) + ",\"token_type\":\"Bearer\",\"expires_in\":900,\"user\":" + profile(user) + "}")
-    return state
-}
-
-fn changeRole(state, actor, body) {
-    users = state[2]
-    login = http.field(body, "login", "")
-    role = http.field(body, "role", "")
-    if role != "admin" and role != "user" { return reject(state, 400, "Invalid role") }
-    if login == "admin" or login == users[actor][0] {
-        return reject(state, 403, "Cannot change this account")
-    }
-    i = findUser(users, login)
-    if i < 0 { return reject(state, 404, "Unknown user") }
-    if users[i][2] != role {
-        users[i][2] = role
-        users[i][3] = users[i][3] + 1
-    }
-    return commitChange(state, [state[0], state[1], users], 200, profile(users[i]))
-}
-
-fn taskJson(task) {
-    return "{\"id\":" + http.json(task[0]) + ",\"title\":" + http.json(task[1]) + ",\"done\":" + http.json(task[2]) + ",\"owner\":" + http.json(task[3]) + "}"
-}
-
-fn visible(task, user) { return user[2] == "admin" or task[3] == user[0] }
-
-fn listJson(tasks, user) {
-    result = "["
-    i = 0
-    repeat len(tasks) {
-        if visible(tasks[i], user) {
-            if result != "[" { result = result + "," }
-            result = result + taskJson(tasks[i])
-        }
-        i = i + 1
-    }
-    return result + "]"
-}
-
-fn route(state, request) {
-    method = request[0]
-    path = request[1]
-    body = request[3]
-    tasks = state[1]
-    users = state[2]
-    actor = currentUser(users)
-    if actor < 0 { return reject(state, 401, "Sign in required") }
-    user = users[actor]
-    if path == "/auth/me" and method == "GET" {
-        http.respond(200, profile(user))
-        return state
-    }
-    if path == "/auth/logout" and method == "POST" {
-        users[actor][3] = user[3] + 1
-        return commitChange(state, [state[0], tasks, users], 204, "")
-    }
-    if path == "/admin/users" {
-        if user[2] != "admin" { return reject(state, 403, "Admin role required") }
-        if method == "PATCH" { return changeRole(state, actor, body) }
-        if method != "GET" { return reject(state, 405, "Use GET or PATCH") }
-        http.respond(200, publicUsers(users))
-        return state
-    }
-    if path == "/health" and method == "GET" {
-        http.respond(200, "{\"status\":\"ok\"}")
-        return state
-    }
-    if path == "/tasks" {
-        if method == "GET" {
-            http.respond(200, listJson(tasks, user))
-            return state
-        }
-        if method == "POST" {
-            title = http.field(body, "title", "")
-            if title == "" or http.size(title) > 512 {
-                http.respond(400, "{\"error\":\"Expected title (1-512 UTF-8 bytes)\"}")
-                return state
-            }
-            if len(tasks) >= 200 {
-                http.respond(409, "{\"error\":\"Task limit reached\"}")
-                return state
-            }
-            task = [state[0], title, false, user[0]]
-            return commitChange(state, [state[0] + 1, append(tasks, task), users], 201, taskJson(task))
-        }
-        http.respond(405, "{\"error\":\"Use GET or POST\"}")
-        return state
     }
     i = 0
     repeat len(tasks) {
         task = tasks[i]
-        if visible(task, user) and path == "/tasks/" + http.json(task[0]) {
-            if method == "GET" {
-                http.respond(200, taskJson(task))
-                return state
-            }
-            if method == "PATCH" {
-                done = http.field(body, "done", false)
-                if done != http.field(body, "done", true) {
-                    http.respond(400, "{\"error\":\"Expected boolean done\"}")
-                    return state
-                }
-                tasks[i][2] = done
-                return commitChange(state, [state[0], tasks, users], 200, taskJson(tasks[i]))
-            }
-            if method == "DELETE" {
-                next = []
-                j = 0
-                repeat len(tasks) {
-                    if j != i { next = append(next, tasks[j]) }
-                    j = j + 1
-                }
-                return commitChange(state, [state[0], next, users], 204, "")
-            }
-            http.respond(405, "{\"error\":\"Use GET, PATCH or DELETE\"}")
-            return state
+        if (len(old) == 2 and len(task) != 3) or (len(old) == 3 and len(task) != 4) or task[0] < 1 or task[0] >= nextId { return false }
+        if http.size(task[1]) == 0 or http.size(task[1]) > 512 { return false }
+        owner = "admin"
+        if len(old) == 3 { owner = task[3] }
+        // Legacy tasks may precede the first administrator. A NULL hash
+        // reserves the owner, but grants neither login nor a valid session.
+        if owner == "admin" and not hasAdmin {
+            if not addUser(conn, "admin", db.null(), "admin", 1) { return false }
+            hasAdmin = true
         }
+        if not saveTask(conn, task[0], task[1], task[2], owner) { return false }
         i = i + 1
     }
-    http.respond(404, "{\"error\":\"Not found\"}")
-    return state
+    return true
 }
 
-// Upgrade previous snapshots without assigning old data to a new registrant.
-fn initialize(state) {
-    changed = false
-    if len(state) == 2 {
-        tasks = state[1]
-        i = 0
-        repeat len(tasks) {
-            tasks[i] = append(tasks[i], "admin")
-            i = i + 1
-        }
-        state = [state[0], tasks, []]
-        changed = true
+fn initialize(conn) {
+    meta = "CREATE TABLE IF NOT EXISTS mitq_meta (singleton INTEGER PRIMARY KEY CHECK (singleton = 1), schema_version INTEGER NOT NULL, next_id BIGINT NOT NULL CHECK (next_id BETWEEN 1 AND 9007199254740991 AND CAST(next_id AS BIGINT) = next_id))"
+    if not db.exec(conn, meta) { return false }
+    version = db.query(conn, "SELECT schema_version FROM mitq_meta WHERE singleton=1")
+    if version == false { return false }
+    if len(version) == 0 {
+        if not schema(conn) or not migrate(conn) { return false }
+    } else {
+        if version[0][0] != "1" { return false }
+        if db.query(conn, "SELECT id,title,done,owner FROM mitq_tasks LIMIT 0") == false { return false }
     }
-    if findUser(state[2], "admin") < 0 {
-        record = auth.adminHash()
-        if record != "" {
-            state[2] = append(state[2], ["admin", record, "admin", 1])
-            changed = true
-        }
+    admin = db.query(conn, "SELECT password_hash FROM mitq_users WHERE login='admin'")
+    if admin == false { return false }
+    if len(admin) > 0 and admin[0][0] != db.null() { return true }
+    record = auth.adminHash()
+    if record == "" { return true }
+    if len(admin) == 0 { return addUser(conn, "admin", record, "admin", 1) }
+    return db.exec(conn, "UPDATE mitq_users SET password_hash=$1 WHERE login='admin' AND password_hash IS NULL", [record])
+}
+
+// Handlers return [status, JSON]. No successful write is acknowledged
+// to the client until its SQL transaction has committed.
+fn reject(status, reason) {
+    return [status, "{\"error\":" + http.json(reason) + "}"]
+}
+
+fn failure() { return reject(500, "Database operation failed") }
+
+fn profile(login, role) {
+    return "{\"login\":" + http.json(login) + ",\"role\":" + http.json(role) + "}"
+}
+
+fn register(conn, login, password) {
+    if not auth.validLogin(login) {
+        return reject(400, "Use 3-32 lowercase letters, digits or underscores, starting with a letter")
     }
-    if changed and not http.save(state) { return [] }
-    return state
+    counts = db.query(conn, "SELECT COUNT(*), COUNT(CASE WHEN login=$1 THEN 1 END) FROM mitq_users WHERE password_hash IS NOT NULL", [login])
+    if counts == false { return failure() }
+    if login == "admin" or counts[0][1] != "0" { return reject(409, "Login unavailable") }
+    if num(counts[0][0]) >= 200 { return reject(409, "Account limit reached") }
+    record = auth.hash(password)
+    if record == "" { return reject(400, "Password requires 15-128 printable ASCII characters including an English letter") }
+    if not addUser(conn, login, record, "user", 1) { return failure() }
+    return [201, profile(login, "user")]
+}
+
+fn signIn(conn, login, password) {
+    rows = db.query(conn, "SELECT password_hash,role,session_version FROM mitq_users WHERE login=$1 AND password_hash IS NOT NULL", [login])
+    if rows == false { return failure() }
+    record = ""
+    if len(rows) > 0 { record = rows[0][0] }
+    if not auth.verify(password, record) or len(rows) == 0 {
+        return reject(401, "Invalid login or password")
+    }
+    role = rows[0][1]
+    token = auth.issue(login, role, num(rows[0][2]))
+    return [200, "{\"access_token\":" + http.json(token) + ",\"token_type\":\"Bearer\",\"expires_in\":900,\"user\":" + profile(login, role) + "}"]
+}
+
+fn currentUser(conn) {
+    claims = auth.claims(http.bearer())
+    if len(claims) != 3 { return [] }
+    return db.query(conn, "SELECT login,role FROM mitq_users WHERE login=$1 AND role=$2 AND session_version=$3 AND password_hash IS NOT NULL", claims)
+}
+
+fn publicUsers(conn) {
+    rows = db.query(conn, "SELECT login,role FROM mitq_users WHERE password_hash IS NOT NULL ORDER BY signup_order")
+    if rows == false { return failure() }
+    out = "["
+    i = 0
+    repeat len(rows) {
+        if i > 0 { out = out + "," }
+        out = out + profile(rows[i][0], rows[i][1])
+        i = i + 1
+    }
+    return [200, out + "]"]
+}
+
+fn changeRole(conn, actor, body) {
+    login = http.field(body, "login", "")
+    role = http.field(body, "role", "")
+    if role != "admin" and role != "user" { return reject(400, "Invalid role") }
+    if login == "admin" or login == actor { return reject(403, "Cannot change this account") }
+    if not auth.validLogin(login) { return reject(404, "Unknown user") }
+    rows = db.query(conn, "SELECT role FROM mitq_users WHERE login=$1", [login])
+    if rows == false { return failure() }
+    if len(rows) == 0 { return reject(404, "Unknown user") }
+    if role != rows[0][0] {
+        if not db.exec(conn, "UPDATE mitq_users SET role=$1,session_version=session_version+1 WHERE login=$2", [role, login]) { return failure() }
+    }
+    return [200, profile(login, role)]
+}
+
+fn taskJson(id, title, done, owner) {
+    return "{\"id\":" + http.json(id) + ",\"title\":" + http.json(title) + ",\"done\":" + http.json(done) + ",\"owner\":" + http.json(owner) + "}"
+}
+
+fn listTasks(conn, user) {
+    sql = "SELECT id,title,done,owner FROM mitq_tasks WHERE owner=$1 OR $2='admin' ORDER BY id"
+    rows = db.query(conn, sql, user)
+    if rows == false { return failure() }
+    result = "["
+    i = 0
+    repeat len(rows) {
+        task = rows[i]
+        if i > 0 { result = result + "," }
+        result = result + taskJson(num(task[0]), task[1], task[2] == "1", task[3])
+        i = i + 1
+    }
+    return [200, result + "]"]
+}
+
+fn createTask(conn, login, body) {
+    title = http.field(body, "title", "")
+    if title == "" or http.size(title) > 512 { return reject(400, "Expected title (1-512 UTF-8 bytes)") }
+    rows = db.query(conn, "SELECT next_id, (SELECT COUNT(*) FROM mitq_tasks) FROM mitq_meta WHERE singleton=1")
+    if rows == false or len(rows) != 1 { return failure() }
+    if num(rows[0][1]) >= 200 { return reject(409, "Task limit reached") }
+    id = num(rows[0][0])
+    if not saveTask(conn, id, title, false, login) { return failure() }
+    if not db.exec(conn, "UPDATE mitq_meta SET next_id=next_id+1 WHERE singleton=1") { return failure() }
+    return [201, taskJson(id, title, false, login)]
+}
+
+fn singleTask(conn, user, method, path, body) {
+    // Compare the canonical route without converting arbitrary input to a number.
+    sql = "SELECT id,title,done,owner FROM mitq_tasks WHERE '/tasks/' || CAST(id AS TEXT)=$1 AND (owner=$2 OR $3='admin')"
+    rows = db.query(conn, sql, [path, user[0], user[1]])
+    if rows == false { return failure() }
+    if len(rows) == 0 { return reject(404, "Not found") }
+    task = rows[0]
+    id = num(task[0])
+    if method == "GET" { return [200, taskJson(id, task[1], task[2] == "1", task[3])] }
+    if method == "PATCH" {
+        done = http.field(body, "done", false)
+        if done != http.field(body, "done", true) { return reject(400, "Expected boolean done") }
+        flag = 0
+        if done { flag = 1 }
+        if not db.exec(conn, "UPDATE mitq_tasks SET done=$1 WHERE id=$2", [flag, id]) { return failure() }
+        return [200, taskJson(id, task[1], done, task[3])]
+    }
+    if method == "DELETE" {
+        if not db.exec(conn, "DELETE FROM mitq_tasks WHERE id=$1", [id]) { return failure() }
+        return [204, ""]
+    }
+    return reject(405, "Use GET, PATCH or DELETE")
+}
+
+fn route(conn, request) {
+    method = request[0]
+    path = request[1]
+    body = request[3]
+    if path == "/auth/register" {
+        return register(conn, http.field(body, "login", ""), http.field(body, "password", ""))
+    }
+    actor = currentUser(conn)
+    if actor == false { return failure() }
+    if len(actor) == 0 { return reject(401, "Sign in required") }
+    user = actor[0]
+    if path == "/auth/me" and method == "GET" { return [200, profile(user[0], user[1])] }
+    if path == "/auth/logout" and method == "POST" {
+        if not db.exec(conn, "UPDATE mitq_users SET session_version=session_version+1 WHERE login=$1", [user[0]]) { return failure() }
+        return [204, ""]
+    }
+    if path == "/admin/users" {
+        if user[1] != "admin" { return reject(403, "Admin role required") }
+        if method == "PATCH" { return changeRole(conn, user[0], body) }
+        if method != "GET" { return reject(405, "Use GET or PATCH") }
+        return publicUsers(conn)
+    }
+    if path == "/health" and method == "GET" { return [200, "{\"status\":\"ok\"}"] }
+    if path == "/tasks" {
+        if method == "GET" { return listTasks(conn, user) }
+        if method == "POST" { return createTask(conn, user[0], body) }
+        return reject(405, "Use GET or POST")
+    }
+    return singleTask(conn, user, method, path, body)
+}
+
+fn dispatch(conn, request) {
+    if request[0] == "GET" { return route(conn, request) }
+    if not db.begin(conn) { return failure() }
+    // Serialize writes before checking roles, limits and allocating IDs.
+    if not db.exec(conn, "UPDATE mitq_meta SET next_id=next_id WHERE singleton=1") {
+        db.rollback(conn)
+        return failure()
+    }
+    result = route(conn, request)
+    if result[0] >= 400 {
+        db.rollback(conn)
+        return result
+    }
+    if not db.commit(conn) {
+        db.rollback(conn)
+        return failure()
+    }
+    return result
 }
 
 fn serve() {
     auth.init()
     port = http.port(8080)
-    http.listen(port)
-    state = initialize(http.load([1, [], []]))
-    if len(state) == 0 {
-        print "Cannot initialize accounts. Check the data directory."
-        http.close()
+    conn = db.connect("sqlite:mitq-data.sqlite3")
+    if conn == false {
+        print "Cannot open MITQ_DATABASE_URL", db.error()
         return false
     }
+    if not db.begin(conn) or not initialize(conn) or not db.commit(conn) {
+        print "Cannot initialize MITQ database. Check schema and mitq-data.json.", db.error()
+        db.rollback(conn)
+        db.close(conn)
+        return false
+    }
+    http.listen(port)
     print "MITQ Tasks API  http://127.0.0.1:" + http.json(port) + "/tasks"
-    // Bound CPU spent on password hashing. This window is local to the process.
     attempts = []
     resetAt = auth.now() + 60
     repeat 2147483647 {
@@ -253,23 +303,23 @@ fn serve() {
                 i = i + 1
             }
             if request[0] != "POST" {
-                reject(state, 405, "Use POST")
+                result = reject(405, "Use POST")
             } else {
                 if count >= 10 or len(attempts) >= 40 {
-                    reject(state, 429, "Wait before trying again")
+                    result = reject(429, "Wait before trying again")
                 } else {
                     attempts = append(attempts, login)
-                    password = http.field(request[3], "password", "")
-                    if path == "/auth/register" { state = register(state, login, password) }
-                    else { state = signIn(state, login, password) }
-                    password = ""
+                    if path == "/auth/register" { result = dispatch(conn, request) }
+                    else { result = signIn(conn, login, http.field(request[3], "password", "")) }
                 }
             }
-        } else { state = route(state, request) }
+        } else { result = dispatch(conn, request) }
+        http.respond(result[0], result[1])
         request = []
+        result = []
     }
     http.close()
-    return true
+    return db.close(conn)
 }
 
 serve()

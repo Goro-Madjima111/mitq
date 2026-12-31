@@ -6,7 +6,7 @@ fn pad(s,n) { return s+zeros(n-size(s)) }
 fn align(n,k) { return div(n+k-1,k)*k }
 apis=["GetStdHandle","WriteFile","ReadFile","VirtualAlloc","ExitProcess","GetConsoleOutputCP","SetConsoleOutputCP","GetLastError","GetConsoleMode","ReadConsoleW","WideCharToMultiByte"]
 extraApis=["GetEnvironmentVariableW","GetCommandLineW","CreateFileW","CloseHandle","CreateDirectoryW","DeleteFileW","FindFirstFileW","FindNextFileW","FindClose","CreatePipe","SetHandleInformation","GetSystemDirectoryW","CreateProcessW","WaitForSingleObject","GetExitCodeProcess","MultiByteToWideChar","GetModuleFileNameW","GetProcAddress","GetTempPathW","GetFullPathNameW","LoadLibraryExW","RemoveDirectoryW","FreeLibrary"]
-if withWeb or withHttp { i=0; repeat len(extraApis) { apis=append(apis,extraApis[i]); i=i+1 } }
+if withWeb or withHttp or withDb { i=0; repeat len(extraApis) { apis=append(apis,extraApis[i]); i=i+1 } }
 fn section(name,addr,n,off,flags) {
     return pad(name,8)+word(n)+word(addr)+word(align(n,512))+word(off)+zeros(12)+word(flags)
 }
@@ -98,7 +98,7 @@ fn primitives() {
     windows=0
     if os==1 { windows=1 }
     osCalls()
-    if withWeb or withHttp { winPrimitive() }
+    if withWeb or withHttp or withDb { winPrimitive() }
     if withWeb { webPrimitives() }
     x="\x48\x8b\x07"
     pair="\x48\x8b\x47\x08\x48\x8b\x0f"
@@ -202,6 +202,19 @@ fn enterFrame(id,pc) {
     }
 }
 fn nativeBuiltin(name) {
+    if get(state,8) {
+        if name=="db.sqlite" { return 31 }
+        if name=="db.postgres" { return 32 }
+        if name=="db.exec" { return 33 }
+        if name=="db.query" { return 34 }
+        if name=="db.begin" { return 35 }
+        if name=="db.commit" { return 36 }
+        if name=="db.rollback" { return 37 }
+        if name=="db.close" { return 38 }
+        if name=="db.error" { return 39 }
+        if name=="db.null" { return 40 }
+        if name=="db.connect" { return 41 }
+    }
     if get(state,7) {
         if name=="auth.init" { return 23 }
         if name=="auth.validLogin" { return 24 }
@@ -261,7 +274,7 @@ fn generate() {
     rel("\xe9",boundary)
     primitives()
     }
-    if withAuth { authPrimitives() }
+    if withForeign { foreignPrimitives() }
     if withWeb { linuxPrimitives(); if os>=3 { cocoaPrimitives() } }
     locals=false
     pc=0
@@ -428,7 +441,7 @@ fn generate() {
     else { emitBytes("\x48\x8d\x05\x01\x00\x00\x00\xc3") }
     if get(state,4)==1 { emitBytes(__io("assets")) } else { emitBytes(q(0)) }
     }
-    if (withWeb or withAuth) and os>=3 { set(labels,objBase+size(symbols),align(4096+here(),16384)-4096) }
+    if (withWeb or withForeign) and os>=3 { set(labels,objBase+size(symbols),align(4096+here(),16384)-4096) }
     return finish()
 }
 

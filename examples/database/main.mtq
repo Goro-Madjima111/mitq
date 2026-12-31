@@ -1,0 +1,59 @@
+import db
+import http
+
+// Set MITQ_DATABASE_URL and MITQ_API_TOKEN before starting this service.
+// SQLite and PostgreSQL use the same schema, queries and HTTP routes.
+fn route(conn, request) {
+    if request[1] != "/notes" {
+        return http.respond(404, "{\"error\":\"Not found\"}")
+    }
+    if request[0] == "POST" {
+        title = http.field(request[3], "title", "")
+        if title == "" or http.size(title) > 512 {
+            return http.respond(400, "{\"error\":\"Expected title (1-512 bytes)\"}")
+        }
+        if not db.exec(conn, "INSERT INTO mitq_notes (title) VALUES ($1)", [title]) {
+            return http.respond(500, "{\"error\":\"Could not save note\"}")
+        }
+        return http.respond(201, "{\"title\":" + http.json(title) + "}")
+    }
+    if request[0] == "GET" {
+        rows = db.query(conn, "SELECT title FROM mitq_notes ORDER BY created_at DESC, title LIMIT 100")
+        if rows == false {
+            return http.respond(500, "{\"error\":\"Could not read notes\"}")
+        }
+        titles = []
+        i = 0
+        repeat len(rows) {
+            titles = append(titles, rows[i][0])
+            i = i + 1
+        }
+        return http.respond(200, http.json(titles))
+    }
+    return http.respond(405, "{\"error\":\"Use GET or POST\"}")
+}
+
+fn serve() {
+    http.requireBearer()
+    conn = db.connect()
+    if conn == false {
+        print db.error()
+        return false
+    }
+    schema = "CREATE TABLE IF NOT EXISTS mitq_notes (title TEXT NOT NULL, created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP)"
+    if not db.exec(conn, schema) {
+        print db.error()
+        db.close(conn)
+        return false
+    }
+    port = http.port(8080)
+    http.listen(port)
+    print "MITQ Notes http://127.0.0.1:" + http.json(port) + "/notes"
+    repeat 2147483647 {
+        route(conn, http.accept())
+    }
+    http.close()
+    return db.close(conn)
+}
+
+serve()

@@ -3,6 +3,38 @@ on: [push, pull_request]
 permissions:
   contents: read
 jobs:
+  postgres:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: mitq_test
+          POSTGRES_PASSWORD: local_ci_only
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U mitq_test"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Test the SQL package against a disposable PostgreSQL instance
+        env:
+          MITQ_TEST_POSTGRES: '1'
+          PGHOST: 127.0.0.1
+          PGPORT: ${{ job.services.postgres.ports[5432] }}
+          PGUSER: mitq_test
+          PGDATABASE: mitq_test
+          PGPASSWORD: local_ci_only
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libpq5 libsqlite3-0
+          chmod +x dist/mitq-linux-amd64
+          node tests/native-db.mjs dist/mitq-linux-amd64
+          node tests/native-http.mjs dist/mitq-linux-amd64
   native:
     strategy:
       fail-fast: false
@@ -31,6 +63,7 @@ jobs:
           if ($IsMacOS) { codesign --verify --verbose $exe }
       - run: node tests/freestanding.mjs
       - run: node tests/native-http.mjs ${{ env.MITQ_EXE }}
+      - run: node tests/native-db.mjs ${{ env.MITQ_EXE }}
       - if: runner.os == 'Linux'
         name: Verify HTTPS against the production proxy rules
         run: |

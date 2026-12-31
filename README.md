@@ -42,11 +42,29 @@ MITQ — язык для консольных и оконных приложен
 
 Пакеты `http` и `auth` позволяют писать на MITQ серверы для сайтов и настольных приложений. [Сервер задач](examples/backend/main.mtq) показывает регистрацию, вход по паролю, JWT на 15 минут, роли `user` и `admin` и разделение данных между пользователями.
 
-Установите пакеты командами `mitq install http` и `mitq install auth`. Задайте серверу `MITQ_JWT_SECRET` из 64 случайных шестнадцатеричных символов. Запустите `mitq examples/backend/main.mtq`. Локальный адрес по умолчанию — `127.0.0.1:8080`. При обновлении с общего токена сделайте резервную копию данных и создайте новый секрет. Ключ подписи остаётся на сервере.
+Установите пакеты командами `mitq install http`, `mitq install auth` и `mitq install db`. Для новой базы задайте `MITQ_JWT_SECRET` из 64 случайных шестнадцатеричных символов. При переносе существующих пользователей сохраните их прежний ключ подписи. По умолчанию сервер использует SQLite (`mitq-data.sqlite3`). Для PostgreSQL задайте `MITQ_DATABASE_URL` до первого запуска. Запустите `mitq examples/backend/main.mtq`. Локальный адрес по умолчанию — `127.0.0.1:8080`. При обновлении с общего токена сделайте резервную копию данных и создайте новый секрет. Ключ подписи остаётся на сервере.
 
 [Локальный запуск и запросы](examples/backend/README.md) · [HTTPS через Caddy и запуск в systemd](examples/backend/SERVER.md) · [Готовые сборки для пяти платформ](MITQ-Backend.zip)
 
 Для обновления архива сервера из исходников выполните `.\build.ps1 -All`, затем `.\compiler\native\package-backend.ps1`. Для проверки HTTPS нужен Caddy, например `node tests/native-backend-tls.mjs dist/mitq.exe C:\Tools\caddy.exe`.
+
+## SQLite и PostgreSQL
+
+Выполните `mitq install db` для работы с SQL. Для [API заметок](examples/database/README.md) также нужен `mitq install http`. Выберите базу через `MITQ_DATABASE_URL` и задайте `MITQ_API_TOKEN` для доступа к этому примеру. Один исполняемый файл работает с обеими СУБД.
+
+```mitq
+import db
+
+conn = db.sqlite(":memory:")
+if conn == false {
+    print db.error()
+} else {
+    print db.query(conn, "SELECT $1 + $2", [20, 22])
+    db.close(conn)
+}
+```
+
+[Подключение, параметры запросов и транзакции](examples/database/README.md) · [Код сервера](examples/database/main.mtq)
 
 ## Менеджер пакетов и WebView
 
@@ -98,6 +116,7 @@ mitq examples/desk/main.mtq
 node tests/freestanding.mjs
 node tests/native-images.mjs
 node tests/native-http.mjs dist/mitq.exe
+node tests/native-db.mjs dist/mitq.exe
 node tests/native-https.mjs dist/mitq.exe
 node tests/native-webview.mjs dist/mitq.exe
 ```

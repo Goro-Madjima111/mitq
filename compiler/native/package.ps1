@@ -23,9 +23,10 @@ try {
     foreach ($name in 'WebView2Loader.dll','WebView2-LICENSE.txt','WebView2-NOTICE.txt') {
         Add-MITQFile "dist/$name" "windows-amd64/$name"
     }
-    foreach ($folder in 'desktop','desk','backend','estimate','packages') {
+    foreach ($folder in 'desktop','desk','backend','estimate','packages','database') {
         foreach ($file in (Get-ChildItem -LiteralPath "$root/examples/$folder" -File)) {
             if ($file.Name -in "mitq-data.json","mitq-data.json.tmp") { continue }
+            if ($file.Name -match '\.(sqlite3?|db)(-.*)?$') { continue }
             if ($file.Name -match '^(backend\.env(\..*)?|\.env(\..*)?)$|\.(pem|key|pfx|p12)$') { continue }
             $path="examples/$folder/$($file.Name)"
             Add-MITQFile $path $path

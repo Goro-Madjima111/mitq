@@ -137,5 +137,21 @@
       "http.close()"
     ],
     "description": "Check a signed MITQ JWT and show its subject (set MITQ_JWT_SECRET)"
+  },
+  "MITQ SQL query": {
+    "prefix": "dbquery",
+    "body": [
+      "import db",
+      "",
+      "conn = db.connect()",
+      "if conn == false {",
+      "    print db.error()",
+      "} else {",
+      "    rows = db.query(conn, \"SELECT title FROM mitq_notes WHERE title = \\$1\", [\"${1:Hello}\"])",
+      "    if rows == false { print db.error() } else { print rows }",
+      "    db.close(conn)",
+      "}"
+    ],
+    "description": "Parameterized SQL query (set MITQ_DATABASE_URL, run the notes example first)"
   }
 }

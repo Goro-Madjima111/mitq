@@ -12,7 +12,7 @@ fn mach(code) {
     textLimit=limit
     commands=11
     bindings=""
-    if withWeb or withAuth {
+    if withWeb or withForeign {
         // LC_DYLD_INFO_ONLY: libSystem (ordinal 1), pointer binds in segment 2.
         bindings="\x11\x51\x72\x00\x40_dlopen\x00\x90\x40_dlsym\x00\x90\x00"
         commands=12
@@ -25,10 +25,10 @@ fn mach(code) {
     cmds=machSegment("__PAGEZERO",q(0),baseAddress,0,0,0,0)
     cmds=cmds+machSegment("__TEXT",baseAddress,q(textLimit),0,textLimit,5,1)
     cmds=cmds+pad("__text",16)+pad("__TEXT",16)+word(4096)+word(1)+q(size(code))+word(4096)+word(4)+q(0)+word(0x80000400p0)+zeros(12)
-    if withWeb or withAuth { cmds=cmds+machSegment("__DATA",word(textLimit)+word(1),q(16384),textLimit,16384,3,0) }
+    if withWeb or withForeign { cmds=cmds+machSegment("__DATA",word(textLimit)+word(1),q(16384),textLimit,16384,3,0) }
     cmds=cmds+machSegment("__LINKEDIT",word(limit)+word(1),q(align(linkBytes,16384)),limit,linkBytes,1,0)
     info=zeros(40)
-    if withWeb or withAuth { info=zeros(8)+word(limit)+word(size(bindings))+zeros(24) }
+    if withWeb or withForeign { info=zeros(8)+word(limit)+word(size(bindings))+zeros(24) }
     cmds=cmds+word(0x80000022p0)+word(48)+info
     cmds=cmds+word(2)+word(24)+word(limit+64)+word(0)+word(limit+64)+word(16)
     cmds=cmds+word(11)+word(80)+zeros(72)

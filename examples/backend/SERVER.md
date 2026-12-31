@@ -8,21 +8,60 @@
 
 Для примера нужен Linux с systemd, glibc, OpenSSL 3 (`libcrypto.so.3`) и [установленным Caddy со службой](https://caddyserver.com/docs/install). Конфигурация проверена на Caddy 2.11.9. Направьте DNS-запись A домена на сервер. Добавьте AAAA только при рабочем IPv6. Разрешите входящие TCP-соединения на 80 и 443 в сетевом экране сервера и у провайдера. Это нужно для [автоматического HTTPS Caddy](https://caddyserver.com/docs/automatic-https).
 
-Распакуйте `MITQ-Backend.zip` и откройте терминал в его каталоге. Для процессора ARM64 замените `linux-amd64` на `linux-arm64`. Команды рассчитаны на выделенный сервер без другого приложения с таким же именем.
+Распакуйте `MITQ-Backend.zip` и откройте терминал в его каталоге. Для ARM64 замените `linux-amd64` на `linux-arm64`. В Debian или Ubuntu установите `libsqlite3-0` для SQLite либо `libpq5` для PostgreSQL.
+
+**Обновление работающей службы.** Сначала остановите её командой `sudo systemctl stop mitq-backend`. Сохраните резервную копию данных и файла `/etc/mitq/backend.env`. Если в нём уже есть `MITQ_JWT_SECRET`, сохраните этот ключ. Для старой версии с общим `MITQ_API_TOKEN` замените его новым `MITQ_JWT_SECRET`, полученным через `openssl rand -hex 32`. Задайте целевую СУБД до первого запуска. Файл `/var/lib/mitq-backend/mitq-data.json` должен быть доступен службе для [однократного импорта](README.md). Не запускайте старую и новую версии одновременно.
 
 ```sh
 sudo install -m 0755 linux-amd64/MITQ-Backend /usr/local/bin/MITQ-Backend
 sudo install -d -m 0700 /etc/mitq
-sudo sh -c 'set -eC; umask 077; key=$(openssl rand -hex 32); printf "MITQ_JWT_SECRET=%s\n" "$key" > /etc/mitq/backend.env'
 sudo install -m 0644 mitq-backend.service /etc/systemd/system/mitq-backend.service
+```
+
+Только на новой установке создайте файл с ключом. Команда откажется заменить существующий файл.
+
+```sh
+sudo sh -c 'set -eC; umask 077; key=$(openssl rand -hex 32); printf "MITQ_JWT_SECRET=%s\n" "$key" > /etc/mitq/backend.env'
+```
+
+### Выбор хранилища
+
+**SQLite.** Служба работает с `DynamicUser=yes` в каталоге `/var/lib/mitq-backend`. По умолчанию создаётся файл `mitq-data.sqlite3`. Для резервной копии остановите процесс, скопируйте каталог состояния со всеми сопутствующими файлами в защищённое место и снова запустите службу.
+
+**PostgreSQL.** Подготовьте базу и роль согласно [руководству](README.md). Через `sudoedit /etc/mitq/backend.env` добавьте строки, подставив свои параметры.
+
+```ini
+MITQ_DATABASE_URL=postgresql:
+PGHOST=127.0.0.1
+PGPORT=5432
+PGDATABASE=tasks
+PGUSER=tasks_app
+PGCONNECT_TIMEOUT=5
+```
+
+Для удалённого PostgreSQL укажите DNS-имя сервера, `PGSSLMODE=verify-full` и `PGSSLROOTCERT` с доступным службе файлом доверенного сертификата. TLS в Caddy защищает соединения HTTP-клиентов с API. Подключение к PostgreSQL настраивается отдельно.
+
+Если для входа нужен пароль, создайте от имени root файл `/etc/mitq/pgpass` в [формате libpq](https://www.postgresql.org/docs/current/libpq-pgpass.html) с правами `0600`. При поддержке [LoadCredential в systemd](https://www.freedesktop.org/software/systemd/man/latest/systemd.exec.html#LoadCredential=ID:PATH) добавьте через `sudo systemctl edit mitq-backend` следующие строки. Служба получит собственную доступную только ей копию файла.
+
+```ini
+[Service]
+LoadCredential=pgpass:/etc/mitq/pgpass
+Environment=PGPASSFILE=%d/pgpass
+```
+
+Для резервного копирования используйте [pg_dump](https://www.postgresql.org/docs/current/backup-dump.html) или штатный механизм вашего сервера PostgreSQL. Включите в резервную копию все три таблицы, в том числе `mitq_meta`.
+
+### Запуск
+
+```sh
 sudo systemctl daemon-reload
 sudo systemctl enable --now mitq-backend
 sudo systemctl status mitq-backend --no-pager
 ```
 
-Команда генерации откажется перезаписывать существующий файл. При повторной установке сохраните ключ подписи. При переходе с `MITQ_API_TOKEN` сначала остановите службу, создайте резервную копию данных и замените старую строку в файле через `sudoedit /etc/mitq/backend.env` на `MITQ_JWT_SECRET` с новым значением из `openssl rand -hex 32`. Не используйте старый общий токен для подписи. Служба запускается с динамическим пользователем, а данные остаются в `/var/lib/mitq-backend/mitq-data.json` после перезапуска. Для резервного копирования остановите службу, скопируйте файл и запустите службу снова.
+После обновления проверьте вход и доступ к прежним задачам. Переместите исходный JSON из рабочего каталога в защищённый архив. Переключение между уже заполненными SQL-базами не переносит данные.
 
-Для создания администратора с логином `admin` сгенерируйте пароль командой `openssl rand -hex 24`, добавьте в начало `Admin-` и сохраните пароль в менеджере паролей. Через `sudoedit /etc/mitq/backend.env` добавьте строку `MITQ_ADMIN_PASSWORD=ваш_пароль`, подставив полученное значение. Выполните `sudo systemctl restart mitq-backend`. После успешного запуска удалите строку с паролем и ещё раз перезапустите службу. Переменная учитывается только при создании администратора. Старые задачи при обновлении принадлежат ему.
+Для создания администратора с логином `admin` сгенерируйте пароль командой `openssl rand -hex 24`, добавьте в начало `Admin-` и сохраните пароль в менеджере паролей. Через `sudoedit /etc/mitq/backend.env` добавьте строку `MITQ_ADMIN_PASSWORD=ваш_пароль`, подставив полученное значение. Выполните `sudo systemctl restart mitq-backend`. После успешного запуска удалите строку с паролем и ещё раз перезапустите службу. Переменная учитывается только при создании администратора. Администратору назначаются только задачи старого формата без владельцев.
 
 Проверьте, что доступ без токена закрыт. Ожидается `401` и заголовок `WWW-Authenticate: Bearer`.
 
@@ -84,7 +123,7 @@ unset token
 | 409 | Занятый логин или лимит записей |
 | 413 | Ограничение тела запроса в 64 КиБ |
 | 429 | Подождите до следующего минутного окна входа и регистрации |
-| 502 | Статус службы MITQ, наличие libcrypto.so.3, внутренний порт и журнал `journalctl -u mitq-backend -n 50` |
+| 502 | Статус службы MITQ, настройки базы, доступность libcrypto.so.3 и библиотеки выбранной СУБД, внутренний порт и журнал `journalctl -u mitq-backend -n 50` |
 | Нет сертификата | DNS, доступность портов и `journalctl -u caddy -n 50` |
 
 ## Локальная проверка TLS без домена

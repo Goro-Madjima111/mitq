@@ -40,6 +40,10 @@
     },
     {
       "name": "support.function.mitq",
+      "match": "(?<=db\\.)(sqlite|postgres|connect|exec|query|begin|commit|rollback|close|error|null)\\b"
+    },
+    {
+      "name": "support.function.mitq",
       "match": "(?<=auth\\.)(init|validLogin|hash|verify|adminHash|issue|claims|now)\\b"
     },
     {

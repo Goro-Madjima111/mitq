@@ -1,0 +1,398 @@
+// SQL package. +816 connection table (permanent), +824 last error (GC root),
+// +832 last connection ID, +840 SQLite, +848 libpq. No native pointer
+// leaves the runtime. Reusing a slot never reactivates a closed handle.
+fn dbId(name) {
+    if same(name,"db.sqlite") { return 31 }
+    if same(name,"db.postgres") { return 32 }
+    if same(name,"db.exec") { return 33 }
+    if same(name,"db.query") { return 34 }
+    if same(name,"db.begin") { return 35 }
+    if same(name,"db.commit") { return 36 }
+    if same(name,"db.rollback") { return 37 }
+    if same(name,"db.close") { return 38 }
+    if same(name,"db.error") { return 39 }
+    if same(name,"db.null") { return 40 }
+    if same(name,"db.connect") { return 41 }
+    return 0
+}
+fn dbFail(message) {
+    store(base()+824,message)
+    return truth(0)
+}
+fn dbOpenLibrary(pg) {
+    slot=base()+840+pg*8
+    if load(slot) { return load(slot) }
+    if platform()==1 {
+        if pg {
+            buf=text(65536)
+            n=GetEnvironmentVariableW(winString("MITQ_LIBPQ"),buf+16,32768,0,0,0,0,0)
+            if n>=32768 { return 0 }
+            if n { dll=LoadLibraryExW(buf+16,0,2304,0,0,0,0,0) }
+            else { dll=LoadLibraryExW(winString("libpq.dll"),0,2560,0,0,0,0,0) }
+        } else { dll=LoadLibraryExW(winString("winsqlite3.dll"),0,2048,0,0,0,0,0) }
+    } else {
+        if load(nativeLoader())==0 { return 0 }
+        if pg {
+            name="libpq.so.5"
+            if archId()>=3 { name="libpq.5.dylib" }
+        } else {
+            name="libsqlite3.so.0"
+            if archId()>=3 { name="/usr/lib/libsqlite3.dylib" }
+        }
+        path=name+16
+        if pg {
+            custom=environment("MITQ_LIBPQ")
+            if custom {
+                if load8(custom)!=47 { return 0 }
+                path=custom
+            }
+        }
+        dll=nativeCall(load(nativeLoader()),path,2,0,0,0,0,0,0,0)
+    }
+    store(slot,dll)
+    return dll
+}
+fn dbProc(pg,name) {
+    dll=load(base()+840+pg*8)
+    if platform()==1 { p=GetProcAddress(dll,name+16,0,0,0,0,0,0) }
+    else { p=nativeCall(load(nativeLoader()+8),dll,name+16,0,0,0,0,0,0,0) }
+    if p==0 { fail(join2("Missing database function: ",name)) }
+    return p
+}
+fn sqlite(name,a,b,c,d,e) {
+    p=dbProc(0,name)
+    if platform()==1 { return winCall(p,a,b,c,d,e,0,0,0,0,0,0,0) }
+    return nativeCall(p,a,b,c,d,e,0,0,0,0)
+}
+fn pq(name,a,b,c) {
+    p=dbProc(1,name)
+    if platform()==1 { return api(p,a,b,c,0) }
+    return nativeCall(p,a,b,c,0,0,0,0,0,0)
+}
+fn dbText(s) {
+    if load(s)!=3 { return 0 }
+    n=load(s+8)
+    if n>1048576 or not validUtf8(s+16,n) { return 0 }
+    p=s+16
+    repeat n {
+        if load8(p)==0 { return 0 }
+        p=p+1
+    }
+    return 1
+}
+fn dbSlot(id) {
+    table=load(base()+816)
+    if table==0 {
+        table=alloc(32*24)
+        store(base()+816,table)
+    }
+    repeat 32 {
+        if load(table)==id { return table }
+        table=table+24
+    }
+    return 0
+}
+fn dbConnect(pg,name) {
+    if not dbText(name) { return dbFail("Expected UTF-8 connection string without NUL") }
+    slot=dbSlot(0)
+    if slot==0 { return dbFail("Connection limit reached") }
+    if dbOpenLibrary(pg)==0 {
+        if pg { return dbFail("Cannot load libpq. Check MITQ_LIBPQ and its dependencies") }
+        return dbFail("Cannot load SQLite 3")
+    }
+    if pg {
+        conn=pq("PQconnectdb",name+16,0,0)
+        if conn==0 { return dbFail("PostgreSQL connection failed") }
+        if pq("PQstatus",conn,0,0)!=0 or pq("PQsetClientEncoding",conn,"UTF8"+16,0)!=0 {
+            pq("PQfinish",conn,0,0)
+            return dbFail("PostgreSQL connection failed. Check server, database and credentials")
+        }
+    } else {
+        out=text(8)
+        rc=sqlite("sqlite3_open_v2",name+16,out+16,6,0,0)
+        conn=load(out+16)
+        if rc!=0 {
+            if conn { sqlite("sqlite3_close",conn,0,0,0,0) }
+            return dbFail("Cannot open SQLite database")
+        }
+        sqlite("sqlite3_busy_timeout",conn,3000,0,0,0)
+        if sqlite("sqlite3_exec",conn,"PRAGMA foreign_keys=ON"+16,0,0,0)!=0 {
+            sqlite("sqlite3_close",conn,0,0,0,0)
+            return dbFail("Cannot enable SQLite foreign keys")
+        }
+    }
+    id=load(base()+832)+1
+    store(base()+832,id)
+    store(slot,id)
+    store(slot+8,pg)
+    store(slot+16,conn)
+    return integer(id)
+}
+// Read only the configured server-side variable, never a client-supplied URL.
+fn dbConfigured(fallback) {
+    url=fallback
+    if platform()==1 {
+        buf=text(65536)
+        n=GetEnvironmentVariableW(winString("MITQ_DATABASE_URL"),buf+16,32768,0,0,0,0,0)
+        if n>=32768 { return dbFail("MITQ_DATABASE_URL too long") }
+        if n { url=fromWide(buf+16) }
+    } else {
+        p=environment("MITQ_DATABASE_URL")
+        if p {
+            n=0
+            repeat 32768 { if load8(p+n)!=0 { n=n+1 } }
+            if n>=32768 { return dbFail("MITQ_DATABASE_URL too long") }
+            url=text(n)
+            copy(url+16,p,n)
+        }
+    }
+    if url==0 { return dbFail("Set MITQ_DATABASE_URL") }
+    if not dbText(url) { return dbFail("Invalid database URL") }
+    n=load(url+8)
+    if n>7 and equalBytes(url+16,"sqlite:"+16,7) { return dbConnect(0,slice(url,7,n)) }
+    if same(url,"postgresql:") { return dbConnect(1,"") }
+    if (n>=13 and equalBytes(url+16,"postgresql://"+16,13)) or (n>=11 and equalBytes(url+16,"postgres://"+16,11)) {
+        return dbConnect(1,url)
+    }
+    return dbFail("Expected sqlite:path, postgresql: or postgresql:// URL")
+}
+fn dbDisconnect(slot) {
+    conn=load(slot+16)
+    if load(slot+8) { pq("PQfinish",conn,0,0) }
+    else {
+        if sqlite("sqlite3_close",conn,0,0,0,0)!=0 { return dbFail("SQLite connection busy") }
+    }
+    store(slot,0)
+    store(slot+16,0)
+    return truth(1)
+}
+// SQL NULL is the language's empty return value. Text results preserve
+// decimal and int64 precision. Binary columns must be encoded in SQL.
+fn dbCell(p,n) {
+    if p==0 or n<0 or n>1048576 or not validUtf8(p,n) { return 0 }
+    v=text(n)
+    copy(v+16,p,n)
+    return v
+}
+fn dbParam(v) {
+    if load(v)==3 {
+        if dbText(v) { return v }
+        return 0
+    }
+    if load(v)==5 { return v }
+    if load(v)==2 { return jsonEncode(v) }
+    if load(v)==1 and band(load(v+8)/unit(),2047)!=2047 { return jsonEncode(v) }
+    return 0
+}
+fn sqliteFailure(conn) {
+    code=sqlite("sqlite3_extended_errcode",conn,0,0,0,0)
+    return dbFail(join2("SQLite error ",jsonEncode(integer(code))))
+}
+// SQLite numbers named placeholders by first appearance. Map $N to
+// argument N explicitly, even when the SQL mentions $2 before $1.
+fn sqliteBind(stmt,params) {
+    count=load(params+8)
+    if sqlite("sqlite3_bind_parameter_count",stmt,0,0,0,0)!=count { return 0 }
+    used=text(count)
+    i=0
+    repeat count {
+        i=i+1
+        name=sqlite("sqlite3_bind_parameter_name",stmt,i,0,0,0)
+        pos=i
+        if name {
+            if load8(name)!=36 or load8(name+1)==48 { return 0 }
+            name=name+1
+            pos=0
+            repeat 4 {
+                digit=load8(name)
+                if digit {
+                    if digit<48 or digit>57 { return 0 }
+                    pos=pos*10+digit-48
+                    name=name+1
+                }
+            }
+            if load8(name)!=0 or pos<1 or pos>count { return 0 }
+        }
+        if load8(used+15+pos) { return 0 }
+        store8(used+15+pos,1)
+        v=load(params+8+pos*8)
+        kind=load(v)
+        if kind==5 { rc=sqlite("sqlite3_bind_null",stmt,i,0,0,0) }
+        else {
+            if kind==2 { rc=sqlite("sqlite3_bind_int64",stmt,i,load(v+8),0,0) }
+            else {
+                if kind==1 {
+                    if band(load(v+8)/unit(),2047)==2047 { return 0 }
+                    if asFloat(value(v))==load(v+8) { rc=sqlite("sqlite3_bind_int64",stmt,i,value(v),0,0) }
+                    else { rc=bindDouble(dbProc(0,"sqlite3_bind_double"),stmt,i,load(v+8)) }
+                } else {
+                    s=dbParam(v)
+                    if s==0 { return 0 }
+                    rc=sqlite("sqlite3_bind_text",stmt,i,s+16,load(s+8),-1)
+                }
+            }
+        }
+        if rc!=0 { return 0 }
+    }
+    return 1
+}
+fn sqliteRows(conn,stmt,wantRows) {
+    cols=sqlite("sqlite3_column_count",stmt,0,0,0,0)
+    if wantRows and cols>256 { return dbFail("Too many columns") }
+    rows=array(8)
+    count=0
+    bytes=0
+    repeat 2147483647 {
+        rc=sqlite("sqlite3_step",stmt,0,0,0,0)
+        if rc==101 {
+            if not wantRows { return truth(1) }
+            store(rows+8,count)
+            return rows
+        }
+        if rc!=100 { return sqliteFailure(conn) }
+        if wantRows {
+            if count>=10000 or (count+1)*cols>100000 { return dbFail("Too many rows or cells. Use LIMIT") }
+            if count==load(rows+8) {
+                bigger=array(count*2)
+                copy(bigger+16,rows+16,count*8)
+                rows=bigger
+            }
+            row=array(cols)
+            j=0
+            repeat cols {
+                kind=sqlite("sqlite3_column_type",stmt,j,0,0,0)
+                if kind==4 { return dbFail("Use hex() for SQLite BLOB columns") }
+                if kind==5 { cell=box(5,0) }
+                else {
+                    p=sqlite("sqlite3_column_text",stmt,j,0,0,0)
+                    n=sqlite("sqlite3_column_bytes",stmt,j,0,0,0)
+                    bytes=bytes+n
+                    if bytes>8388608 { return dbFail("Query result exceeds 8 MiB") }
+                    cell=dbCell(p,n)
+                    if cell==0 { return dbFail("Invalid UTF-8 or oversized field") }
+                }
+                store(row+16+8*j,cell)
+                j=j+1
+            }
+            store(rows+16+8*count,row)
+            count=count+1
+        }
+    }
+    return dbFail("SQLite step limit")
+}
+fn sqliteRun(conn,sql,params,wantRows) {
+    out=text(16)
+    if sqlite("sqlite3_prepare_v2",conn,sql+16,load(sql+8),out+16,out+24)!=0 { return sqliteFailure(conn) }
+    stmt=load(out+16)
+    if stmt==0 { return dbFail("Empty statement") }
+    end=sql+16+load(sql+8)
+    if jsonSpace(load(out+24),end)!=end { result=dbFail("Only one SQL statement is allowed") }
+    else {
+        if sqliteBind(stmt,params) { result=sqliteRows(conn,stmt,wantRows) }
+        else { result=dbFail("Invalid SQLite parameters. Use ? or $1, $2, ...") }
+    }
+    sqlite("sqlite3_finalize",stmt,0,0,0,0)
+    return result
+}
+fn postgresRows(res) {
+    count=pq("PQntuples",res,0,0)
+    cols=pq("PQnfields",res,0,0)
+    if count>10000 or cols>256 or count*cols>100000 { return dbFail("Too many rows, columns or cells. Use LIMIT") }
+    rows=array(count)
+    bytes=0
+    i=0
+    repeat count {
+        row=array(cols)
+        j=0
+        repeat cols {
+            if pq("PQgetisnull",res,i,j) { cell=box(5,0) }
+            else {
+                n=pq("PQgetlength",res,i,j)
+                bytes=bytes+n
+                if bytes>8388608 { return dbFail("Query result exceeds 8 MiB") }
+                cell=dbCell(pq("PQgetvalue",res,i,j),n)
+                if cell==0 { return dbFail("Invalid UTF-8 or oversized field") }
+            }
+            store(row+16+8*j,cell)
+            j=j+1
+        }
+        store(rows+16+8*i,row)
+        i=i+1
+    }
+    return rows
+}
+fn postgresRun(slot,sql,params,wantRows) {
+    conn=load(slot+16)
+    count=load(params+8)
+    values=text(count*8)
+    i=0
+    repeat count {
+        s=dbParam(load(params+16+i*8))
+        if s==0 { return dbFail("Invalid PostgreSQL parameter") }
+        if load(s)!=5 { store(values+16+i*8,s+16) }
+        i=i+1
+    }
+    f=dbProc(1,"PQexecParams")
+    if platform()==1 { res=winCall(f,conn,sql+16,count,0,values+16,0,0,0,0,0,0,0) }
+    else { res=nativeCall(f,conn,sql+16,count,0,values+16,0,0,0,0) }
+    if res==0 { return dbFail("PostgreSQL execution failed") }
+    status=pq("PQresultStatus",res,0,0)
+    if status==1 or status==2 {
+        if wantRows { result=postgresRows(res) }
+        else { result=truth(1) }
+    } else {
+        if status==3 or status==4 or status==8 {
+            // libpq enters streaming mode for COPY. Never reuse that connection.
+            pq("PQclear",res,0,0)
+            dbDisconnect(slot)
+            return dbFail("COPY is unsupported. Connection closed")
+        }
+        message="PostgreSQL execution failed"
+        code=pq("PQresultErrorField",res,67,0)
+        if code { message=join2("PostgreSQL SQLSTATE ",dbCell(code,5)) }
+        result=dbFail(message)
+    }
+    pq("PQclear",res,0,0)
+    return result
+}
+fn dbCall(id,args) {
+    if load(base()+240) { fail("db unavailable in WebView callbacks") }
+    n=expect(args,4)
+    if id==39 and n==0 {
+        if load(base()+824) { return load(base()+824) }
+        return ""
+    }
+    if id==40 and n==0 { return box(5,0) }
+    store(base()+824,0)
+    if id==41 and n==0 { return dbConfigured(0) }
+    if id==41 and n==1 { return dbConfigured(load(args+16)) }
+    if id==31 and n==1 { return dbConnect(0,load(args+16)) }
+    if id==32 and n==0 { return dbConnect(1,"") }
+    if id==32 and n==1 { return dbConnect(1,load(args+16)) }
+    if n==0 { return dbFail("Missing connection") }
+    handle=load(args+16)
+    if load(handle)!=1 or value(handle)<=0 or asFloat(value(handle))!=load(handle+8) { return dbFail("Invalid connection") }
+    slot=dbSlot(value(handle))
+    if slot==0 { return dbFail("Closed or unknown connection") }
+    if id==38 and n==1 { return dbDisconnect(slot) }
+    params=array(0)
+    if (id==33 or id==34) and (n==2 or n==3) {
+        sql=load(args+24)
+        if n==3 { params=load(args+32) }
+    } else {
+        if n!=1 or id<35 or id>37 { return dbFail("Invalid db arguments") }
+        if load(slot+8) {
+            state=pq("PQtransactionStatus",load(slot+16),0,0)
+            if id==35 and state!=0 { return dbFail("Connection not idle") }
+            if id!=35 and state==0 { return dbFail("No active transaction") }
+            if id==36 and state==3 { return dbFail("Transaction aborted. Call db.rollback") }
+        }
+        sql="BEGIN"
+        if id==36 { sql="COMMIT" }
+        if id==37 { sql="ROLLBACK" }
+    }
+    if not dbText(sql) or load(sql+8)==0 { return dbFail("Expected non-empty UTF-8 SQL without NUL") }
+    if load(params)!=4 or load(params+8)>256 { return dbFail("Expected an array of up to 256 parameters") }
+    if load(slot+8) { return postgresRun(slot,sql,params,id==34) }
+    return sqliteRun(load(slot+16),sql,params,id==34)
+}
