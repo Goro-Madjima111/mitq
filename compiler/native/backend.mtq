@@ -257,7 +257,8 @@ fn rawBinary(op) {
     if op==17 { emitBytes("\x48\x29\xc8") }
     if op==18 { emitBytes("\x48\x0f\xaf\xc1") }
     if op==19 { emitBytes("\x48\x99\x48\xf7\xf9") }
-    if op>=20 {
+    if op==29 { emitBytes("\x48\x99\x48\xf7\xf9\x48\x89\xd0") }
+    if op>=20 and op<=25 {
         conditions=[148,149,156,158,159,157]
         emitBytes("\x48\x39\xc8\x0f"+chr(conditions[op-20])+"\xc0\x48\x0f\xb6\xc0")
     }
@@ -365,6 +366,11 @@ fn generate() {
             if op==4 { emitBytes("\x50") }
         }
         if op==5 { helper(kernelId("indexAt"),2); emitBytes("\x50") }
+        if op==30 {
+            // [array, key] -> [key, value] in evaluation order.
+            helper(kernelId("indexAt"),0)
+            emitBytes("\x59\x48\x89\x0c\x24\x50")
+        }
         if op==6 {
             if raw {
                 emitBytes("\x48\x89\xe7\xff\x94\x24"+word(n*8))
@@ -408,7 +414,7 @@ fn generate() {
             rel("\x0f\x85",n)
             emitBytes("\x58")
         }
-        if __io("type",op)==1 and op>=16 and op<=25 {
+        if __io("type",op)==1 and ((op>=16 and op<=25) or op==29) {
             if raw { rawBinary(op) }
             else { pushInt(op); pushInt(row[3]); helper(binary,4); emitBytes("\x50") }
         }

@@ -138,7 +138,8 @@ fn armBinary(op) {
     if op==17 { emitBytes(/* sub x0,x0,x1 */ (word(0xcb010000p0))) }
     if op==18 { emitBytes(/* mul x0,x0,x1 */ (word(0x9b017c00p0))) }
     if op==19 { emitBytes(/* sdiv x0,x0,x1 */ (word(0x9ac10c00p0))) }
-    if op>=20 {
+    if op==29 { emitBytes(/* sdiv x2,x0,x1; msub x0,x2,x1,x0 */ (word(0x9ac10c02p0)+word(0x9b018040p0))) }
+    if op>=20 and op<=25 {
         ops=[/* cset x0,eq */ (word(0x9a9f17e0p0)),/* cset x0,ne */ (word(0x9a9f07e0p0)),/* cset x0,lt */ (word(0x9a9fa7e0p0)),/* cset x0,le */ (word(0x9a9fc7e0p0)),/* cset x0,gt */ (word(0x9a9fd7e0p0)),/* cset x0,ge */ (word(0x9a9fb7e0p0))]
         emitBytes(/* cmp x0,x1 */ (word(0xeb01001fp0))+ops[op-20])
     }
@@ -211,6 +212,10 @@ fn armRow(row,locals,raw) {
         if op==4 { armPush() }
     }
     if op==5 { armCall(kernelId("indexAt"),2); armPush() }
+    if op==30 {
+        armCall(kernelId("indexAt"),0)
+        emitBytes(/* ldr x1,[x26]; stp x0,x1,[x26] */ (word(0xf9400341p0)+word(0xa9000740p0)))
+    }
     if op==6 {
         if n>=4096 { error(row[3],"Too many call arguments") }
         emitBytes(/* mov x9,x26 */ (word(0xaa1a03e9p0))+word(0xf9400340p0+n*1024))
@@ -255,7 +260,7 @@ fn armRow(row,locals,raw) {
         armLink(0,n)
         armDrop(1)
     }
-    if __io("type",op)==1 and op>=16 and op<=25 {
+    if __io("type",op)==1 and ((op>=16 and op<=25) or op==29) {
         if raw { armBinary(op) }
         else { armConst(op); armConst(row[3]); armCall(kernelId("binary"),4); armPush() }
     }

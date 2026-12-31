@@ -181,7 +181,7 @@ fn scan(s) {
                     } else {
                         i=i+1
                         text=chr(c)
-                        if next==61 and (c==33 or c==61 or c==60 or c==62) {
+                        if next==61 and (c==33 or c==61 or c==60 or c==62 or c==43 or c==45 or c==42 or c==47) {
                             text=text+"="
                             i=i+1
                         } else {
@@ -303,11 +303,12 @@ fn priority(op) {
     if op=="==" or op=="!=" { return 3 }
     if op=="<" or op=="<=" or op==">" or op==">=" { return 4 }
     if op=="+" or op=="-" { return 5 }
-    if op=="*" or op=="/" { return 6 }
+    if op=="*" or op=="/" or op=="%" { return 6 }
     return 0
 }
 operators=["+","-","*","/","==","!=","<","<=",">",">="]
 fn binaryOp(op) {
+    if op=="%" { return 29 }
     i=0
     repeat len(operators) {
         if operators[i]==op { return 16+i }
@@ -480,10 +481,21 @@ fn statement(at) {
         postfix(0)
         emit(8,0,0,at)
     } else {
-        need("=")
-        k=0
-        repeat len(chain) { set(ir,chain[k],[26,0,0,at]); k=k+1 }
+        op=peek()
+        opLine=lineNo()
+        if op=="+=" or op=="-=" or op=="*=" or op=="/=" {
+            advance()
+            // Keep each index below the value it selected. The final store
+            // consumes those same keys, so no index expression runs twice.
+            k=1
+            repeat len(chain)-1 { set(ir,chain[k],[30,0,0,at]); k=k+1 }
+        } else {
+            need("=")
+            k=0
+            repeat len(chain) { set(ir,chain[k],[26,0,0,at]); k=k+1 }
+        }
         expression(1,0)
+        if op!="=" { emit(binaryOp(cut(op,0,1)),0,0,opLine) }
         emit(3,len(chain)-1,id,at)
     }
 }
@@ -525,6 +537,29 @@ fn forLoop(depth,at) {
     test=emit(28,0,0,at)
     emit(3,0,id,at)
     loopBody(depth,at,"for",test,test)
+}
+// All branches have the same block depth. A successful branch skips
+// every remaining condition and joins at the end of the chain.
+fn conditional(depth,at) {
+    exits=vec()
+    repeat size(get(state,0)) {
+        expression(1,0)
+        test=emit(12,0,0,at)
+        program(depth+1)
+        if not take("else") {
+            patch(test)
+            patchAll(exits)
+            return
+        }
+        put(exits,emit("jump",0,0,at))
+        patch(test)
+        at=lineNo()
+        if not take("if") {
+            program(depth+1)
+            patchAll(exits)
+            return
+        }
+    }
 }
 fn command(depth) {
     at=lineNo()
@@ -582,18 +617,7 @@ fn command(depth) {
         loopBody(depth,at,"repeat",test+1,test)
         return
     }
-    if take("if") {
-        expression(1,0)
-        test=emit(12,0,0,at)
-        program(depth+1)
-        if take("else") {
-            skip=emit("jump",0,0,at)
-            patch(test)
-            program(depth+1)
-            patch(skip)
-        } else { patch(test) }
-        return
-    }
+    if take("if") { conditional(depth,at); return }
     statement(at)
 }
 fn program(depth) {
@@ -1791,6 +1815,12 @@ fn executeBody(pc,locals,depth) {
             sp=sp-1
             __io("set",stack,sp-1,__io("index",__io("get",stack,sp-1),__io("get",stack,sp),at))
         }
+        if op==30 {
+            key=get(stack,sp-1)
+            item=__io("index",get(stack,sp-2),key,at)
+            set(stack,sp-2,key)
+            set(stack,sp-1,item)
+        }
         if op==6 {
             sp=sp-n
             id=__io("callee",get(stack,sp-1),at)
@@ -1846,7 +1876,7 @@ fn executeBody(pc,locals,depth) {
             else { __io("set",loops,level-1,count); pc=n }
         }
         if op==15 { set(stack,sp-1,-__io("numeric",get(stack,sp-1),at)) }
-        if op!="jump" and op!="and" and op!="or" and op>=16 and op<=25 {
+        if op!="jump" and op!="and" and op!="or" and ((op>=16 and op<=25) or op==29) {
             sp=sp-1
             __io("set",stack,sp-1,__io("binary",op,__io("get",stack,sp-1),__io("get",stack,sp),at))
         }

@@ -66,6 +66,53 @@
       "}"
     ]
   },
+  "Else if": {
+    "prefix": "elif",
+    "body": [
+      "else if ${1:condition} {",
+      "\t$0",
+      "}"
+    ],
+    "description": "Добавить условие после блока if"
+  },
+  "Multiple branches": {
+    "prefix": "ifelif",
+    "body": [
+      "if ${1:score} >= ${2:90} {",
+      "\t$3",
+      "} else if $1 >= ${4:80} {",
+      "\t$5",
+      "} else {",
+      "\t$0",
+      "}"
+    ],
+    "description": "Выбрать первую подходящую ветку"
+  },
+  "Remainder": {
+    "prefix": "mod",
+    "body": "${1:value} % ${2:2}$0",
+    "description": "Остаток от деления"
+  },
+  "Assign +=": {
+    "prefix": "addset",
+    "body": "${1:total} += ${2:value}$0",
+    "description": "Прибавить число или дописать строку"
+  },
+  "Assign -=": {
+    "prefix": "subset",
+    "body": "${1:total} -= ${2:value}$0",
+    "description": "Вычесть число"
+  },
+  "Assign *=": {
+    "prefix": "mulset",
+    "body": "${1:total} *= ${2:value}$0",
+    "description": "Умножить на число"
+  },
+  "Assign /=": {
+    "prefix": "divset",
+    "body": "${1:total} /= ${2:value}$0",
+    "description": "Разделить на число"
+  },
   "fn": {
     "prefix": "fn",
     "body": [

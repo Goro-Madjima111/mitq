@@ -87,6 +87,11 @@ try{
     'n=num(input()) for item in ["first"+"!", "last"+"!"] {i=0 while i<n {repeat 2 {break} for k in range(2){break} tmp=[i,[i+1]] i=i+1 continue} print item,i==n}',
     [['1000','first! true\nlast! true\n']]);
   assert.equal(run(join(dir,'loop-gc'+ext),[],'150000'),'first! true\nlast! true\n');
+  compare('operators',readFileSync(join(root,'examples/operators.mtq'),'utf8'),[['','Grade B\nPoints 20\n']]);
+  compare('update-gc',
+    'fn work(n){repeat n {tmp=[n,[n+1]]} return "!"} a=[["a"+"b"]] a[num(input())][num(input())]+=work(num(input())) print a[0][0],input()',
+    [['0\n0\n1000\nlast\n','ab! last\n']]);
+  assert.equal(run(join(dir,'update-gc'+ext),[],'0\n0\n150000\nlast\n'),'ab! last\n');
   compare('callback','fn inc(x){return x+1} fn dec(x){return x-1} a=[inc,dec] print a[num(input())](10)',[['0','11\n'],['1','9\n']]);
   compare('long','print input()',[['յ'.repeat(50000)+'\r\n','յ'.repeat(50000)+'\n']]);
   console.log('Dynamic arrays, imports, recursion, runtime function selection, UTF-8 and exclusive output passed');

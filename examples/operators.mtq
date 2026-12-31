@@ -1,0 +1,26 @@
+// Средний балл после бонуса и штрафа
+scores = [70, 80, 90]
+scores[0] += 10
+scores[2] -= 5
+average = 0
+for score in scores {
+    average += score
+}
+average /= len(scores)
+
+label = "Grade "
+if average >= 90 {
+    label += "A"
+} else if average >= 80 {
+    label += "B"
+} else {
+    label += "C"
+}
+print label
+
+// Удваиваем очки, если число оценок кратно трём
+points = 10
+if len(scores) % 3 == 0 {
+    points *= 2
+}
+print "Points", points

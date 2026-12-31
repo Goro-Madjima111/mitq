@@ -208,6 +208,25 @@ fn eq(a,b) {
     if load(a)==2 or load(a)==5 { return load(a+8)==load(b+8) }
     return 0
 }
+// Magnitudes of finite binary64 values compare in bit order. Subtract
+// powers of two times the divisor so the quotient never has to fit in
+// an integer or be rounded to a floating-point value.
+fn remainder(x,y) {
+    sign=unit()*1024*2
+    negative=x<0
+    if negative { x=x+sign }
+    if y<0 { y=y+sign }
+    if x>=unit()*2047 or y>=unit()*2047 { fail("Оператор % ожидает конечные числа") }
+    scale=y
+    while fpAdd(scale,scale)<=x { scale=fpAdd(scale,scale) }
+    while scale>y {
+        if x>=scale { x=fpSub(x,scale) }
+        scale=fpDiv(scale,asFloat(2))
+    }
+    if x>=y { x=fpSub(x,y) }
+    if negative and x!=0 { x=x+sign }
+    return x
+}
 fn binary(a,b,op,line) {
     if op==20 { return truth(eq(a,b)) }
     if op==21 { return truth(1-eq(a,b)) }
@@ -224,14 +243,15 @@ fn binary(a,b,op,line) {
     if op==16 { return number(fpAdd(x,y)) }
     if op==17 { return number(fpSub(x,y)) }
     if op==18 { return number(fpMul(x,y)) }
-    if op==19 {
-        if fpEq(y,0) {
+    if op==19 or op==29 {
+        if y==0 or y==unit()*1024*2 {
             if load(base()+240) { fail("Деление на ноль") }
             store(base()+16,load(base()+32))
             say("Строка ")
             digits(line)
             fail(". Деление на ноль")
         }
+        if op==29 { return number(remainder(x,y)) }
         return number(fpDiv(x,y))
     }
     if op==22 { return truth(fpLt(x,y)) }

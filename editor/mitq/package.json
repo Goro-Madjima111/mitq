@@ -2,8 +2,8 @@
   "name": "mitq",
   "displayName": "MITQ",
   "publisher": "mitq-local",
-  "version": "0.13.0",
-  "description": "MITQ syntax, loops, package imports, functions, WebView and backend snippets",
+  "version": "0.14.0",
+  "description": "MITQ syntax, operators, loops, package imports, functions, WebView and backend snippets",
   "engines": {
     "vscode": "^1.75.0"
   },

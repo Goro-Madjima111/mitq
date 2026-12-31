@@ -83,6 +83,22 @@ mitq examples/desk/main.mtq
 [Смета проекта](examples/estimate/main.mtq) показывает, как [вызывать MITQ из JavaScript и получать события](docs/bridge.md). Изменения клиента `src/webview/client.js` подхватываются при пересборке Native.
 
 
+## Условия и операторы
+
+```mitq
+points = 7
+points += 3
+if points == 0 {
+    print "Нет очков"
+} else if points % 2 == 0 {
+    print "Чётное число очков", points
+} else {
+    print "Нечётное число очков", points
+}
+```
+
+Запустите `mitq examples/operators.mtq`, чтобы попробовать [пример с оценками](examples/operators.mtq). В [руководстве](docs/guide.md#3-вычисления-и-сравнение) разобраны приоритет `%`, работа `+=` со строками и обновление элементов массива через `+=`, `-=`, `*=` и `/=`.
+
 ## Циклы
 
 В MITQ Native есть `repeat` для заданного числа повторений, `while` для проверки условия и `for … in` для обхода массивов и целочисленных диапазонов. Команды `break` и `continue` работают во всех трёх циклах.
