@@ -151,7 +151,7 @@ fn packageCommand(cmd) {
         c=pathChar(p)
         if c==0 {
             name=packageId(leaf,1)
-            if name==0 or same(name,"webview") { fail("Недопустимое имя пакета .mtq") }
+            if name==0 or same(name,"webview") or same(name,"null") { fail("Недопустимое имя пакета .mtq") }
             if remote { data=download(path) }
             else {
                 h=openFile(path)

@@ -36,13 +36,14 @@ const common=`
 if c == false { print db.error() }
 print db.exec(c,"CREATE TEMP TABLE entries (id INTEGER PRIMARY KEY, title TEXT, note TEXT, x REAL, active BOOLEAN)")
 print db.begin(c)
-print db.exec(c,"INSERT INTO entries VALUES ($1,$2,$3,$4,$5)",[1,"O'Reilly — Հայերեն текст",db.null(),1.25,true])
+print db.exec(c,"INSERT INTO entries VALUES ($1,$2,$3,$4,$5)",[1,"O'Reilly — Հայերեն текст",null,1.25,true])
 print db.commit(c)
 print db.begin(c)
 print db.exec(c,"DELETE FROM entries")
 print db.rollback(c)
 rows=db.query(c,"SELECT title, note, id, x FROM entries WHERE title=$2 AND id=$1 AND id=$1 AND active",[1,"O'Reilly — Հայերեն текст"])
 print rows[0][0], rows[0][1]==db.null(), rows[0][2]=="1", rows[0][3]=="1.25"
+print rows[0][1]==null,type(rows[0][1]),db.null()==null
 print len(db.query(c,"SELECT title FROM entries WHERE title=$1",["absent"]))
 print db.begin(c)
 print db.exec(c,"INSERT INTO entries(id) VALUES ($1)",[1]), db.error()!=""
@@ -64,6 +65,7 @@ true
 true
 true
 O'Reilly — Հայերեն текст true true true
+true null true
 0
 true
 false true

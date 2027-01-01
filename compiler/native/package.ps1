@@ -17,7 +17,7 @@ function Add-MITQFile($src,$path,[bool]$executable=$false) {
 }
 try {
     Add-MITQFile 'docs/native.md' 'README.md'
-    foreach ($name in 'hello','greeting','scores','functions','loops','operators','dictionaries','order','contacts','dispatch') {
+    foreach ($name in 'hello','greeting','scores','functions','loops','operators','dictionaries','types','order','contacts','dispatch') {
         Add-MITQFile "examples/$name.mtq" "examples/$name.mtq"
     }
     foreach ($name in 'WebView2Loader.dll','WebView2-LICENSE.txt','WebView2-NOTICE.txt') {

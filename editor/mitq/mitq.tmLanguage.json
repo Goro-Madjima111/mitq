@@ -68,11 +68,11 @@
     },
     {
       "name": "support.function.mitq",
-      "match": "\\bprint\\b|\\b(input|len|append|num|has|getOr|keys|remove)\\b(?=\\s*\\()"
+      "match": "\\bprint\\b|\\b(input|len|append|num|type|str|has|getOr|keys|remove)\\b(?=\\s*\\()"
     },
     {
       "name": "constant.language.mitq",
-      "match": "\\b(true|false)\\b"
+      "match": "\\b(true|false|null)\\b"
     },
     {
       "name": "constant.numeric.mitq",

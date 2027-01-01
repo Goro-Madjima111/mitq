@@ -177,9 +177,43 @@
     "prefix": "input",
     "body": "input(\"$1\")$0"
   },
+  "Null": {
+    "prefix": "null",
+    "body": "null$0",
+    "description": "Отсутствующее значение"
+  },
+  "Type name": {
+    "prefix": "type",
+    "body": "type(${1:value})$0",
+    "description": "Получить название типа в виде строки"
+  },
+  "Check type": {
+    "prefix": "iftype",
+    "body": [
+      "if type(${1:value}) == \"${2|number,string,boolean,array,dictionary,function,null|}\" {",
+      "\t$0",
+      "}"
+    ],
+    "description": "Выбрать тип и проверить значение"
+  },
+  "Check null": {
+    "prefix": "ifnull",
+    "body": [
+      "if ${1:value} == null {",
+      "\t$0",
+      "}"
+    ],
+    "description": "Проверить, есть ли значение"
+  },
+  "String conversion": {
+    "prefix": "str",
+    "body": "str(${1:value})$0",
+    "description": "Преобразовать значение в строку"
+  },
   "num": {
     "prefix": "num",
-    "body": "num($1)$0"
+    "body": "num(${1:value})$0",
+    "description": "Преобразовать число, числовую строку или логическое значение в число"
   },
   "len": {
     "prefix": "len",

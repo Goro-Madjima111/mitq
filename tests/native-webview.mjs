@@ -35,6 +35,8 @@ try {
         const off=mitq.on("data",v=>event=v);
         const [a,b]=await Promise.all([mitq.call("echo",x),mitq.call("sum",3,4)]);
         if(JSON.stringify(x)!==JSON.stringify(a)||JSON.stringify(event)!==JSON.stringify(x)||b!==7) throw Error("roundtrip");
+        const info=await mitq.call("inspect",null);
+        if(JSON.stringify(info)!=='["null",true,null,"42.5"]')throw Error("types");
         off();
         for(const [name,...args] of [["secret"],["bad"],["input"],["missing"],["sum",1],["sum",1,true],["result"]]){
           let caught=false;
@@ -49,9 +51,10 @@ try {
     });
   `;
   writeFileSync(join(project,'assets','app.js'),script);
-  const binds=['sum','echo','bad','report','missing','result','input'].map(n=>'webview.bind("'+n+'",'+(n==='input'?'blocked':n)+')');
+  const binds=['sum','echo','bad','report','missing','result','input','inspect'].map(n=>'webview.bind("'+n+'",'+(n==='input'?'blocked':n)+')');
   writeFileSync(src,[
     'import webview','fn sum(a,b){return a+b}','fn echo(x){webview.emit("data",x) return x}',
+    'fn inspect(x){return [type(x),x==null,null,str(num("42.50"))]}',
     'fn bad(){return 1/0}','fn report(x){print x}','fn secret(){return 42}','fn missing(){return unknown}',
     'fn result(){return sum}','fn blocked(){return input()}',...binds,
     'webview.file("Native file","главная страница.html",500,350)',...binds,

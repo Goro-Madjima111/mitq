@@ -96,6 +96,13 @@ try{
     'd={input()+"!":[{"value":"a"+"b"}]} original=d for k in d {repeat num(input()) {tmp={k:[1,2,3]}} d[k][0]["value"]+="!" print k,d[k][0]["value"],original[k][0]["value"]}',
     [['hi\n1000\n','hi! ab! ab\n']]);
   assert.equal(run(join(dir,'dict-gc'+ext),[],'hi\n150000\n'),'hi! ab! ab\n');
+  compare('types',readFileSync(join(root,'examples/types.mtq'),'utf8'),
+    [['','Price pending\nPrice: 0 USD\nPrice: 12.5 USD\nPrice: 30 USD\nInvalid price\ntrue null\nfalse 0\n']]);
+  writeFileSync(join(dir,'convert.mtq'),'fn label(x){if x==null {return "none"} return type(x)+"="+str(num(x))}');
+  compare('type-module','import convert print convert.label(null),convert.label(input())',[['12.50\n','none string=12.5\n']]);
+  compare('str-gc','value=input() label=str([null,value,1.25]) repeat num(input()) {tmp=str([true,1])} print label=="[null, "+value+", 1.25]"',
+    [['Ա'.repeat(60000)+'\n2000\n','true\n']]);
+  assert.equal(run(join(dir,'str-gc'+ext),[],'Hello\n150000\n'),'true\n');
   compare('update-gc',
     'fn work(n){repeat n {tmp=[n,[n+1]]} return "!"} a=[["a"+"b"]] a[num(input())][num(input())]+=work(num(input())) print a[0][0],input()',
     [['0\n0\n1000\nlast\n','ab! last\n']]);

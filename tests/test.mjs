@@ -20,7 +20,7 @@ const cases = [
   ['x=42 for x in [] {print missing} print x for x in [1,2] {} print x','42\n2\n',''],
   ['fn items(){print "once" return [4,5]} for v in items(){print v}', 'once\n4\n5\n',''],
   ['a=[10,20] for v in a {a[1]=99 a=append(a,30) print v} print a','10\n20\n[10, 99, 30, 30]\n',''],
-  ['fn empty(){} for v in [empty(),false,0,""] {print v}', 'nil\nfalse\n0\n\n',''],
+  ['fn empty(){} for v in [empty(),false,0,""] {print v}', 'null\nfalse\n0\n\n',''],
   ['for i in range(3){print i} for i in range(-2,1){print i} for i in range(6,-1,-2){print i}', '0\n1\n2\n-2\n-1\n0\n6\n4\n2\n0\n',''],
   ['for i in range(-1) {print 1} for i in range(2,2) {print 2} for i in range(1,5,-1) {print 3}', '', ''],
   ['fn bound(n){print n return n} for i in range(bound(2),bound(6),bound(2)){print i i=999}', '2\n6\n2\n2\n4\n',''],
@@ -105,7 +105,7 @@ const cases = [
   ["print sum(3,4) fn sum(a,b){return a+b}", "7\n", ""],
   ["fn fact(n){if n<=1{return 1} return n*fact(n-1)} print fact(6)", "720\n", ""],
   ["x=1 fn f(){x=x+1 return x} print f(),x", "2 1\n", ""],
-  ["fn log(s){print s} log(42) print log(1)", "42\n1\nnil\n", ""],
+  ["fn log(s){print s} log(42) print log(1)", "42\n1\nnull\n", ""],
   ["fn f(){repeat 5 {return 1}} repeat 2 {print f()}", "1\n1\n", ""],
   ['fn edit(a){a[0]="y" return a} x=["x"] print edit(x),x', "[y] [x]\n", ""],
   ["fn f(x){return x} print f()", "", "число аргументов"],
@@ -120,7 +120,7 @@ const cases = [
   ['d={"x":1,"y":2,"x":3,} print len(d),d,d["x"],keys(d)', '2 {x: 3, y: 2} 3 [x, y]\n',''],
   ['d={"":1,"Անի":2,"a":3,"A":4,"a\\x00b":5} print d[""],d["Ա"+"նի"],d["a"],d["A"],d["a\\x00b"]', '1 2 3 4 5\n',''],
   ['d={"z":false,"a":0,"b":""} print has(d,"z"),getOr(d,"z",1),getOr(d,"a",2),getOr(d,"b",3)==""','true false 0 true\n',''],
-  ['fn empty(){} d={"nil":empty()} print has(d,"nil"),getOr(d,"nil",1)', 'true nil\n',''],
+  ['fn empty(){} d={"nil":empty()} print has(d,"nil"),getOr(d,"nil",1)', 'true null\n',''],
   ['d={"a":1,"b":2} old=d d["a"]=3 d["c"]=4 d=remove(d,"b") d["b"]=5 print old,d,keys(d)', '{a: 1, b: 2} {a: 3, c: 4, b: 5} [a, c, b]\n',''],
   ['d={"x":1} print remove(d,"no")==d,d=={"x":1},remove(d,"x")', 'true false {}\n',''],
   ['fn update(d){d["a"][0]["b"]*=3 return d} d={"a":[{"b":2}]} print update(d)["a"][0]["b"],d["a"][0]["b"]', '6 2\n',''],
@@ -153,6 +153,32 @@ const cases = [
   ["print not 0", "", "true или false"],
   ['print num(" 2.5 ")*2', "5\n", ""],
   ['print num("123x")', "", "Некорректное число"],
+  ['print null,null==null,null==0,null==false,null=="",null=="null",null!=[]','null true false false false false true\n',''],
+  ['fn empty(){} fn stop(){return;} fn explicit(){return null} print empty()==null,stop()==null,explicit()==null','true true true\n',''],
+  ['x=null if x==null {x=12} print x for x in [null,1,null] {print type(x)}','12\nnull\nnumber\nnull\n',''],
+  ['d={"a":null} print has(d,"a"),getOr(d,"a",1),has(d,"b"),getOr(d,"b",1) d["a"]=0 print d','true null false 1\n{a: 0}\n',''],
+  ['print type(2.5),type(false),type(""),type([]),type({}),type(null),type(printType) fn printType(){}','number boolean string array dictionary null function\n',''],
+  ['fn apply(f,x){return f(x)} print apply(type,str),apply(str,null)=="null",apply(num,true)','function true 1\n',''],
+  ['print type(str(42)),type(num("01")),type(type(true)),type(str(null))','string number string string\n',''],
+  ['print num(true),num(false),num(-5),num(" +2.5e1 "),num("0x10")','1 0 -5 25 16\n',''],
+  ['print "value="+str(-2.5),str(true)+"!",str(false),str("Միտք"),str("")==""','value=-2.5 true! false Միտք true\n',''],
+  ['print str({"x":[null,1.25,false],"nested":{"test":"Привет"}})+"!"','{x: [null, 1.25, false], nested: {test: Привет}}!\n',''],
+  ['fn f(){} print str(f),str(num),str("x\\x00y")=="x\\x00y"','<fn f> <fn num> true\n',''],
+  ['for x in [0,-0,1.75,0.1+0.2,1e20,1e-20] {print num(str(x))==x}', 'true\n'.repeat(6),''],
+  ['if null {print 1}', '', 'Условие'],
+  ['null=2','','Ожидалось имя'],
+  ['fn f(null){}','','Ожидалось имя'],
+  ['for null in [] {}','','Ожидалось имя'],
+  ['print type(missing)','','Неизвестная'],
+  ['print num(null)','','num ожидает'],
+  ['print num([])','','num ожидает'],
+  ['print num({})','','num ожидает'],
+  ['print num(str)','','num ожидает'],
+  ['print num("")','','Некорректное число'],
+  ['print num("  ")','','Некорректное число'],
+  ['print num("1,5")','','Некорректное число'],
+  ['print type()','','Неверное число аргументов'],
+  ['print str(1,2)','','Неверное число аргументов'],
 ];
 
 for (const exe of executables) {
@@ -225,6 +251,9 @@ for (const exe of executables) {
     source('if false {import geometry}','','верхнем уровне');
     run(['remove','../geometry'],'',null,'Недопустимое');
     run(['install','http://example.org/x.mtq'],'',null,'HTTPS');
+    const reserved=join(tmp,'null.mtq');
+    writeFileSync(reserved,'fn test(){return null}');
+    run(['install',reserved],'',null,'Недопустимое имя пакета');
     const bad=join(tmp,'geometry.mtq');
     writeFileSync(bad,'fn square(x){return 2}');
     run(['install',bad],'',null,'замены');

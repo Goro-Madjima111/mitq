@@ -177,7 +177,7 @@ fn scan(s) {
                     if letter(c) {
                         i=endName(s,i+1)
                         text=cut(s,start,i)
-                        if text!="and" and text!="or" and text!="not" and text!="while" and text!="for" and text!="in" and text!="break" and text!="continue" { kind=4 }
+                        if text!="and" and text!="or" and text!="not" and text!="while" and text!="for" and text!="in" and text!="break" and text!="continue" and text!="null" { kind=4 }
                     } else {
                         i=i+1
                         text=chr(c)
@@ -243,6 +243,7 @@ fn builtinName(t) {
     if get(state,7) and authName(t) { return true }
     if get(state,6) and httpName(t) { return true }
     if t=="input" or t=="num" or t=="append" or t=="len" { return true }
+    if t=="type" or t=="str" { return true }
     if t=="has" or t=="getOr" or t=="keys" or t=="remove" { return true }
     if get(state,4)==2 and t=="__io" { return true }
     if get(state,4)!=1 { return false }
@@ -268,7 +269,9 @@ fn reference() {
         name=get(symbols,id)
         if __io("find",imports,name)<0 { error(lineNo(),"Сначала добавьте import для пакета") }
         at=lineNo()
-        qualified=name+"."+identifier()
+        // Keep the existing SQL NULL constructor callable after reserving null.
+        if name=="db" and take("null") { qualified="db.null" }
+        else { qualified=name+"."+identifier() }
         id=intern(qualified)
         if get(parameters,id)==false and not builtinName(qualified) { error(at,"Нет такой функции в пакете") }
     }
@@ -372,7 +375,8 @@ fn expression(minimum,depth) {
                 n=arguments("]",depth)
                 emit(4,n,0,at)
             } else {
-                if take("{") { emit(31,dictionaryItems(depth),0,at) }
+                if take("null") { literal(5,0,at) }
+                else if take("{") { emit(31,dictionaryItems(depth),0,at) }
                 else if take("#literal") { literal(t[1],t[2],at) }
                 else {
                     if take("true") { literal(2,1,at) }
@@ -1777,11 +1781,13 @@ fn systemCall(name,args,at) {
     if name=="has" or name=="getOr" or name=="keys" or name=="remove" {
         return __io("dictCall",name,args)
     }
-    if name=="len" or name=="append" or name=="num" {
+    if name=="len" or name=="append" or name=="num" or name=="type" or name=="str" {
         n=1
         if name=="append" { n=2 }
         if len(args)!=n { error(at,"Неверное число аргументов") }
-        if name=="num" { return __io("number",args[0],at) }
+        if name=="num" { return num(args[0]) }
+        if name=="type" { return type(args[0]) }
+        if name=="str" { return str(args[0]) }
         if name=="len" { return len(args[0]) }
         return __io("append",args[0],args[1],at)
     }

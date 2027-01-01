@@ -1,0 +1,21 @@
+// В заказе может ещё не быть цены.
+fn priceLabel(value) {
+    if value == null {
+        return "Price pending"
+    }
+    if type(value) == "string" {
+        value = num(value)
+    }
+    if type(value) != "number" {
+        return "Invalid price"
+    }
+    return "Price: " + str(value) + " USD"
+}
+
+for price in [null, 0, "12.50", 30, false] {
+    print priceLabel(price)
+}
+
+order = {"discount": null}
+print has(order, "discount"), type(order["discount"])
+print has(order, "tax"), getOr(order, "tax", 0)

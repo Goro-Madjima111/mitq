@@ -206,6 +206,8 @@ fn nativeBuiltin(name) {
     if name=="getOr" { return 43 }
     if name=="keys" { return 44 }
     if name=="remove" { return 45 }
+    if name=="type" { return 46 }
+    if name=="str" { return 47 }
     if get(state,8) {
         if name=="db.sqlite" { return 31 }
         if name=="db.postgres" { return 32 }

@@ -83,6 +83,20 @@ mitq examples/desk/main.mtq
 [Смета проекта](examples/estimate/main.mtq) показывает, как [вызывать MITQ из JavaScript и получать события](docs/bridge.md). Изменения клиента `src/webview/client.js` подхватываются при пересборке Native.
 
 
+## Типы и преобразования
+
+```mitq
+price = "12.50"
+if type(price) == "string" {
+    price = num(price)
+}
+if price != null {
+    print "Price: " + str(price)
+}
+```
+
+`type` возвращает название типа, `num` преобразует значение в число, `str` — в строку. Значение `null` обозначает отсутствие данных. Запустите `mitq examples/types.mtq`, чтобы увидеть, как [пример](examples/types.mtq) различает нулевую цену и неизвестную. [Таблица типов и правила преобразования](docs/guide.md#отсутствующее-значение-и-типы).
+
 ## Условия и операторы
 
 ```mitq

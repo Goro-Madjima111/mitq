@@ -415,11 +415,35 @@ fn extend(v,x) {
     store(out+16+n*8,x)
     return out
 }
-fn say(s) { return writeAll(load(base()+16),s+16,load(s+8)) }
-fn digits(n) {
-    if n>=10 { digits(n/10) }
+// The same formatter streams to print (out == 0) or a private growable
+// UTF-8 buffer for str(). No global output redirection during conversion.
+fn formatBytes(out,p,n) {
+    if out==0 { return writeAll(load(base()+16),p,n) }
+    s=load(out+8)
+    size=load(s+8)
+    capacity=load(out)
+    if n>1073741807-size { fail("Слишком длинная строка") }
+    if size+n>capacity {
+        capacity=capacity*2
+        if capacity<size+n { capacity=size+n }
+        if capacity>1073741807 { capacity=1073741807 }
+        grown=text(capacity)
+        copy(grown+16,s+16,size)
+        store(out,capacity)
+        store(out+8,grown)
+        s=grown
+    }
+    copy(s+16+size,p,n)
+    store(s+8,size+n)
+    return 0
+}
+fn formatText(out,s) { return formatBytes(out,s+16,load(s+8)) }
+fn say(s) { return formatText(0,s) }
+fn digits(n) { return formatDigits(0,n) }
+fn formatDigits(out,n) {
+    if n>=10 { formatDigits(out,n/10) }
     store8(base()+56,48+n-n/10*10)
-    writeAll(load(base()+16),base()+56,1)
+    formatBytes(out,base()+56,1)
 }
 // Decimal conversions use a little-endian decimal significand and a signed
 // decimal scale. A binary64 midpoint has fewer than 1100 significant digits.
@@ -478,7 +502,7 @@ fn mantissa(bits) {
 fn midpoint(dest,bits) {
     decimalDigits(dest,mantissa(bits)*2+1,exponent(bits)-1)
 }
-fn fractionText(x) {
+fn fractionText(out,x) {
     // Round to the first precision whose result lies inside the exact
     // round-to-nearest-even interval of x.
     exact=base()+270000
@@ -527,68 +551,98 @@ fn fractionText(x) {
             point=e+1
             if scientific { point=1 }
             if point<=0 {
-                say("0.")
-                repeat -point { say("0") }
+                formatText(out,"0.")
+                repeat -point { formatText(out,"0") }
             }
             k=0
             repeat n {
-                if point>0 and k==point { say(".") }
-                digits(load8(rounded+15+n-k))
+                if point>0 and k==point { formatText(out,".") }
+                formatDigits(out,load8(rounded+15+n-k))
                 k=k+1
             }
-            if point>n { repeat point-n { say("0") } }
+            if point>n { repeat point-n { formatText(out,"0") } }
             if scientific {
-                if e<0 { say("e-"); e=-e } else { say("e+") }
-                if e<10 { say("0") }
-                digits(e)
+                if e<0 { formatText(out,"e-"); e=-e } else { formatText(out,"e+") }
+                if e<10 { formatText(out,"0") }
+                formatDigits(out,e)
             }
             return 0
         }
     }
     fail("Number conversion failed")
 }
-fn printNumber(x) {
-    if x<0 { say("-"); x=x+unit()*1024*2 }
+fn formatNumber(out,x) {
+    if x<0 { formatText(out,"-"); x=x+unit()*1024*2 }
     if x>=unit()*2047 {
-        if x==unit()*2047 { say("Inf") } else { say("NaN") }
+        if x==unit()*2047 { formatText(out,"Inf") } else { formatText(out,"NaN") }
         return 0
     }
     n=asInt(x)
-    if n>=0 and n<1000000 and asFloat(n)==x { digits(n) }
-    else { fractionText(x) }
+    if n>=0 and n<1000000 and asFloat(n)==x { formatDigits(out,n) }
+    else { fractionText(out,x) }
 }
-fn display(v,depth) {
+fn render(out,v,depth) {
     if depth>256 { fail("Слишком глубокий массив") }
     kind=load(v)
     x=load(v+8)
-    if kind==1 { printNumber(x) }
-    if kind==2 { if x { say("true") } else { say("false") } }
-    if kind==3 { say(v) }
+    if kind==1 { formatNumber(out,x) }
+    if kind==2 { if x { formatText(out,"true") } else { formatText(out,"false") } }
+    if kind==3 { formatText(out,v) }
     if kind==4 {
-        say("[")
+        formatText(out,"[")
         i=0
         repeat x {
-            if i>0 { say(", ") }
-            display(load(v+16+i*8),depth+1)
+            if i>0 { formatText(out,", ") }
+            render(out,load(v+16+i*8),depth+1)
             i=i+1
         }
-        say("]")
+        formatText(out,"]")
     }
-    if kind==5 { say("nil") }
+    if kind==5 { formatText(out,"null") }
     if kind==8 {
-        say("{")
+        formatText(out,"{")
         i=0
         repeat x {
-            if i>0 { say(", ") }
-            say(load(v+24+16*i))
-            say(": ")
-            display(load(v+32+16*i),depth+1)
+            if i>0 { formatText(out,", ") }
+            formatText(out,load(v+24+16*i))
+            formatText(out,": ")
+            render(out,load(v+32+16*i),depth+1)
             i=i+1
         }
-        say("}")
+        formatText(out,"}")
     }
-    if kind==6 { say("<fn "); writeAll(load(base()+16),v+32,load(v+24)); say(">") }
+    if kind==6 { formatText(out,"<fn "); formatBytes(out,v+32,load(v+24)); formatText(out,">") }
     return 0
+}
+fn printNumber(x) { return formatNumber(0,x) }
+fn display(v,depth) { return render(0,v,depth) }
+fn typeName(v) {
+    kind=load(check(v))
+    if kind==1 { return "number" }
+    if kind==2 { return "boolean" }
+    if kind==3 { return "string" }
+    if kind==4 { return "array" }
+    if kind==5 { return "null" }
+    if kind==6 { return "function" }
+    if kind==8 { return "dictionary" }
+    fail("Неизвестный тип значения")
+}
+fn toString(v) {
+    if load(check(v))==3 { return v }
+    out=heap(16)
+    s=text(32)
+    store(s+8,0)
+    store(out,32)
+    store(out+8,s)
+    render(out,v,0)
+    return load(out+8)
+}
+fn toNumber(v) {
+    kind=load(check(v))
+    if kind==1 { return v }
+    if kind==2 { return integer(load(v+8)) }
+    if kind==3 { return parse(v) }
+    fail("num ожидает число, строку или логическое значение")
 }
 fn printLine(args,n) {
     i=0
@@ -1022,7 +1076,7 @@ fn symbol(name,user) {
     addr=base()+128
     count=load(addr)
     if count>=16384 { fail("Too many symbols") }
-    if user or dictId(name)!=0 or dbId(name)!=0 or authId(name)!=0 or httpId(name)!=0 or webId(name)!=0 or same(name,"num") or same(name,"len") or same(name,"input") or same(name,"append") {
+    if user or dictId(name)!=0 or dbId(name)!=0 or authId(name)!=0 or httpId(name)!=0 or webId(name)!=0 or same(name,"num") or same(name,"len") or same(name,"input") or same(name,"append") or same(name,"type") or same(name,"str") {
         v=alloc(32+n)
         store(v,6)
         store(v+8,-1)
@@ -1104,7 +1158,6 @@ fn vmHost(name,args,n,a,b) {
     if same(name,"advance") { return truth(nextItem(a)!=0) }
     if same(name,"numeric") { expect(a,1); return a }
     if same(name,"append") { return extend(a,b) }
-    if same(name,"number") { if load(a)==1 { return a }; return parse(a) }
     fail("Unsupported compiler operation")
 }
 fn host(args,n) {
@@ -1236,11 +1289,9 @@ fn invoke(fnValue,args,n) {
     if arity>=65578 and arity<=65581 { return dictCall(arity-65536,arrayOf(args,n)) }
     if arity==65537 and n==1 { return integer(collectionSize(load(args))) }
     if arity==65538 and n==2 { return extend(load(args+8),load(args)) }
-    if arity==65540 and n==1 {
-        v=load(args)
-        if load(v)==1 { return v }
-        return parse(v)
-    }
+    if arity==65540 and n==1 { return toNumber(load(args)) }
+    if arity==65582 and n==1 { return typeName(load(args)) }
+    if arity==65583 and n==1 { return toString(load(args)) }
     if arity>=65536 or arity!=n { fail("Неверное число аргументов") }
     depth=load(base()+96)
     if depth>=512 { fail("Превышена глубина вызовов") }
