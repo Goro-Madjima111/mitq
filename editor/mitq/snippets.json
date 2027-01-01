@@ -165,6 +165,15 @@
       "}$0"
     ]
   },
+  "Function with a default parameter": {
+    "prefix": "fndef",
+    "body": [
+      "fn ${1:total}(${2:price}, ${3:count} = ${4:1}) {",
+      "\treturn $2 * $3",
+      "}$0"
+    ],
+    "description": "Функция с параметром по умолчанию / Function with a default parameter"
+  },
   "return": {
     "prefix": "return",
     "body": "return $1$0"

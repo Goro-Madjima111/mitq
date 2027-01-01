@@ -64,18 +64,56 @@ function importedModules(source) {
   return names;
 }
 
-// Declarations `fn name(params)` of a module file.
+// Use masked code to find separators, and the source to display defaults.
+// Skip commas inside expressions, including calls, arrays and dictionaries.
 function moduleFunctions(source) {
+  const code = codeOnly(source);
   const functions = [];
-  const pattern = /\bfn\s+([\p{L}_][\p{L}\p{Nd}_]*)\s*\(([^)]*)\)/gu;
-  for (const m of codeOnly(source).matchAll(pattern)) {
-    const params = m[2]
-      .split(',')
-      .map(p => p.trim())
-      .filter(p => /[\p{L}\p{Nd}_]/u.test(p));
-    functions.push({ name: m[1], params });
+  const pattern = /\bfn\s+([\p{L}_][\p{L}\p{Nd}_]*)\s*\(/gu;
+  for (const m of code.matchAll(pattern)) {
+    const params = [];
+    let start = m.index + m[0].length, depth = 0;
+    for (let i = start; i < code.length; i++) {
+      const c = code[i];
+      if (depth === 0 && (c === ',' || c === ')')) {
+        const field = code.slice(start, i);
+        const name = field.match(/^\s*([\p{L}_][\p{L}\p{Nd}_]*)/u);
+        if (name) {
+          const eq = field.indexOf('=');
+          const value = eq < 0 ? '' : ' = ' + source.slice(start + eq + 1, i).trim();
+          params.push(name[1] + value);
+        }
+        if (c === ')') {
+          functions.push({ name: m[1], params });
+          break;
+        }
+        start = i + 1;
+      } else if ('([{'.includes(c)) depth++;
+      else if (')]}'.includes(c)) depth--;
+    }
   }
   return functions;
+}
+
+// Track the active argument of the innermost call at the cursor.
+function callAt(source, offset) {
+  const code = codeOnly(source.slice(0, offset));
+  const stack = [];
+  for (let i = 0; i < code.length; i++) {
+    const c = code[i];
+    if ('([{'.includes(c)) stack.push({ at: i, index: 0 });
+    else if (')]}'.includes(c)) stack.pop();
+    else if (c === ',' && stack.length) stack[stack.length - 1].index++;
+  }
+  for (const {at, index} of stack.reverse()) {
+    if (code[at] !== '(') continue;
+    const before = code.slice(0, at);
+    const m = before.match(/(?:([a-z_][a-z_0-9]*)\s*\.\s*)?([\p{L}_][\p{L}\p{Nd}_]*)\s*$/u);
+    if (!m) continue;
+    if (/\bfn\s+$/.test(before.slice(0, m.index))) return undefined;
+    return { module: m[1], name: m[2], index };
+  }
+  return undefined;
 }
 
 function isFile(file) {
@@ -98,7 +136,7 @@ function moduleFile(name, scriptDir) {
 }
 
 function snippet(name, params) {
-  const args = params.map((p, i) => '${' + (i + 1) + ':' + p + '}').join(', ');
+  const args = params.filter(p => !p.includes('=')).map((p, i) => '${' + (i + 1) + ':' + p + '}').join(', ');
   return name + '(' + args + ')$0';
 }
 
@@ -119,6 +157,40 @@ function definitionPosition(source, name) {
 
 function activate(context) {
   const vscode = require('vscode');
+  function declarations(document, name) {
+    if (!name) return { functions: moduleFunctions(document.getText()) };
+    if (!importedModules(document.getText()).has(name)) return undefined;
+    if (name === 'webview') return { functions: WEBVIEW, origin: 'webview 1.0.0' };
+    const dir = document.uri.scheme === 'file' ? path.dirname(document.uri.fsPath) : null;
+    const file = moduleFile(name, dir);
+    if (!file) return undefined;
+    try {
+      return { functions: moduleFunctions(fs.readFileSync(file, 'utf8')), origin: path.basename(file) };
+    } catch {
+      return undefined;
+    }
+  }
+  const signatures = {
+    provideSignatureHelp(document, position) {
+      const call = callAt(document.getText(), document.offsetAt(position));
+      if (!call) return undefined;
+      const decls = declarations(document, call.module);
+      const f = decls && decls.functions.find(item => item.name === call.name);
+      if (!f) return undefined;
+      const info = new vscode.SignatureInformation(f.name + '(' + f.params.join(', ') + ')');
+      let offset = f.name.length + 1;
+      info.parameters = f.params.map(p => {
+        const range = [offset, offset + p.length];
+        offset += p.length + 2;
+        return new vscode.ParameterInformation(range);
+      });
+      const help = new vscode.SignatureHelp();
+      help.signatures = [info];
+      help.activeSignature = 0;
+      help.activeParameter = Math.max(0, Math.min(call.index, f.params.length - 1));
+      return help;
+    }
+  };
   const provider = {
     provideCompletionItems(document, position) {
       const before = document
@@ -126,27 +198,9 @@ function activate(context) {
         .text.slice(0, position.character);
       const member = /(?:^|[^\p{L}\p{Nd}_])([\p{L}_][\p{L}\p{Nd}_]*)\s*\.\s*[\p{L}\p{Nd}_]*$/u.exec(before);
       if (!member) return undefined;
-      const name = member[1];
-      if (!importedModules(document.getText()).has(name)) return undefined;
-      let functions, origin;
-      if (name === 'webview') {
-        functions = WEBVIEW;
-        origin = 'webview 1.0.0';
-      } else {
-        const dir = document.uri.scheme === 'file'
-          ? path.dirname(document.uri.fsPath)
-          : null;
-        const file = moduleFile(name, dir);
-        if (!file) return undefined;
-        let source;
-        try {
-          source = fs.readFileSync(file, 'utf8');
-        } catch {
-          return undefined;
-        }
-        functions = moduleFunctions(source);
-        origin = path.basename(file);
-      }
+      const decls = declarations(document, member[1]);
+      if (!decls) return undefined;
+      const {functions, origin} = decls;
       return functions.map(f => {
         const item = new vscode.CompletionItem(
           f.name,
@@ -194,6 +248,9 @@ function activate(context) {
     }
   };
   context.subscriptions.push(
+    vscode.languages.registerSignatureHelpProvider({ language: 'mitq' }, signatures, '(', ',')
+  );
+  context.subscriptions.push(
     vscode.languages.registerCompletionItemProvider(
       { language: 'mitq' },
       provider,
@@ -213,6 +270,7 @@ module.exports = {
   codeOnly,
   importedModules,
   moduleFunctions,
+  callAt,
   moduleFile,
   snippet,
   definitionPosition

@@ -124,7 +124,42 @@ fn apply(operation, value) { return operation(value) }
 print apply(square, 5), apply(len, ["a", "b"])  // 25 2
 ```
 
-Pass a function by name. Parentheses call it. A function can return another function, call itself recursively, or be stored in an array or dictionary. Calls to user functions require exactly the declared number of arguments.
+Pass a function by name. Parentheses call it. A function can return another function, call itself recursively, or be stored in an array or dictionary. Parameters without defaults are required.
+
+### Default parameters
+
+Write `=` followed by an expression after a parameter name. In this example `price` is required. Omitting `count` selects one item. Omitting `total` calculates it from the price and count.
+
+```mitq
+fn receipt(price, count = 1, total = price * count) {
+    return total
+}
+
+print receipt(250)          // 250
+print receipt(250, 3)       // 750
+print receipt(250, 3, 700)  // 700
+```
+
+Arguments are positional. Only trailing parameters with defaults may be omitted. Calls such as `receipt()`, `receipt(250, , 700)` and `receipt(250, 3, 700, 1)` are errors. Put all required parameters before the first optional one.
+
+MITQ evaluates missing defaults at call time from left to right. Expressions can read earlier parameters and available globals, call functions or create collections. Referencing the current parameter or a later parameter in a default is a parse error. Array and dictionary literals create fresh values on each evaluation.
+
+```mitq
+fn fallback() {
+    print "Choosing a default"
+    return "Guest"
+}
+
+fn label(name = fallback()) { return name }
+show = label
+print show("Ani")  // Ani
+print show(null)   // null
+print show()       // Choosing a default, then Guest on a new line
+```
+
+Supplying any value, including `null`, `false`, `0` or `""`, skips evaluation of the default. The same rules apply to calls through variables, imported modules and [JavaScript](bridge.en.md).
+
+Run `mitq examples/defaults.mtq` or build the [example](../examples/defaults.mtq) with `mitq build examples/defaults.mtq -o Defaults`. In VS Code and Cursor, version 0.18.0 of the MITQ extension provides the `fndef` snippet. Type `(` or a comma to see the full signature. Module completions insert only required arguments.
 
 ## Strings and arrays
 

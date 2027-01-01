@@ -39,6 +39,18 @@ The output is `web / native / api` followed by `4 9`. See [strings and arrays](d
 
 Build with `mitq build tags.mtq -o Tags`. Run `.\Tags.exe` on Windows or `./Tags` on Unix. A console program built this way runs without an installed compiler. Packages may require platform libraries.
 
+## Default parameters
+
+```mitq
+fn total(price, count = 1) {
+    return price * count
+}
+
+print total(250), total(250, 3)  // 250 750
+```
+
+Run `mitq examples/defaults.mtq`. You can omit trailing [parameters with defaults](docs/guide.en.md#default-parameters). MITQ evaluates defaults at call time and preserves an explicit `null`.
+
 ## Choose an example
 
 | Goal | Where to start |

@@ -1,0 +1,15 @@
+fn receipt(price, count = 1, total = price * count, currency = "AMD") {
+    return str(total) + " " + currency
+}
+
+print receipt(250)
+print receipt(250, 3)
+print receipt(250, 3, 700, "USD")
+
+fn label(value = "Guest") {
+    if value == null { return "Anonymous" }
+    return value
+}
+
+show = label
+print show(), show(null), show("Ani")

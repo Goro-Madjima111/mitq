@@ -46,6 +46,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - run: node tests/editor.mjs
       - run: node tests/native-images.mjs
       - shell: pwsh
         run: |

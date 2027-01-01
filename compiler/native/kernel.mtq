@@ -1311,7 +1311,16 @@ fn invoke(fnValue,args,n) {
     if arity==65540 and n==1 { return toNumber(load(args)) }
     if arity==65582 and n==1 { return typeName(load(args)) }
     if arity==65583 and n==1 { return toString(load(args)) }
-    if arity>=65536 or arity!=n { fail("Неверное число аргументов") }
+    if arity>=65536 or n>arity { fail("Неверное число аргументов") }
+    if n<arity {
+        // Native user functions store their minimum arity after the name.
+        if n<load(fnValue+32+load(fnValue+24)) { fail("Неверное число аргументов") }
+        // The caller stack holds arguments in reverse order. Zero-filled
+        // slots at the front represent the omitted trailing arguments.
+        frame=array(arity)
+        if n>0 { copy(frame+16+8*(arity-n),args,8*n) }
+        args=frame+16
+    }
     depth=load(base()+96)
     if depth>=512 { fail("Превышена глубина вызовов") }
     store(base()+96,depth+1)

@@ -25,6 +25,10 @@ The first output line is `4 9 🙂`. It shows Unicode code points, UTF-8 bytes a
 
 The remaining instructions use `mitq` as shorthand for your platform executable. `mitq -` reads source from standard input. `mitq build main.mtq` writes a program beside the source. Use `-o` for a new destination. Existing outputs are protected.
 
+## Default parameters
+
+Run `mitq examples/defaults.mtq` or build it with `mitq build examples/defaults.mtq -o Defaults`. For a declaration such as `fn total(price, count = 1)`, calling `total(250)` sets `count` to one. Explicitly passing `null` sets it to `null`. Both execution modes evaluate missing defaults from left to right on each call.
+
 ## Packages
 
 Run `mitq install examples/packages/geometry.mtq`, then `mitq list`. A script containing `import geometry` followed by `print geometry.distanceSquared(3, 4)` prints `25`. Remove the installed copy with `mitq remove geometry`. Local modules next to the script take priority over `MITQ_HOME` or the default `.mitq` directory under your home folder.

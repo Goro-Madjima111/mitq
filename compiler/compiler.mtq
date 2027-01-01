@@ -202,6 +202,7 @@ state=vec()
 put(state,0); put(state,0); put(state,""); put(state,false); put(state,0); put(state,false); put(state,false); put(state,false); put(state,false)
 symbols=vec()
 parameters=vec()
+requiredArgs=vec()
 imports=vec()
 ir=vec()
 literals=vec()
@@ -267,6 +268,7 @@ fn intern(t) {
     if id>=0 { return id }
     if t=="input" { set(state,5,true) }
     put(parameters,false)
+    put(requiredArgs,0)
     return put(symbols,t)
 }
 fn variable(t) {
@@ -422,28 +424,65 @@ fn expression(minimum,depth) {
         }
     }
 }
-fn readParams() {
+// The default expressions are the first instructions in the callee.
+// Reject reads of the current or a later parameter even if a global
+// happens to have the same name.
+fn checkDefaults(start,args) {
+    i=start
+    first=0
+    repeat size(ir)-start {
+        row=get(ir,i)
+        if row[0]==32 { first=row[2] }
+        if row[0]==1 or row[0]==2 {
+            k=first
+            repeat len(args)-first {
+                if args[k]==row[1] { error(row[3],"Значение по умолчанию не может ссылаться на этот или следующий параметр") }
+                k=k+1
+            }
+        }
+        i=i+1
+    }
+}
+fn readParams(id) {
     args=[]
     if take(")") { return args }
+    start=size(ir)
+    required=0
     repeat size(get(state,0)) {
+        at=lineNo()
         param=variable(identifier())
         k=0
         repeat len(args) {
             if args[k]==param { error(lineNo(),"Повтор параметра") }
             k=k+1
         }
+        if take("=") {
+            // Op 32 skips the initializer when argument k was supplied.
+            skip=emit(32,0,len(args),at)
+            expression(1,0)
+            emit(3,0,param,at)
+            patch(skip)
+        } else {
+            if required!=len(args) { error(at,"Обязательный параметр после необязательного") }
+            required=required+1
+        }
         args=append(args,param)
-        if not take(",") { need(")"); return args }
+        if not take(",") {
+            need(")")
+            set(requiredArgs,id,required)
+            if required<len(args) { checkDefaults(start,args) }
+            return args
+        }
     }
 }
 fn definition(at) {
     id=variable(identifier())
     if get(parameters,id)!=false or builtinName(get(symbols,id)) { error(at,"Функция уже определена") }
     need("(")
-    args=readParams()
-    set(parameters,id,args)
     skip=emit("jump",0,0,at)
     emit("begin",0,id,at)
+    args=readParams(id)
+    set(parameters,id,args)
     set(state,3,true)
     program(1)
     set(state,3,false)
@@ -1740,16 +1779,16 @@ fn publish(machine,meta,kind,gui) {
 fn interpretFunction(id,args,depth,at) {
     params=get(parameters,id)
     if params==false { return systemCall(get(symbols,id),args,at) }
-    if len(params)!=len(args) { error(at,"Неверное число аргументов") }
+    if len(args)<get(requiredArgs,id) or len(args)>len(params) { error(at,"Неверное число аргументов") }
     if depth>128 { error(at,"Превышена глубина вызовов") }
     locals=vec()
     __io("reserve",locals,size(symbols))
     i=0
-    repeat len(params) {
+    repeat len(args) {
         set(locals,params[i],args[i])
         i=i+1
     }
-    result=executeBody(get(entries,id),locals,depth)
+    result=executeBody(get(entries,id),locals,depth,len(args))
     __io("release",locals)
     return result
 }
@@ -1817,7 +1856,7 @@ fn systemCall(name,args,at) {
     __io("clear",exportIds)
     return result
 }
-fn executeBody(pc,locals,depth) {
+fn executeBody(pc,locals,depth,supplied) {
     stack=vec()
     loops=vec()
     sp=0
@@ -1830,6 +1869,7 @@ fn executeBody(pc,locals,depth) {
         op=row[0]
         n=row[1]
         at=row[3]
+        if op==32 and supplied>row[2] { pc=n }
         if op==0 {
             __io("slot",stack,sp,__io("get",values,n))
             sp=sp+1
@@ -1939,7 +1979,7 @@ fn interpret() {
     }
     __io("web",get(state,4)==1)
     globals=vec()
-    executeBody(0,globals,0)
+    executeBody(0,globals,0,0)
 }
 source=__io("source")
 if size(source)>=3 and cut(source,0,3)=="\xef\xbb\xbf" { source=cut(source,3,size(source)) }

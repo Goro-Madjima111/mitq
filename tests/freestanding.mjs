@@ -88,6 +88,16 @@ try{
     [['1000','first! true\nlast! true\n']]);
   assert.equal(run(join(dir,'loop-gc'+ext),[],'150000'),'first! true\nlast! true\n');
   compare('operators',readFileSync(join(root,'examples/operators.mtq'),'utf8'),[['','Grade B\nPoints 20\n']]);
+  compare('defaults',readFileSync(join(root,'examples/defaults.mtq'),'utf8'),
+    [['','250 AMD\n750 AMD\n700 USD\nGuest Anonymous Ani\n']]);
+  writeFileSync(join(dir,'prices.mtq'),'fn twice(n){return n*2} fn total(price,count=2,cost=twice(price)*count){return cost}');
+  compare('default-module','import prices f=prices.total print f(num(input())),prices.total(4,3),f(0,1,null)',[['5','20 24 null\n']]);
+  compare('default-input','fn read(v=input()){return v} print read("given"),read(),read(null),read()',
+    [['one\ntwo\n','given one null two\n']]);
+  compare('default-gc',
+    'fn work(n){repeat n {tmp=[n,["a"+"b"]]} return "!"} fn show(n,prefix=["a"+"b"],suffix=work(n)){return prefix[0]+suffix} print show(num(input()))',
+    [['1000\n','ab!\n']]);
+  assert.equal(run(join(dir,'default-gc'+ext),[],'150000\n'),'ab!\n');
   compare('dictionaries',readFileSync(join(root,'examples/dictionaries.mtq'),'utf8'),
     [['','Ani 3\nAram 2\nMariam 1\n[title, results]\nfalse\n2 3\n']]);
   writeFileSync(join(dir,'catalog.mtq'),'fn lookup(d,k){if has(d,k){return d[k]} return getOr(d,k,"missing")}');

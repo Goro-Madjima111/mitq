@@ -310,6 +310,11 @@ fn generate() {
             if id==1 { emitBytes("\x58") }
             rel("\xe9",n)
         }
+        if op==32 {
+            // Only omitted arguments have a zero pointer. MITQ null is boxed.
+            emitBytes("\x48\x83\xbd"+word(-8*(id+1))+"\x00")
+            rel("\x0f\x85",n)
+        }
         if op==27 {
             pushInt(n)
             helper(kernelId("newIterator"),2)
@@ -456,6 +461,7 @@ fn generate() {
                 emitBytes(word(-1))
             }
             emitBytes(q(size(name))+name)
+            if builtin==0 { emitBytes(q(get(requiredArgs,i))) }
         }
         i=i+1
     }
