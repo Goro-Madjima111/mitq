@@ -26,9 +26,12 @@ fn armDrop(count) {
 }
 fn armPush() { emitBytes(/* str x0,[x26,#-8]! */ (word(0xf81f8f40p0))) }
 fn armPop() { emitBytes(/* ldr x0,[x26],#8 */ (word(0xf8408740p0))) }
-fn armConst(n) {
+fn armImmediateX0(n) {
     emitBytes(word(0xd2800000p0+mod(n,65536)*32))
     if n>=65536 { emitBytes(word(0xf2a00000p0+div(n,65536)*32)) }
+}
+fn armConst(n) {
+    armImmediateX0(n)
     armPush()
 }
 fn armCall(id,n) {

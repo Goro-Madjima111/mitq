@@ -45,6 +45,8 @@ else window.addEventListener("mitq-ready", start, {once: true})
 
 ## Calls, events and limits
 
+For a short handler, register an [anonymous function](guide.en.md#anonymous-functions) with `webview.bind("double", fn(x) { return x * 2 })` before `webview.file`. In JavaScript, `await mitq.call("double", 21)` returns `42`. The handler runs in MITQ and the page receives its result.
+
 Bind functions before opening the window. Bindings apply to the next window and must be registered again for later windows. Only expose functions you intend every script on the page to call. Validate arguments in MITQ and use `textContent` to display text. The bridge attaches on the first load of a trusted local file or inline page. Reopen the window after a page reload. Remote URL windows cannot call MITQ.
 
 `mitq.call` returns a Promise. Supply all required arguments. You may omit trailing [default parameters](guide.en.md#default-parameters). If you change the declaration above to `fn multiply(a, b = 2)`, then `await mitq.call("multiply", 6)` returns `12`. An explicit `null` is passed as a value. Calls time out after 30 seconds. Supported values include strings, finite numbers, booleans, `null` and nested arrays. A function without a result returns JavaScript `null`. Objects, functions and `undefined` cannot cross the bridge.

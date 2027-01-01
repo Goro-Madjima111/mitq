@@ -40,6 +40,8 @@ chmod +x linux-amd64/mitq
 
 Запустите `mitq examples/defaults.mtq` или соберите пример командой `mitq build examples/defaults.mtq -o Defaults`. Для объявления `fn total(price, count = 1)` вызов `total(250)` передаёт в `count` единицу. Если передать `null` явно, параметр получит `null`. В обоих режимах значения для пропущенных параметров вычисляются слева направо при каждом вызове.
 
+Запустите `mitq examples/anonymous.mtq` или соберите пример командой `mitq build examples/anonymous.mtq -o Anonymous`. Пример показывает, как передать функцию другой функции и вызвать её из массива.
+
 ## Условия и операторы
 
 Запустите `mitq examples/operators.mtq` или соберите программу командой `mitq build examples/operators.mtq -o Operators`. Она выведет `Grade B` и `Points 20` на отдельных строках.

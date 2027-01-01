@@ -25,13 +25,34 @@ const atEnd = code => callAt(code, code.length);
 assert.deepEqual(atEnd('prices.total([1,2], fn2(1, 2), '), {module:'prices',name:'total',index:2});
 assert.deepEqual(atEnd('test("a,)", /* ) */ nested({"x": [1,2]}, '), {module:undefined,name:'nested',index:1});
 assert.equal(atEnd('fn test(a, '), undefined);
+assert.equal(atEnd('ops = [fn(x, '), undefined);
+assert.deepEqual(atEnd('apply(fn(x,y){return x+y}, '), {module:undefined,name:'apply',index:1});
+const callbacks = [
+  'double = fn(x) { return x * 2 }',
+  'fn apply(cb = fn(a,b=1){return a+b}) {',
+  '  if true { double = fn(v, n = 3){return v * n} }',
+  '  return double(4)',
+  '}',
+  'print double(5) // ghost = fn(x){}',
+  'print "fake = fn(x){}"'
+].join('\n');
+const local = callbacks.indexOf('double(4)');
+assert.deepEqual(moduleFunctions(callbacks), [{name:'apply',params:['cb = fn(a,b=1){return a+b}']}]);
+assert.deepEqual(editor.declarationsAt(callbacks,local)[0].params,['v','n = 3']);
+assert.deepEqual(editor.definitionPosition(callbacks,'double',local),{line:2,character:12});
+assert.deepEqual(editor.definitionPosition(callbacks,'double',callbacks.length),{line:0,character:0});
+assert.deepEqual(editor.declarationsAt(callbacks,callbacks.length).map(f=>f.name),['double','apply']);
+assert.equal(editor.definitionPosition(callbacks,'double'), null);
 assert.equal(atEnd('print "foo(" // bar('), undefined);
 
 const snippets = JSON.parse(read('editor/mitq/snippets.json'));
 assert.equal(Object.values(snippets).filter(s => s.prefix === 'fndef').length, 1);
+assert.ok(Object.values(snippets).find(s => s.prefix === 'fnanon').body[0].startsWith('fn('));
 const grammar = JSON.parse(read('editor/mitq/mitq.tmLanguage.json'));
+const anonymous = grammar.patterns.find(p => p.name === 'entity.name.function.mitq' && p.match.includes('fn'));
+assert.deepEqual('double = fn(x){} other == fn(){}'.match(new RegExp(anonymous.match,'gu')), ['double']);
 const optional = grammar.patterns.find(p => p.captures?.[1]?.name === 'variable.parameter.optional.mitq');
 const pattern = new RegExp(optional.match,'gu');
 assert.deepEqual([...('fn f(x, count=1, limit = 2)').matchAll(pattern)].map(m=>m[1]), ['count','limit']);
 assert.equal(pattern.test('if (x == 1)'), false);
-console.log('Editor signatures, default parameters, snippets and call positions passed');
+console.log('Editor signatures, anonymous bindings, definitions, snippets and call positions passed');

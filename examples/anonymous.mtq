@@ -1,0 +1,14 @@
+fn apply(value, transform) {
+    return transform(value)
+}
+
+double = fn(x) { return x * 2 }
+print double(6)
+print apply(5, fn(x) { return x * x })
+
+steps = [
+    double,
+    fn(x, extra = 3) { return x + extra }
+]
+print steps[1](steps[0](5))
+print steps[1](10, 4)

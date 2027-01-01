@@ -98,6 +98,16 @@ try{
     'fn work(n){repeat n {tmp=[n,["a"+"b"]]} return "!"} fn show(n,prefix=["a"+"b"],suffix=work(n)){return prefix[0]+suffix} print show(num(input()))',
     [['1000\n','ab!\n']]);
   assert.equal(run(join(dir,'default-gc'+ext),[],'150000\n'),'ab!\n');
+  compare('anonymous',readFileSync(join(root,'examples/anonymous.mtq'),'utf8'),[['','12\n25\n13\n14\n']]);
+  writeFileSync(join(dir,'transforms.mtq'),
+    'fn apply(f,x){return f(x)} fn twice(n){return n*2} fn make(){return fn(n){return twice(n)+1}}');
+  compare('anonymous-module',
+    'import transforms f=transforms.make() print transforms.apply(fn(x){return x*x},num(input())),f(3)',
+    [['6','36 7\n']]);
+  compare('anonymous-gc',
+    'fn make(){return [fn(x){return x+1},fn(x){return x*2}]} ops=make() repeat num(input()){tmp=[ops,["a"+"b"]]} print ops[num(input())](4)',
+    [['1000\n0\n','5\n']]);
+  assert.equal(run(join(dir,'anonymous-gc'+ext),[],'150000\n1\n'),'8\n');
   compare('dictionaries',readFileSync(join(root,'examples/dictionaries.mtq'),'utf8'),
     [['','Ani 3\nAram 2\nMariam 1\n[title, results]\nfalse\n2 3\n']]);
   writeFileSync(join(dir,'catalog.mtq'),'fn lookup(d,k){if has(d,k){return d[k]} return getOr(d,k,"missing")}');

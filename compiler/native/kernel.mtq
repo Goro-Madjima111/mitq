@@ -78,6 +78,15 @@ fn writeAll(h,s,n) {
 }
 fn fail(msg) {
     if load(base()+248) { abortCall() } // web-only
+    // +856 holds the source line of the active user instruction.
+    line=load(base()+856)
+    if line>0 {
+        store(base()+856,0)
+        store(base()+16,load(base()+32))
+        say("Строка ")
+        digits(line)
+        say(". ")
+    }
     writeAll(load(base()+32),msg+16,load(msg+8))
     writeAll(load(base()+32),"\n"+16,1)
     quit(1)
@@ -260,11 +269,8 @@ fn binary(a,b,op,line) {
     if op==18 { return number(fpMul(x,y)) }
     if op==19 or op==29 {
         if y==0 or y==unit()*1024*2 {
-            if load(base()+240) { fail("Деление на ноль") }
-            store(base()+16,load(base()+32))
-            say("Строка ")
-            digits(line)
-            fail(". Деление на ноль")
+            store(base()+856,line)
+            fail("Деление на ноль")
         }
         if op==29 { return number(remainder(x,y)) }
         return number(fpDiv(x,y))
@@ -1127,7 +1133,12 @@ fn vmHost(name,args,n,a,b) {
         store(a+24,array(count)+16)
         return box(5,0)
     }
-    if same(name,"step") { return load(at(a,value(b))) }
+    if same(name,"step") {
+        row=load(at(a,value(b)))
+        if expect(row,4)!=4 { fail("Invalid instruction") }
+        store(base()+856,value(load(row+40)))
+        return row
+    }
     if same(name,"lookup") {
         id=value(b)
         v=load(varAddress(a,id))
@@ -1286,7 +1297,7 @@ fn host(args,n) {
     }
     if same(name,"slice") { return byteSlice(a,value(b),value(arg(args,n,3))) }
     if same(name,"parse") { return parse(a) }
-    if same(name,"error") { fail(b) }
+    if same(name,"error") { store(base()+856,value(a)); fail(b) }
     if same(name,"beginFile") { publishFile(a); return integer(load(a+8)) }
     if same(name,"finishFile") { return box(5,0) }
     return vmHost(name,args,n,a,b)

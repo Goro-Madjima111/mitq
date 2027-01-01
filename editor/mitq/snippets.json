@@ -165,6 +165,11 @@
       "}$0"
     ]
   },
+  "Anonymous function": {
+    "prefix": "fnanon",
+    "body": ["fn(${1:x}) { return ${2:x * 2} }$0"],
+    "description": "Анонимная функция / Anonymous function"
+  },
   "Function with a default parameter": {
     "prefix": "fndef",
     "body": [

@@ -64,13 +64,16 @@ function importedModules(source) {
   return names;
 }
 
-// Use masked code to find separators, and the source to display defaults.
-// Skip commas inside expressions, including calls, arrays and dictionaries.
-function moduleFunctions(source) {
+// A module exports named declarations only. For a local lookup, also
+// include assignments visible in the current function or at top level.
+function declarationsAt(source, offset) {
   const code = codeOnly(source);
   const functions = [];
-  const pattern = /\bfn\s+([\p{L}_][\p{L}\p{Nd}_]*)\s*\(/gu;
+  const assignments = [];
+  const scopes = [];
+  const pattern = /(?:\bfn\s+([\p{L}_][\p{L}\p{Nd}_]*)|([\p{L}_][\p{L}\p{Nd}_]*)\s*=\s*fn|\bfn)\s*\(/gu;
   for (const m of code.matchAll(pattern)) {
+    if (offset === undefined && !m[1]) continue;
     const params = [];
     let start = m.index + m[0].length, depth = 0;
     for (let i = start; i < code.length; i++) {
@@ -84,7 +87,12 @@ function moduleFunctions(source) {
           params.push(name[1] + value);
         }
         if (c === ')') {
-          functions.push({ name: m[1], params });
+          if (m[1]) functions.push({name:m[1], params, at:m.index + m[0].indexOf(m[1], 2)});
+          if (m[2] && m.index <= offset) assignments.push({name:m[2], params, at:m.index});
+          if (offset !== undefined) {
+            const brace = code.slice(i + 1).match(/^\s*\{/);
+            if (brace) scopes.push({start:m.index + m[0].length, body:i + brace[0].length});
+          }
           break;
         }
         start = i + 1;
@@ -92,7 +100,29 @@ function moduleFunctions(source) {
       else if (')]}'.includes(c)) depth--;
     }
   }
-  return functions;
+  if (!assignments.length) return functions;
+  // A default like "handler = fn(x) {...}" is a parameter, not a binding.
+  // The nearest function body determines scope, even inside loops.
+  const bodies = new Set(scopes.map(s => s.body));
+  const stack = [];
+  const positions = new Set(assignments.map(a => a.at));
+  const owners = new Map();
+  for (let i = 0; i <= offset; i++) {
+    if (bodies.has(i)) stack.push(i);
+    else if (code[i] === '{') stack.push(stack[stack.length - 1]);
+    else if (code[i] === '}') stack.pop();
+    if (i === offset || positions.has(i)) {
+      owners.set(i, stack[stack.length - 1]);
+    }
+  }
+  const visible = assignments.reverse().filter(a =>
+    !scopes.some(s => s.start <= a.at && a.at < s.body) &&
+    (owners.get(a.at) === undefined || owners.get(a.at) === owners.get(offset)));
+  return [...visible, ...functions];
+}
+
+function moduleFunctions(source) {
+  return declarationsAt(source).map(({name,params}) => ({name,params}));
 }
 
 // Track the active argument of the innermost call at the cursor.
@@ -110,7 +140,7 @@ function callAt(source, offset) {
     const before = code.slice(0, at);
     const m = before.match(/(?:([a-z_][a-z_0-9]*)\s*\.\s*)?([\p{L}_][\p{L}\p{Nd}_]*)\s*$/u);
     if (!m) continue;
-    if (/\bfn\s+$/.test(before.slice(0, m.index))) return undefined;
+    if (m[2] === 'fn' || /\bfn\s+$/.test(before.slice(0, m.index))) return undefined;
     return { module: m[1], name: m[2], index };
   }
   return undefined;
@@ -140,12 +170,10 @@ function snippet(name, params) {
   return name + '(' + args + ')$0';
 }
 
-// Position of the declaration `fn name(` in a source text.
-function definitionPosition(source, name) {
-  const pattern = /\bfn\s+([\p{L}_][\p{L}\p{Nd}_]*)\s*\(/gu;
-  for (const m of codeOnly(source).matchAll(pattern)) {
-    if (m[1] !== name) continue;
-    const offset = m.index + m[0].indexOf(name);
+function definitionPosition(source, name, cursor) {
+  for (const item of declarationsAt(source, cursor)) {
+    if (item.name !== name) continue;
+    const offset = item.at;
     const before = source.slice(0, offset);
     return {
       line: before.split('\n').length - 1,
@@ -157,8 +185,8 @@ function definitionPosition(source, name) {
 
 function activate(context) {
   const vscode = require('vscode');
-  function declarations(document, name) {
-    if (!name) return { functions: moduleFunctions(document.getText()) };
+  function declarations(document, name, position) {
+    if (!name) return { functions: declarationsAt(document.getText(), document.offsetAt(position)) };
     if (!importedModules(document.getText()).has(name)) return undefined;
     if (name === 'webview') return { functions: WEBVIEW, origin: 'webview 1.0.0' };
     const dir = document.uri.scheme === 'file' ? path.dirname(document.uri.fsPath) : null;
@@ -174,7 +202,7 @@ function activate(context) {
     provideSignatureHelp(document, position) {
       const call = callAt(document.getText(), document.offsetAt(position));
       if (!call) return undefined;
-      const decls = declarations(document, call.module);
+      const decls = declarations(document, call.module, position);
       const f = decls && decls.functions.find(item => item.name === call.name);
       if (!f) return undefined;
       const info = new vscode.SignatureInformation(f.name + '(' + f.params.join(', ') + ')');
@@ -242,7 +270,7 @@ function activate(context) {
         source = document.getText();
         uri = document.uri;
       }
-      const at = definitionPosition(source, name);
+      const at = definitionPosition(source, name, member ? undefined : document.offsetAt(position));
       if (!at) return undefined;
       return new vscode.Location(uri, new vscode.Position(at.line, at.character));
     }
@@ -269,6 +297,7 @@ module.exports = {
   deactivate,
   codeOnly,
   importedModules,
+  declarationsAt,
   moduleFunctions,
   callAt,
   moduleFile,

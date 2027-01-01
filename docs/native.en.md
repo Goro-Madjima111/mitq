@@ -29,6 +29,8 @@ The remaining instructions use `mitq` as shorthand for your platform executable.
 
 Run `mitq examples/defaults.mtq` or build it with `mitq build examples/defaults.mtq -o Defaults`. For a declaration such as `fn total(price, count = 1)`, calling `total(250)` sets `count` to one. Explicitly passing `null` sets it to `null`. Both execution modes evaluate missing defaults from left to right on each call.
 
+Run `mitq examples/anonymous.mtq` or build it with `mitq build examples/anonymous.mtq -o Anonymous`. The example passes a function to another function and calls one stored in an array.
+
 ## Packages
 
 Run `mitq install examples/packages/geometry.mtq`, then `mitq list`. A script containing `import geometry` followed by `print geometry.distanceSquared(3, 4)` prints `25`. Remove the installed copy with `mitq remove geometry`. Local modules next to the script take priority over `MITQ_HOME` or the default `.mitq` directory under your home folder.

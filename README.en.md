@@ -51,6 +51,15 @@ print total(250), total(250, 3)  // 250 750
 
 Run `mitq examples/defaults.mtq`. You can omit trailing [parameters with defaults](docs/guide.en.md#default-parameters). MITQ evaluates defaults at call time and preserves an explicit `null`.
 
+## Anonymous functions
+
+```mitq
+double = fn(x) { return x * 2 }
+print double(21)  // 42
+```
+
+Run `mitq examples/anonymous.mtq`. The [guide](docs/guide.en.md#anonymous-functions) shows how to pass a function to a module and call it from an array.
+
 ## Choose an example
 
 | Goal | Where to start |

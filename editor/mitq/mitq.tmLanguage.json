@@ -39,6 +39,10 @@
       }
     },
     {
+      "name": "entity.name.function.mitq",
+      "match": "[\\p{L}_][\\p{L}\\p{Nd}_]*(?=\\s*=\\s*fn\\s*\\()"
+    },
+    {
       "name": "keyword.control.mitq",
       "match": "\\b(else\\s+if|if|else|repeat|while|for|in|break|continue|fn|return|import)\\b"
     },

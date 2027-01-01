@@ -185,7 +185,8 @@ fn enterFrame(id,pc) {
                 total=total+1
                 set(locals,item[2],total)
             }
-            pc=pc+1
+            // Assignments inside nested functions belong to their own frames.
+            if item[0]=="begin" { pc=item[1] } else { pc=pc+1 }
         }
         if not scanning {
             if total>384 { error(0,"Too many locals") }
@@ -284,6 +285,7 @@ fn generate() {
     if withForeign { foreignPrimitives() }
     if withWeb { linuxPrimitives(); if os>=3 { cocoaPrimitives() } }
     locals=false
+    parents=false
     pc=0
     call=kernelId("invoke")
     binary=kernelId("binary")
@@ -297,14 +299,28 @@ fn generate() {
         op=row[0]
         n=row[1]
         id=row[2]
+        // The VM records the same location in step(). Compiler internals
+        // must not overwrite it when they implement an interpreted call.
+        if not raw and not tool and op!=0 and op!=7 and op!=8 and op!=26 and op!="begin" and op!="end" and op!="jump" {
+            if os==2 or os==4 {
+                armImmediateX0(row[3])
+                emitBytes(word(0xf9000380p0+107*1024)) // str x0,[x28,#856]
+            } else {
+                emitBytes("\x49\xc7\x87"+word(856)+word(row[3])) // mov [r15+856],line
+            }
+        }
         if not raw and (op==14 or op==6 or (op=="jump" and n<pc)) {
             if (os==2 or os==4) { armCall(kernelId("collect"),0) } else { helper(kernelId("collect"),0) }
         }
         if op=="begin" {
             mark(fnBase+id)
+            parents=[locals,parents]
             locals=enterFrame(id,pc)
         }
-        if op=="end" { locals=false }
+        if op=="end" {
+            locals=parents[0]
+            parents=parents[1]
+        }
         if (os==2 or os==4) { armRow(row,locals,raw) } else {
         if op=="jump" {
             if id==1 { emitBytes("\x58") }

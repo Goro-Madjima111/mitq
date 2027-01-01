@@ -197,10 +197,11 @@ fn scan(s) {
     }
 }
 
-// Parser state: token stream, cursor, module, function, output kind, console, HTTP, auth, db.
+// Parser state: token stream, cursor, module, function depth, output kind, console, HTTP, auth, db.
 state=vec()
-put(state,0); put(state,0); put(state,""); put(state,false); put(state,0); put(state,false); put(state,false); put(state,false); put(state,false)
+put(state,0); put(state,0); put(state,""); put(state,0); put(state,0); put(state,false); put(state,false); put(state,false); put(state,false)
 symbols=vec()
+anonymousIds=vec()
 parameters=vec()
 requiredArgs=vec()
 imports=vec()
@@ -391,6 +392,7 @@ fn expression(minimum,depth) {
                 emit(4,n,0,at)
             } else {
                 if take("null") { literal(5,0,at) }
+                else if take("fn") { anonymous(at) }
                 else if take("{") { emit(31,dictionaryItems(depth),0,at) }
                 else if take("#literal") { literal(t[1],t[2],at) }
                 else {
@@ -431,6 +433,7 @@ fn checkDefaults(start,args) {
     i=start
     first=0
     repeat size(ir)-start {
+        if i>=size(ir) { return }
         row=get(ir,i)
         if row[0]==32 { first=row[2] }
         if row[0]==1 or row[0]==2 {
@@ -440,7 +443,8 @@ fn checkDefaults(start,args) {
                 k=k+1
             }
         }
-        i=i+1
+        // A function used as a default has its own parameters and scope.
+        if row[0]=="begin" { i=row[1] } else { i=i+1 }
     }
 }
 fn readParams(id) {
@@ -478,17 +482,33 @@ fn readParams(id) {
 fn definition(at) {
     id=variable(identifier())
     if get(parameters,id)!=false or builtinName(get(symbols,id)) { error(at,"Функция уже определена") }
+    functionBody(id,at)
+}
+fn anonymous(at) {
+    // '#' cannot occur in a source identifier. Number literals in source
+    // order, independently of how many runtime symbols the target adds.
+    id=intern("#"+str(put(anonymousIds,at)))
+    functionBody(id,at)
+    loadName(id,at)
+}
+fn functionBody(id,at) {
+    depth=get(state,3)
+    if depth>=64 { error(at,"Слишком глубокая вложенность функций") }
+    loop=get(activeLoop,0)
+    set(activeLoop,0,false)
+    set(state,3,depth+1)
     need("(")
     skip=emit("jump",0,0,at)
-    emit("begin",0,id,at)
+    start=emit("begin",0,id,at)
     args=readParams(id)
     set(parameters,id,args)
-    set(state,3,true)
     program(1)
-    set(state,3,false)
+    set(state,3,depth)
+    set(activeLoop,0,loop)
     literal(5,0,at)
     emit(7,0,0,at)
     emit("end",0,id,at)
+    patch(start)
     patch(skip)
 }
 fn module(at) {
@@ -639,12 +659,20 @@ fn command(depth) {
         return
     }
     if take("fn") {
+        if peek()=="(" {
+            if get(state,2)!="" and depth==0 { error(at,"В библиотеке разрешены только объявления fn") }
+            anonymous(at)
+            if peek()!="(" { error(lineNo(),"Ожидался вызов анонимной функции") }
+            postfix(0)
+            emit(8,0,0,at)
+            return
+        }
         if depth!=0 { error(at,"Объявите функцию вне блока") }
         definition(at)
         return
     }
     if take("return") {
-        if not get(state,3) { error(at,"return вне функции") }
+        if get(state,3)==0 { error(at,"return вне функции") }
         if peek()=="}" or peek()==";" { literal(5,0,at) } else { expression(1,0) }
         emit(7,0,0,at)
         return
@@ -1389,6 +1417,15 @@ put(kernel,"fn fail(msg) {\n")
 if withWeb {
 put(kernel,"    if load(base()+248) { abortCall() } // web-only\n")
 }
+put(kernel,"    // +856 holds the source line of the active user instruction.\n")
+put(kernel,"    line=load(base()+856)\n")
+put(kernel,"    if line>0 {\n")
+put(kernel,"        store(base()+856,0)\n")
+put(kernel,"        store(base()+16,load(base()+32))\n")
+put(kernel,"        say(\"Строка \")\n")
+put(kernel,"        digits(line)\n")
+put(kernel,"        say(\". \")\n")
+put(kernel,"    }\n")
 put(kernel,"    writeAll(load(base()+32),msg+16,load(msg+8))\n")
 put(kernel,"    writeAll(load(base()+32),\"\\n\"+16,1)\n")
 put(kernel,"    quit(1)\n")
@@ -1571,11 +1608,8 @@ put(kernel,"    if op==17 { return number(fpSub(x,y)) }\n")
 put(kernel,"    if op==18 { return number(fpMul(x,y)) }\n")
 put(kernel,"    if op==19 or op==29 {\n")
 put(kernel,"        if y==0 or y==unit()*1024*2 {\n")
-put(kernel,"            if load(base()+240) { fail(\"Деление на ноль\") }\n")
-put(kernel,"            store(base()+16,load(base()+32))\n")
-put(kernel,"            say(\"Строка \")\n")
-put(kernel,"            digits(line)\n")
-put(kernel,"            fail(\". Деление на ноль\")\n")
+put(kernel,"            store(base()+856,line)\n")
+put(kernel,"            fail(\"Деление на ноль\")\n")
 put(kernel,"        }\n")
 put(kernel,"        if op==29 { return number(remainder(x,y)) }\n")
 put(kernel,"        return number(fpDiv(x,y))\n")
@@ -5417,7 +5451,12 @@ put(kernel,"        store(a+16,count)\n")
 put(kernel,"        store(a+24,array(count)+16)\n")
 put(kernel,"        return box(5,0)\n")
 put(kernel,"    }\n")
-put(kernel,"    if same(name,\"step\") { return load(at(a,value(b))) }\n")
+put(kernel,"    if same(name,\"step\") {\n")
+put(kernel,"        row=load(at(a,value(b)))\n")
+put(kernel,"        if expect(row,4)!=4 { fail(\"Invalid instruction\") }\n")
+put(kernel,"        store(base()+856,value(load(row+40)))\n")
+put(kernel,"        return row\n")
+put(kernel,"    }\n")
 put(kernel,"    if same(name,\"lookup\") {\n")
 put(kernel,"        id=value(b)\n")
 put(kernel,"        v=load(varAddress(a,id))\n")
@@ -5576,7 +5615,7 @@ put(kernel,"        return integer(-1)\n")
 put(kernel,"    }\n")
 put(kernel,"    if same(name,\"slice\") { return byteSlice(a,value(b),value(arg(args,n,3))) }\n")
 put(kernel,"    if same(name,\"parse\") { return parse(a) }\n")
-put(kernel,"    if same(name,\"error\") { fail(b) }\n")
+put(kernel,"    if same(name,\"error\") { store(base()+856,value(a)); fail(b) }\n")
 put(kernel,"    if same(name,\"beginFile\") { publishFile(a); return integer(load(a+8)) }\n")
 put(kernel,"    if same(name,\"finishFile\") { return box(5,0) }\n")
 put(kernel,"    return vmHost(name,args,n,a,b)\n")
@@ -5658,9 +5697,12 @@ fn armDrop(count) {
 }
 fn armPush() { emitBytes(/* str x0,[x26,#-8]! */ (word(0xf81f8f40p0))) }
 fn armPop() { emitBytes(/* ldr x0,[x26],#8 */ (word(0xf8408740p0))) }
-fn armConst(n) {
+fn armImmediateX0(n) {
     emitBytes(word(0xd2800000p0+mod(n,65536)*32))
     if n>=65536 { emitBytes(word(0xf2a00000p0+div(n,65536)*32)) }
+}
+fn armConst(n) {
+    armImmediateX0(n)
     armPush()
 }
 fn armCall(id,n) {
@@ -6355,7 +6397,8 @@ fn enterFrame(id,pc) {
                 total=total+1
                 set(locals,item[2],total)
             }
-            pc=pc+1
+            // Assignments inside nested functions belong to their own frames.
+            if item[0]=="begin" { pc=item[1] } else { pc=pc+1 }
         }
         if not scanning {
             if total>384 { error(0,"Too many locals") }
@@ -6454,6 +6497,7 @@ fn generate() {
     if withForeign { foreignPrimitives() }
     if withWeb { linuxPrimitives(); if os>=3 { cocoaPrimitives() } }
     locals=false
+    parents=false
     pc=0
     call=kernelId("invoke")
     binary=kernelId("binary")
@@ -6467,14 +6511,28 @@ fn generate() {
         op=row[0]
         n=row[1]
         id=row[2]
+        // The VM records the same location in step(). Compiler internals
+        // must not overwrite it when they implement an interpreted call.
+        if not raw and not tool and op!=0 and op!=7 and op!=8 and op!=26 and op!="begin" and op!="end" and op!="jump" {
+            if os==2 or os==4 {
+                armImmediateX0(row[3])
+                emitBytes(word(0xf9000380p0+107*1024)) // str x0,[x28,#856]
+            } else {
+                emitBytes("\x49\xc7\x87"+word(856)+word(row[3])) // mov [r15+856],line
+            }
+        }
         if not raw and (op==14 or op==6 or (op=="jump" and n<pc)) {
             if (os==2 or os==4) { armCall(kernelId("collect"),0) } else { helper(kernelId("collect"),0) }
         }
         if op=="begin" {
             mark(fnBase+id)
+            parents=[locals,parents]
             locals=enterFrame(id,pc)
         }
-        if op=="end" { locals=false }
+        if op=="end" {
+            locals=parents[0]
+            parents=parents[1]
+        }
         if (os==2 or os==4) { armRow(row,locals,raw) } else {
         if op=="jump" {
             if id==1 { emitBytes("\x58") }

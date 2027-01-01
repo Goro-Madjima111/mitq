@@ -197,10 +197,11 @@ fn scan(s) {
     }
 }
 
-// Parser state: token stream, cursor, module, function, output kind, console, HTTP, auth, db.
+// Parser state: token stream, cursor, module, function depth, output kind, console, HTTP, auth, db.
 state=vec()
-put(state,0); put(state,0); put(state,""); put(state,false); put(state,0); put(state,false); put(state,false); put(state,false); put(state,false)
+put(state,0); put(state,0); put(state,""); put(state,0); put(state,0); put(state,false); put(state,false); put(state,false); put(state,false)
 symbols=vec()
+anonymousIds=vec()
 parameters=vec()
 requiredArgs=vec()
 imports=vec()
@@ -391,6 +392,7 @@ fn expression(minimum,depth) {
                 emit(4,n,0,at)
             } else {
                 if take("null") { literal(5,0,at) }
+                else if take("fn") { anonymous(at) }
                 else if take("{") { emit(31,dictionaryItems(depth),0,at) }
                 else if take("#literal") { literal(t[1],t[2],at) }
                 else {
@@ -431,6 +433,7 @@ fn checkDefaults(start,args) {
     i=start
     first=0
     repeat size(ir)-start {
+        if i>=size(ir) { return }
         row=get(ir,i)
         if row[0]==32 { first=row[2] }
         if row[0]==1 or row[0]==2 {
@@ -440,7 +443,8 @@ fn checkDefaults(start,args) {
                 k=k+1
             }
         }
-        i=i+1
+        // A function used as a default has its own parameters and scope.
+        if row[0]=="begin" { i=row[1] } else { i=i+1 }
     }
 }
 fn readParams(id) {
@@ -478,17 +482,33 @@ fn readParams(id) {
 fn definition(at) {
     id=variable(identifier())
     if get(parameters,id)!=false or builtinName(get(symbols,id)) { error(at,"Функция уже определена") }
+    functionBody(id,at)
+}
+fn anonymous(at) {
+    // '#' cannot occur in a source identifier. Number literals in source
+    // order, independently of how many runtime symbols the target adds.
+    id=intern("#"+str(put(anonymousIds,at)))
+    functionBody(id,at)
+    loadName(id,at)
+}
+fn functionBody(id,at) {
+    depth=get(state,3)
+    if depth>=64 { error(at,"Слишком глубокая вложенность функций") }
+    loop=get(activeLoop,0)
+    set(activeLoop,0,false)
+    set(state,3,depth+1)
     need("(")
     skip=emit("jump",0,0,at)
-    emit("begin",0,id,at)
+    start=emit("begin",0,id,at)
     args=readParams(id)
     set(parameters,id,args)
-    set(state,3,true)
     program(1)
-    set(state,3,false)
+    set(state,3,depth)
+    set(activeLoop,0,loop)
     literal(5,0,at)
     emit(7,0,0,at)
     emit("end",0,id,at)
+    patch(start)
     patch(skip)
 }
 fn module(at) {
@@ -639,12 +659,20 @@ fn command(depth) {
         return
     }
     if take("fn") {
+        if peek()=="(" {
+            if get(state,2)!="" and depth==0 { error(at,"В библиотеке разрешены только объявления fn") }
+            anonymous(at)
+            if peek()!="(" { error(lineNo(),"Ожидался вызов анонимной функции") }
+            postfix(0)
+            emit(8,0,0,at)
+            return
+        }
         if depth!=0 { error(at,"Объявите функцию вне блока") }
         definition(at)
         return
     }
     if take("return") {
-        if not get(state,3) { error(at,"return вне функции") }
+        if get(state,3)==0 { error(at,"return вне функции") }
         if peek()=="}" or peek()==";" { literal(5,0,at) } else { expression(1,0) }
         emit(7,0,0,at)
         return

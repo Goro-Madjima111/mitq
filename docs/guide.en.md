@@ -116,7 +116,7 @@ for i in range(0, 10, 2) {
 
 ## Functions
 
-Declare functions at the top level. Parameters and assignments are local to each call. A function can read a global until it assigns a local variable with the same name. Return updated values to the caller. `return` exits immediately, including from nested loops. An empty return or reaching the end produces `null`.
+Declare named functions at the top level. Parameters and assignments are local to each call. A function can read a global until it assigns a local variable with the same name. Return updated values to the caller. `return` exits immediately, including from nested loops. An empty return or reaching the end produces `null`.
 
 ```mitq
 fn square(x) { return x * x }
@@ -159,7 +159,46 @@ print show()       // Choosing a default, then Guest on a new line
 
 Supplying any value, including `null`, `false`, `0` or `""`, skips evaluation of the default. The same rules apply to calls through variables, imported modules and [JavaScript](bridge.en.md).
 
-Run `mitq examples/defaults.mtq` or build the [example](../examples/defaults.mtq) with `mitq build examples/defaults.mtq -o Defaults`. In VS Code and Cursor, version 0.18.0 of the MITQ extension provides the `fndef` snippet. Type `(` or a comma to see the full signature. Module completions insert only required arguments.
+Run `mitq examples/defaults.mtq` or build the [example](../examples/defaults.mtq) with `mitq build examples/defaults.mtq -o Defaults`. In VS Code and Cursor, version 0.19.0 of the MITQ extension provides the `fndef` snippet. Type `(` or a comma to see the full signature. Module completions insert only required arguments.
+
+### Anonymous functions
+
+The expression `fn(x) { return x * 2 }` creates a function without a name. Assign it to a variable, pass it as an argument or return it from another function. The body runs only when called.
+
+```mitq
+fn apply(value, transform) {
+    return transform(value)
+}
+
+double = fn(x) { return x * 2 }
+print double(6)                         // 12
+print apply(5, fn(x) { return x * x })  // 25
+
+steps = [double, fn(x, extra = 3) { return x + extra }]
+print steps[1](steps[0](5))             // 13
+print steps[1](10, 4)                   // 14
+```
+
+Here `steps[0](5)` produces 10. Then `steps[1]` adds the default value of 3. You can also call a function immediately with `print fn(x) { return x * 2 }(6)`. Omitting `return` produces `null`.
+
+Each call has its own parameters and local variables. Anonymous functions can read globals. Capturing locals from an enclosing function is planned for [step 2.4.3](roadmap.en.md). For now, pass those values explicitly as the example does with `value`. Errors inside a function report the line in its body.
+
+#### Calling a function from a module
+
+Save this named function in `transforms.mtq`. It calls the operation supplied by the caller.
+
+```mitq
+fn apply(value, transform) { return transform(value) }
+```
+
+Pass the operation from `main.mtq` in the same directory. Running `mitq main.mtq` prints 42.
+
+```mitq
+import transforms
+print transforms.apply(21, fn(x) { return x * 2 })
+```
+
+Run the [example](../examples/anonymous.mtq) with `mitq examples/anonymous.mtq` or compile it with `mitq build examples/anonymous.mtq -o Anonymous`. In VS Code and Cursor, MITQ 0.19.0 adds the `fnanon` snippet. After `double = fn(x) { … }`, type `double(` for signature help or press F12 on a call to jump to the assignment.
 
 ## Strings and arrays
 

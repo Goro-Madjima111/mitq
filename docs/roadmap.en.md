@@ -2,7 +2,7 @@
 
 [Русский](roadmap.md) · [Language guide](guide.en.md)
 
-**Next up is 2.4.2, anonymous functions.** Closures follow. The core language and standard library come first.
+**Next up is 2.4.3, lexical closures.** The core language and standard library come first.
 
 **MITQ aims to take a developer from a single file to a desktop app and API with shared data rules.** Use one task application to measure manual edits, errors caught before execution and time to a working build when changing a field. [Blood comparison, baseline and methodology](blood.en.md).
 
@@ -22,7 +22,7 @@ Checked items are available. Open items are proposals. Claims of an advantage re
 - [x] **2.3.** Slice, search, replace, split, join, concatenate and remove. Count Unicode code points separately from UTF-8 bytes. [Reference](guide.en.md#strings-and-arrays) · [Example](../examples/sequences.mtq)
 - [ ] **2.4. Default parameters, anonymous functions and closures.** Implement in this order and test each part in both execution modes.
   - [x] **2.4.1.** Trailing defaults evaluate at call time, left to right, only for missing arguments. Explicit `null` is preserved. [Rules](guide.en.md#default-parameters) · [Example](../examples/defaults.mtq) · [Tests](../tests/test.mjs)
-  - [ ] **2.4.2.** Anonymous functions as values. Pass one to a function, store it in an array and invoke it from a module. Retain source locations for errors in the body.
+  - [x] **2.4.2.** Pass and return anonymous functions, store them in collections and call them from modules. Errors report the line in the body. [Rules](guide.en.md#anonymous-functions) · [Example](../examples/anonymous.mtq) · [Tests](../tests/freestanding.mjs)
   - [ ] **2.4.3.** Lexical closures. Counters created by separate calls stay independent. Functions from one call share a captured variable. Test scope exit and garbage collection.
 - [ ] **2.5. Optional types.** Start with parameters and return types, then add records, variants and pattern matching. Small scripts still work without annotations. Strict checking catches misspelled fields, type mismatches and unhandled `null` values. Validate external data on entry.
 
