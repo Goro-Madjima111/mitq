@@ -148,11 +148,14 @@ fn rangeInteger(v) {
 }
 fn collectionSize(v) {
     if load(check(v))==8 { return load(v+8) }
-    if load(v)!=4 { fail("Ожидался массив или словарь") }
+    if load(v)==3 { return textLength(v) }
+    if load(v)!=4 { fail("Ожидался массив, строка или словарь") }
     return load(v+8)
 }
 fn newIterator(source,mode) {
-    count=collectionSize(source)
+    // For strings the cursor tracks bytes, so a full traversal is linear.
+    if load(source)==3 { count=utfBytes(source) }
+    else { count=collectionSize(source) }
     start=0
     stop=count
     step=1
@@ -185,6 +188,10 @@ fn nextItem(it) {
     step=value(load(it+40))
     if (step>0 and i>=stop) or (step<0 and i<=stop) { return 0 }
     item=current
+    if load(source)==3 {
+        step=runeWidth(source,i)
+        item=byteSlice(source,i,i+step)
+    }
     if load(source)==4 { item=indexAt(source,current) }
     if load(source)==8 { item=load(source+24+16*i) }
     store(it+24,integer(i+step))
@@ -197,7 +204,7 @@ fn text(n) {
     store(s+8,n)
     return s
 }
-fn slice(s,i,j) {
+fn byteSlice(s,i,j) {
     if i<0 or j<i or j>expect(s,3) { fail("Invalid string range") }
     v=text(j-i)
     copy(v+16,s+16+i,j-i)
@@ -237,6 +244,7 @@ fn remainder(x,y) {
 fn binary(a,b,op,line) {
     if op==20 { return truth(eq(a,b)) }
     if op==21 { return truth(1-eq(a,b)) }
+    if op==16 and load(a)==4 and load(b)==4 { return concatArrays(a,b) }
     if op==16 and load(a)==3 and load(b)==3 {
         n=load(a+8)
         m=load(b+8)
@@ -354,6 +362,7 @@ fn dictCall(id,args) {
     if id==44 { wanted=1 }
     if n!=wanted { fail("Неверное число аргументов") }
     d=load(args+16)
+    if id==45 and (load(d)==3 or load(d)==4) { return removeItem(d,load(args+24)) }
     count=expect(d,8)
     if id==44 {
         out=array(count)
@@ -384,10 +393,18 @@ fn index(v,k) {
     if i<0 or i>=n or not fpEq(load(k+8),asFloat(i)) { fail("Индекс вне массива") }
     return 16+8*i
 }
-fn indexAt(v,k) { return load(v+index(v,k)) }
+fn indexAt(v,k) {
+    if load(check(v))==3 {
+        i=checkedPosition(k,textLength(v))
+        p=byteOffset(v,i)
+        return byteSlice(v,p,p+runeWidth(v,p))
+    }
+    return load(v+index(v,k))
+}
 fn change(v,args,n) {
     if n==0 { return load(args) }
     k=load(args+8*n)
+    if load(check(v))==3 { fail("Строка неизменяема. Используйте replace или slice") }
     if load(check(v))==8 {
         offset=load(dictSlot(v,k))
         if offset==0 {
@@ -1099,6 +1116,7 @@ fn at(v,id) {
     return load(v+24)+8*id
 }
 fn vmHost(name,args,n,a,b) {
+    if same(name,"sequence") { return sequenceCall(value(a),b) }
     if same(name,"dictCall") { return dictCall(dictId(a),b) }
     if same(name,"symbol") { symbol(a,boolean(b)); return box(5,0) }
     if same(name,"reserve") {
@@ -1266,7 +1284,7 @@ fn host(args,n) {
         }
         return integer(-1)
     }
-    if same(name,"slice") { return slice(a,value(b),value(arg(args,n,3))) }
+    if same(name,"slice") { return byteSlice(a,value(b),value(arg(args,n,3))) }
     if same(name,"parse") { return parse(a) }
     if same(name,"error") { fail(b) }
     if same(name,"beginFile") { publishFile(a); return integer(load(a+8)) }
@@ -1287,6 +1305,7 @@ fn invoke(fnValue,args,n) {
         return readText(load(base()+24),1)
     }
     if arity>=65578 and arity<=65581 { return dictCall(arity-65536,arrayOf(args,n)) }
+    if arity>=65584 and arity<=65591 { return sequenceCall(arity-65536,arrayOf(args,n)) }
     if arity==65537 and n==1 { return integer(collectionSize(load(args))) }
     if arity==65538 and n==2 { return extend(load(args+8),load(args)) }
     if arity==65540 and n==1 { return toNumber(load(args)) }

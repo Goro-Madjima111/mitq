@@ -8,7 +8,7 @@ try {
     $vm=$frontend.Substring($frontend.IndexOf('fn interpretFunction('))
     $vm=$vm.Substring(0,$vm.IndexOf('source=__io("source")'))
     $frontend=$frontend.Substring(0,$frontend.IndexOf('target=__io("target")'))
-    $kernel=[IO.File]::ReadAllLines("$PSScriptRoot/gc.mtq")+[IO.File]::ReadAllLines("$PSScriptRoot/kernel.mtq")
+    $kernel=[IO.File]::ReadAllLines("$PSScriptRoot/gc.mtq")+[IO.File]::ReadAllLines("$PSScriptRoot/sequences.mtq")+[IO.File]::ReadAllLines("$PSScriptRoot/kernel.mtq")
     $client=[IO.File]::ReadAllText("$PWD/src/webview/client.js").Replace("`r","").Replace('\','\\').Replace('"','\"').Replace("`n",'\n')
     $kernel=foreach ($line in $kernel) {
         if ($line.StartsWith("fn pathArg(")) {

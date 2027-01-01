@@ -1,0 +1,15 @@
+// Each position is a Unicode code point, including the emoji.
+text = "Աя🙂a"
+print len(text), byteLen(text), text[2]
+print slice(text, 1, -1), find(text, "a")
+
+// Clean a list of tags without changing the original.
+tags = split("web,old,desktop", ",")
+updated = replace(tags, "old", "native")
+updated = concat(updated, ["api"])
+if contains(updated, "desktop") {
+    updated = remove(updated, find(updated, "desktop"))
+}
+print join(tags, " / ")
+print join(updated, " / ")
+print replace("MITQ: web", "web", join(slice(updated, 0, 2), " + "))

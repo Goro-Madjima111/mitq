@@ -1,0 +1,216 @@
+# Programming in MITQ
+
+[Русский](guide.md) · English · [Getting started](../README.en.md) · [Examples](../examples)
+
+## Your first program
+
+Save the following as `hello.mtq` in UTF-8. Run `mitq hello.mtq` in the same directory. If you have not put MITQ on your PATH, use the executable for your platform from the [installation guide](../README.en.md).
+
+```mitq
+name = "Alex"
+print "Hello, " + name + "!"
+```
+
+This prints `Hello, Alex!`. Run `mitq build hello.mtq -o Hello` to produce a standalone application. On Windows run `.\Hello.exe`. On Linux or macOS run `./Hello`. Choose a fresh output name for each build because MITQ protects existing files.
+
+## Variables and output
+
+Assignment creates a variable or changes its value. Names are case-sensitive. Start a name with a letter or underscore and use digits only after the first character. Use `//` for a line comment or `/* ... */` for a block comment. Separate statements with line breaks or semicolons.
+
+```mitq
+price = 120
+count = 3
+paid = false
+print "Total", price * count, "Paid", paid
+```
+
+`print` inserts spaces between arguments and ends with a newline. The example prints `Total 360 Paid false`. Use `+` to concatenate strings. Use double quotes for text. Escapes include `\n`, `\t`, `\"`, `\\`, `\u0410` and byte escapes such as `\x00`.
+
+The language reserves `if`, `else`, `repeat`, `while`, `for`, `in`, `break`, `continue`, `fn`, `return`, `print`, `import`, `and`, `or`, `not`, `true`, `false` and `null`. Built-in function names are unavailable for user function declarations.
+
+## Types and conversions
+
+`type(value)` returns a string. An unknown variable is an error. Assign `null` explicitly when no value is available yet.
+
+| Value | Result of `type` |
+|---|---|
+| `null` | `"null"` |
+| `42`, `-2.5`, `1e3` | `"number"` |
+| `true`, `false` | `"boolean"` |
+| `"Hello"`, `""` | `"string"` |
+| `[1, 2]` | `"array"` |
+| `{"id": 1}` | `"dictionary"` |
+| `len` or a user function | `"function"` |
+
+```mitq
+price = "12.50"
+if type(price) == "string" { price = num(price) }
+if price != null { print "Price " + str(price) }
+print null == 0, null == false, null == ""  // false false false
+```
+
+`num` preserves numbers and converts `true` to `1` and `false` to `0`. Numeric strings can contain surrounding whitespace, a sign, a decimal point and an exponent. `num("2.5e2")` returns `250`. Empty strings, trailing junk, `null`, arrays, dictionaries and functions cause errors.
+
+`str` returns the text that `print` would produce for a single value, without writing a newline or printing anything. `str(null)` is the string `"null"`. For JSON output use `http.json`. Older releases printed the empty function result as `nil`. It now prints as `null`. [Try the price example](../examples/types.mtq).
+
+## Expressions
+
+Operators in the same row associate left to right for binary expressions. Parentheses override precedence. The highest priority comes first.
+
+| Operators | Meaning |
+|---|---|
+| `f(x)`, `a[i]` | Call or index |
+| `-x`, `not x`, `!x` | Negate a number or invert a boolean |
+| `*`, `/`, `%` | Multiply, divide, take a remainder |
+| `+`, `-` | Add or subtract numbers, concatenate strings or arrays with `+` |
+| `<`, `<=`, `>`, `>=` | Compare numbers |
+| `==`, `!=` | Test equality or inequality |
+| `and`, `&&` | Short-circuit AND |
+| `or`, `\|\|` | Short-circuit OR |
+
+Numbers use double precision. Decimal fractions can round. `0.1 + 0.2` prints `0.30000000000000004`. A nonzero remainder has the sign of the dividend. `-7 % 3` gives `-1` and `7.5 % 2` gives `1.5`. A zero divisor causes an error.
+
+Initialize a target with `=` before using `+=`, `-=`, `*=` or `/=`. Each index is evaluated once, from left to right, before evaluating the right-hand side. These assignments also work with existing dictionary entries.
+
+```mitq
+items = [10, 20]
+items[0] += 2 * 4
+items += [30]
+print items  // [18, 20, 30]
+```
+
+## Conditions and loops
+
+Conditions require booleans. MITQ checks each `else if` in order and skips the remaining conditions after the first match. The final `else` is optional. Braces are required. Boolean operators stop once the result is known, so `len(items) > 0 and items[0] > 0` works for empty arrays.
+
+```mitq
+score = 85
+if score >= 90 {
+    print "A"
+} else if score >= 80 {
+    print "B"
+} else {
+    print "C"
+}
+```
+
+`repeat n` evaluates a nonnegative integer count once. `while` checks its condition before every iteration. `break` exits the nearest loop and `continue` skips to its next iteration.
+
+```mitq
+n = 0
+repeat 3 { n += 1 }
+while n > 0 {
+    print n
+    n -= 1
+}
+for i in range(0, 10, 2) {
+    if i == 2 { continue }
+    if i >= 8 { break }
+    print i
+}
+```
+
+`range(stop)` starts at zero. `range(start, stop)` defaults to step one. The stop is always exclusive. For a countdown use `for i in range(3, 0, -1)`. Bounds and steps must be safe integers, and the step must be nonzero. The range form directly after `in` generates positions as needed.
+
+`for value in source` evaluates the source once. It visits array elements, dictionary keys or Unicode code points in order. Reassigning the source variable does not change the ongoing traversal. After the loop the variable retains its last assigned value. An empty source leaves a previous value untouched.
+
+## Functions
+
+Declare functions at the top level. Parameters and assignments are local to each call. A function can read a global until it assigns a local variable with the same name. Return updated values to the caller. `return` exits immediately, including from nested loops. An empty return or reaching the end produces `null`.
+
+```mitq
+fn square(x) { return x * x }
+fn apply(operation, value) { return operation(value) }
+print apply(square, 5), apply(len, ["a", "b"])  // 25 2
+```
+
+Pass a function by name. Parentheses call it. A function can return another function, call itself recursively, or be stored in an array or dictionary. Calls to user functions require exactly the declared number of arguments.
+
+## Strings and arrays
+
+String positions count **Unicode code points**. `byteLen` counts UTF-8 bytes. A combined emoji or an accented letter formed with a combining mark can occupy several positions. Searches are case-sensitive and use the exact sequence of code points.
+
+```mitq
+text = "Աя🙂a"
+print len(text), byteLen(text), text[2]  // 4 9 🙂
+print slice(text, 1, -1), find(text, "a")  // я🙂 3
+for ch in text { print ch }
+```
+
+Positions start at zero. Indexing and removal require an existing nonnegative integer position. Strings are immutable. Use `for` to walk a long string in one pass. Text operations that interpret characters require valid UTF-8. `byteLen` can measure arbitrary bytes.
+
+| Call | Behavior |
+|---|---|
+| `len(seq)` | Count code points, array elements or dictionary keys |
+| `byteLen(text)` | Count the UTF-8 bytes of a string |
+| `slice(seq, start, end)` | Take the interval from start inclusive to end exclusive. Omit end to keep the rest |
+| `find(seq, value)` | Return the first index or `-1` |
+| `contains(seq, value)` | Test whether at least one match exists |
+| `replace(seq, old, new)` | Replace all non-overlapping matches from left to right |
+| `split(seq, delimiter)` | Return an array of parts, preserving empty parts |
+| `join(parts, sep)` | Join an array of strings. The default separator is empty |
+| `concat(a, b)` or `a + b` | Combine two arrays or two strings |
+| `remove(seq, index)` | Return a new sequence without the item at index |
+| `append(items, value)` | Append one element to an array and return the result |
+
+Negative **slice bounds** count from the end. Bounds are clamped to the available range. An end at or before the start produces an empty result. `slice([1, 2, 3], -2)` returns `[2, 3]`. Fractional indices cause an error.
+
+```mitq
+tags = split("web,old,api", ",")
+updated = replace(tags, "old", "native")
+pos = find(updated, "api")
+if pos != -1 { updated = remove(updated, pos) }
+print join(tags, " / ")     // web / old / api
+print join(updated, " / ")  // web / native
+```
+
+Check `find` before using its result as an index. For strings, `find(text, "")` returns zero. `replace` requires a nonempty search string. `split(text, "")` returns individual code points, or `[]` for empty text. A nonempty delimiter preserves empty parts at both ends and between adjacent matches. Splitting by a comma does not implement CSV quoting.
+
+```mitq
+print split([1, 0, 2, 0], 0)    // [[1], [2], []]
+print join(["A", "", "B"], "/")  // A//B
+print replace("aaaaa", "aa", "x")  // xxa
+print concat([1], [2, 3])        // [1, 2, 3]
+```
+
+Array search, splitting and replacement compare single elements using `==`. Two arrays or dictionaries compare equal only if they refer to the same object. Changes to a copy leave the previous value intact, including for nested updates. Assign the returned result whenever you want to keep a change. Convert numbers with `str` before joining. [Run the sequence example](../examples/sequences.mtq).
+
+## Dictionaries
+
+Keys must be strings. Values can have any type. Reading a missing key stops execution. `has` tests for a key and `getOr` supplies a fallback. A present key with value `null` is still present. Function arguments are evaluated before the call, including the fallback.
+
+```mitq
+user = {"name": "Ani", "score": 10, "city": null}
+user["score"] += 5
+user["active"] = true
+print has(user, "city"), getOr(user, "city", "Unknown")  // true null
+print getOr(user, "age", 0)  // 0
+user = remove(user, "city")
+for key in user { print key, user[key] }
+```
+
+`keys(user)` returns an array in insertion order. Updating an existing key keeps its position. Repeated keys in a literal keep the last value in the original position. Removing a missing key returns the original dictionary. Removing and reinserting a key moves it to the end. Nested assignment requires every intermediate key to exist.
+
+## Input, scripts and errors
+
+`input("Name: ")` prints an optional prompt, reads one line and removes the newline. Empty input and end of file both yield `""`. Test the string before passing it to `num`. Run `mitq examples/scores.mtq` for an interactive example.
+
+Use `mitq -` to read a program from standard input. For example, in a POSIX shell run `printf 'print 6 * 7\n' | mitq -`. Save a file when your program needs interactive input.
+
+MITQ parses the program before it executes. Errors go to standard error and normally return exit code 1. Runtime failures leave earlier output visible. Current diagnostic messages are mostly in Russian.
+
+| Diagnostic | What to check |
+|---|---|
+| `Неизвестная переменная` | Assign the variable before reading it |
+| `Индекс вне массива` | Check that the index is between zero and `len(items) - 1` |
+| `Ключ не найден в словаре` | Use `has` or `getOr` |
+| `Некорректное число` | Pass a complete numeric string with a decimal point |
+| `Некорректный UTF-8` | Check the text encoding or use `byteLen` for raw byte counts |
+| `Условие должно давать true или false` | Write a boolean comparison |
+| `Неверное число аргументов` | Check the function signature |
+
+## Packages and editor support
+
+Run `mitq install examples/packages/geometry.mtq` and then use `import geometry` followed by `print geometry.distanceSquared(3, 4)`. A module beside the script takes precedence over an installed module. See [packages and desktop apps](packages.en.md), [the JavaScript bridge](bridge.en.md) and [native builds](build.en.md).
+
+MITQ 0.17.0 for VS Code and Cursor adds snippets for `byteLen`, `slice`, `find`, `contains`, `replace`, `split`, `join`, `concat`, `removeitem` and `fortext`. Use Tab to move between fields. Rename older user-defined functions if their names now match a built-in.

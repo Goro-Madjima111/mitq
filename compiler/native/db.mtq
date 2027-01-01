@@ -149,7 +149,7 @@ fn dbConfigured(fallback) {
     if url==0 { return dbFail("Set MITQ_DATABASE_URL") }
     if not dbText(url) { return dbFail("Invalid database URL") }
     n=load(url+8)
-    if n>7 and equalBytes(url+16,"sqlite:"+16,7) { return dbConnect(0,slice(url,7,n)) }
+    if n>7 and equalBytes(url+16,"sqlite:"+16,7) { return dbConnect(0,byteSlice(url,7,n)) }
     if same(url,"postgresql:") { return dbConnect(1,"") }
     if (n>=13 and equalBytes(url+16,"postgresql://"+16,13)) or (n>=11 and equalBytes(url+16,"postgres://"+16,11)) {
         return dbConnect(1,url)

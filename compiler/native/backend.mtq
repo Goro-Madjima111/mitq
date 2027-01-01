@@ -62,7 +62,7 @@ fn finish() {
         else { set(pieces,r[0],word(dest-r[2])) }
         i=i+1
     }
-    return join(pieces)
+    return joinParts(pieces)
 }
 fn osCalls() {
     i=0
@@ -255,7 +255,7 @@ fn nativeBuiltin(name) {
     if name=="input" { return 3 }
     if name=="num" { return 4 }
     if name=="__io" and tool { return 5 }
-    return 0
+    return sequenceId(name)
 }
 fn rawBinary(op) {
     emitBytes("\x59\x58")
@@ -474,7 +474,7 @@ fn generate() {
 }
 
 if not running {
-    set(state,0,scan(join(kernel)))
+    set(state,0,scan(joinParts(kernel)))
     program(0)
     boundary=size(ir)
     kernelNames=size(symbols)

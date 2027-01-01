@@ -1,5 +1,7 @@
 # Вызовы MITQ из HTML
 
+Русский · [English](bridge.en.md)
+
 Для запуска [калькулятора сметы](../examples/estimate/main.mtq) выполните из корня проекта
 
 ```sh

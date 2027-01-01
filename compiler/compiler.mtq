@@ -6,7 +6,7 @@ fn put(v,x) { return __io("push",v,x) }
 fn get(v,i) { return __io("get",v,i) }
 fn set(v,i,x) { __io("set",v,i,x) }
 fn size(x) { return __io("size",x) }
-fn join(v) { return __io("join",v) }
+fn joinParts(v) { return __io("join",v) }
 fn byte(s,i) { return __io("byte",s,i) }
 fn cut(s,i,j) { return __io("slice",s,i,j) }
 fn chr(n) { return __io("chr",n) }
@@ -238,7 +238,20 @@ fn authName(t) {
 fn httpName(t) {
     return t=="http.listen" or t=="http.accept" or t=="http.respond" or t=="http.close" or t=="http.json" or t=="http.field" or t=="http.load" or t=="http.save" or t=="http.size" or t=="http.requireBearer" or t=="http.port" or t=="http.bearer"
 }
+// Shared by module resolution, the interpreter and native function records.
+fn sequenceId(t) {
+    if t=="byteLen" { return 48 }
+    if t=="slice" { return 49 }
+    if t=="find" { return 50 }
+    if t=="contains" { return 51 }
+    if t=="replace" { return 52 }
+    if t=="split" { return 53 }
+    if t=="join" { return 54 }
+    if t=="concat" { return 55 }
+    return 0
+}
 fn builtinName(t) {
+    if sequenceId(t)!=0 { return true }
     if get(state,8) and dbName(t) { return true }
     if get(state,7) and authName(t) { return true }
     if get(state,6) and httpName(t) { return true }
@@ -789,7 +802,7 @@ fn lower() {
         set(out,fix[0],displacement(fix[1],get(labels,fix[2])))
         i=i+1
     }
-    return join(out)
+    return joinParts(out)
 }
 fn metadata(length) {
     headers=vec()
@@ -812,7 +825,7 @@ fn metadata(length) {
         put(headers,word(size(name))+word(get(entries,i))+word(get(slots,i))+word(arity)+name)
         i=i+1
     }
-    return join(headers)+join(params)+join(literals)
+    return joinParts(headers)+joinParts(params)+joinParts(literals)
 }
 // Compact template records contain flags/capacity, prefix and suffix lengths.
 fn readWord(data,i) {
@@ -1005,7 +1018,7 @@ fn fixedOutput() {
     repeat 8192 {
         if pc==size(ir) {
             if total==0 { return false }
-            return join(result)
+            return joinParts(result)
         }
         row=get(ir,pc)
         pc=pc+1
@@ -1697,7 +1710,7 @@ fn standalone() {
             i=0
             repeat size(plan) { total=total+size(get(plan,i)); i=i+1 }
             if total>1048576 { return false }
-            output=join(plan)
+            output=joinParts(plan)
         } else {
             image=dynamicImage(plan)
             if image==false { return false }
@@ -1769,6 +1782,8 @@ fn bridgeCall(name,args,at) {
     return __io("bind",webDispatch)
 }
 fn systemCall(name,args,at) {
+    op=sequenceId(name)
+    if op!=0 { return __io("sequence",op,args) }
     if get(state,8) and dbName(name) { return __io("db",name,args) }
     if get(state,7) and authName(name) { return __io("auth",name,args) }
     if get(state,6) and httpName(name) { return __io("http",name,args) }
@@ -1912,7 +1927,7 @@ fn interpret() {
         params=get(parameters,i)
         arity=0
         if params!=false { arity=len(params) }
-        __io("symbol",get(symbols,i),params!=false,arity)
+        __io("symbol",get(symbols,i),params!=false or sequenceId(get(symbols,i))!=0,arity)
         put(entries,0)
         i=i+1
     }

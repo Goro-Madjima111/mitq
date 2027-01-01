@@ -47,5 +47,5 @@ fn mach(code) {
     hashes=vec()
     i=0
     repeat count { put(hashes,__io("digest",image,i)); i=i+4096 }
-    return image+sig+join(hashes)
+    return image+sig+joinParts(hashes)
 }

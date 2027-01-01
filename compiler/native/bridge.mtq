@@ -171,7 +171,7 @@ fn decode(depth) {
     repeat 128 {
         b=packetByte()
         if b==44 or b==93 {
-            s=slice(packet,start-1,load(base()+280))
+            s=byteSlice(packet,start-1,load(base()+280))
             if same(s,"true") { return truth(1) }
             if same(s,"false") { return truth(0) }
             if same(s,"null") { return box(5,0) }
@@ -251,7 +251,7 @@ fn dispatchPacket() {
     encode(out,result,0)
     addText(out,",")
     encode(out,load(base()+288),0)
-    return slice(out,0,load(out+8))
+    return byteSlice(out,0,load(out+8))
 }
 fn reply(packet) {
     token=load(base()+304)
@@ -262,7 +262,7 @@ fn reply(packet) {
         if i>=load(packet+8) { return 0 }
         c=load8(packet+16+i)
         if c==58 and i>33 {
-            id=slice(packet,33,i)
+            id=byteSlice(packet,33,i)
             store(base()+272,packet)
             store(base()+280,i+1)
             store(base()+240,1)

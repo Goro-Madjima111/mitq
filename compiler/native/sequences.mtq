@@ -1,0 +1,259 @@
+fn validUtf8(p,n) {
+    need=0
+    low=128
+    high=191
+    repeat n {
+        c=load8(p)
+        if need {
+            if c<low or c>high { return 0 }
+            low=128
+            high=191
+            need=need-1
+        } else {
+            if c>=128 {
+                if c<194 or c>244 { return 0 }
+                need=1
+                if c>=224 { need=2 }
+                if c>=240 { need=3 }
+                if c==224 { low=160 }
+                if c==237 { high=159 }
+                if c==240 { low=144 }
+                if c==244 { high=143 }
+            }
+        }
+        p=p+1
+    }
+    return need==0
+}
+
+// Strings store UTF-8 byte lengths. Public positions count Unicode scalar
+// values. Only byteLen and internal byte operations accept arbitrary bytes.
+fn utfBytes(s) {
+    if load(s)!=3 { fail("Ожидалась строка") }
+    n=load(s+8)
+    if not validUtf8(s+16,n) { fail("Некорректный UTF-8") }
+    return n
+}
+// Call only at a boundary in validated input.
+fn runeWidth(s,p) {
+    c=load8(s+16+p)
+    if c<128 { return 1 }
+    if c<224 { return 2 }
+    if c<240 { return 3 }
+    return 4
+}
+fn countRunes(s,end) {
+    p=0
+    n=0
+    while p<end {
+        p=p+runeWidth(s,p)
+        n=n+1
+    }
+    return n
+}
+fn textLength(s) { return countRunes(s,utfBytes(s)) }
+fn byteOffset(s,i) {
+    p=0
+    repeat i { p=p+runeWidth(s,p) }
+    return p
+}
+fn positionValue(k) {
+    i=value(k)
+    limit=unit()*2-1
+    if i< -limit or i>limit or not fpEq(load(k+8),asFloat(i)) {
+        fail("Индекс должен быть целым числом")
+    }
+    return i
+}
+fn checkedPosition(k,n) {
+    i=positionValue(k)
+    if i<0 or i>=n { fail("Индекс за границами последовательности") }
+    return i
+}
+fn sliceBound(k,n) {
+    i=positionValue(k)
+    if i<0 { i=n+i }
+    if i<0 { return 0 }
+    if i>n { return n }
+    return i
+}
+// Below the public boundary ranges are expressed in storage units:
+// bytes for text and boxed elements for arrays.
+fn copyRange(v,start,end) {
+    if load(v)==3 { return byteSlice(v,start,end) }
+    out=array(end-start)
+    copy(out+16,v+16+start*8,(end-start)*8)
+    return out
+}
+fn removeItem(v,k) {
+    n=load(v+8)
+    i=checkedPosition(k,collectionSize(v))
+    if load(v)==3 {
+        p=byteOffset(v,i)
+        width=runeWidth(v,p)
+        out=text(n-width)
+        copy(out+16,v+16,p)
+        copy(out+16+p,v+16+p+width,n-p-width)
+    } else {
+        out=array(n-1)
+        copy(out+16,v+16,i*8)
+        copy(out+16+i*8,v+24+i*8,(n-i-1)*8)
+    }
+    return out
+}
+fn concatArrays(a,b) {
+    n=expect(a,4)
+    m=expect(b,4)
+    out=array(n+m)
+    copy(out+16,a+16,n*8)
+    copy(out+16+n*8,b+16,m*8)
+    return out
+}
+fn joinStrings(items,sep) {
+    n=expect(items,4)
+    width=utfBytes(sep)
+    size=0
+    if n>0 { size=(n-1)*width }
+    i=0
+    repeat n {
+        size=size+utfBytes(load(items+16+i*8))
+        i=i+1
+    }
+    if size>1073741807 { fail("Слишком длинная строка") }
+    out=text(size)
+    p=out+16
+    i=0
+    repeat n {
+        if i>0 { copy(p,sep+16,width); p=p+width }
+        item=load(items+16+i*8)
+        copy(p,item+16,load(item+8))
+        p=p+load(item+8)
+        i=i+1
+    }
+    return out
+}
+fn splitRunes(s) {
+    n=textLength(s)
+    out=array(n)
+    p=0
+    i=0
+    repeat n {
+        next=p+runeWidth(s,p)
+        store(out+16+8*i,byteSlice(s,p,next))
+        p=next
+        i=i+1
+    }
+    return out
+}
+fn nextMatch(v,needle,p,width) {
+    end=load(v+8)-width
+    if load(v)==3 {
+        if width==0 { return p }
+        first=load8(needle+16)
+        while p<=end {
+            if load8(v+16+p)==first and equalBytes(v+16+p,needle+16,width) { return p }
+            p=p+runeWidth(v,p)
+        }
+    } else {
+        while p<=end {
+            if eq(load(v+16+p*8),needle) { return p }
+            p=p+1
+        }
+    }
+    return -1
+}
+// Matches never overlap. Count before allocating to avoid repeated copies.
+fn transformMatches(v,needle,replacement,width) {
+    n=load(v+8)
+    count=0
+    pos=nextMatch(v,needle,0,width)
+    while pos>=0 {
+        count=count+1
+        pos=nextMatch(v,needle,pos+width,width)
+    }
+    if replacement==0 { out=array(count+1) }
+    else {
+        if load(v)==3 {
+            size=n+count*(load(replacement+8)-width)
+            if size>1073741807 { fail("Слишком длинная строка") }
+            out=text(size)
+        } else { out=array(n) }
+    }
+    start=0
+    i=0
+    dst=out+16
+    repeat count+1 {
+        pos=n
+        if i<count { pos=nextMatch(v,needle,start,width) }
+        if replacement==0 { store(out+16+i*8,copyRange(v,start,pos)) }
+        else {
+            if load(v)==3 {
+                copy(dst,v+16+start,pos-start)
+                dst=dst+pos-start
+                if i<count {
+                    copy(dst,replacement+16,load(replacement+8))
+                    dst=dst+load(replacement+8)
+                }
+            } else {
+                copy(out+16+start*8,v+16+start*8,(pos-start)*8)
+                if i<count { store(out+16+pos*8,replacement) }
+            }
+        }
+        start=pos+width
+        i=i+1
+    }
+    return out
+}
+fn sequenceCall(id,args) {
+    argc=expect(args,4)
+    wanted=2
+    if id==48 { wanted=1 }
+    if id==52 or (id==49 and argc==3) { wanted=3 }
+    if id==54 and argc==1 { wanted=1 }
+    if argc!=wanted { fail("Неверное число аргументов") }
+    v=load(args+16)
+    if id==48 {
+        if load(v)!=3 { fail("byteLen ожидает строку") }
+        return integer(load(v+8))
+    }
+    other=""
+    if argc>1 { other=load(args+24) }
+    if id==54 { return joinStrings(v,other) }
+    isText=load(v)==3
+    if not isText and load(v)!=4 { fail("Ожидалась строка или массив") }
+    if id==55 {
+        if load(v)!=load(other) { fail("concat ожидает две строки или два массива") }
+        return binary(v,other,16,0)
+    }
+    if id==49 {
+        n=collectionSize(v)
+        start=sliceBound(other,n)
+        end=n
+        if argc==3 { end=sliceBound(load(args+32),n) }
+        if end<start { end=start }
+        if isText {
+            start=byteOffset(v,start)
+            end=byteOffset(v,end)
+        }
+        return copyRange(v,start,end)
+    }
+    width=1
+    if isText {
+        utfBytes(v)
+        width=utfBytes(other)
+    }
+    if id==50 or id==51 {
+        pos=nextMatch(v,other,0,width)
+        if id==51 { return truth(pos>=0) }
+        if pos>=0 and isText { pos=countRunes(v,pos) }
+        return integer(pos)
+    }
+    if id==53 {
+        if width==0 { return splitRunes(v) }
+        return transformMatches(v,other,0,width)
+    }
+    if width==0 { fail("replace ожидает непустую строку поиска") }
+    replacement=load(args+32)
+    if isText { utfBytes(replacement) }
+    return transformMatches(v,other,replacement,width)
+}

@@ -321,10 +321,10 @@ fn requestLine(buf,limit) {
     if size<0 { return size }
     query=httpFind(path,stop,63)
     req=array(4)
-    store(req+16,slice(buf,0,space-start))
-    store(req+24,slice(buf,path-start,query-start))
+    store(req+16,byteSlice(buf,0,space-start))
+    store(req+24,byteSlice(buf,path-start,query-start))
     if query<stop { query=query+1 }
-    store(req+32,slice(buf,query-start,stop-start))
+    store(req+32,byteSlice(buf,query-start,stop-start))
     store(req+40,text(size))
     return req
 }

@@ -111,7 +111,7 @@ fn checkPassword(password,record) {
     // A missing account performs the same KDF work as a wrong password.
     actual=authHex(derivePassword(password,salt))
     if not valid { return truth(0) }
-    return truth(authEqual(actual,slice(record,start+33,n)))
+    return truth(authEqual(actual,byteSlice(record,start+33,n)))
 }
 fn adminHash() {
     p=environment("MITQ_ADMIN_PASSWORD")
@@ -212,9 +212,9 @@ fn checkToken(token) {
     start=load(head+8)
     end=n-44
     if n>2048 or end<=start or load8(token+16+end)!=46 or not equalBytes(token+16,head+16,start) { return array(0) }
-    signature=base64url(signHS256(slice(token,0,end)))
-    if not authEqual(signature,slice(token,end+1,n)) { return array(0) }
-    payload=jwtDecode(slice(token,start,end))
+    signature=base64url(signHS256(byteSlice(token,0,end)))
+    if not authEqual(signature,byteSlice(token,end+1,n)) { return array(0) }
+    payload=jwtDecode(byteSlice(token,start,end))
     if payload==0 { return array(0) }
     if not same(jsonField(payload,"iss",""),"mitq") or not same(jsonField(payload,"aud",""),"mitq-api") { return array(0) }
     login=jsonField(payload,"sub","")

@@ -155,7 +155,7 @@
   "Dictionary removal": {
     "prefix": "remove",
     "body": "${1:user} = remove($1, \"${2:score}\")$0",
-    "description": "Сохранить словарь без указанного ключа"
+    "description": "Удалить ключ словаря или элемент по индексу / Remove by key or index"
   },
   "fn": {
     "prefix": "fn",
@@ -214,6 +214,60 @@
     "prefix": "num",
     "body": "num(${1:value})$0",
     "description": "Преобразовать число, числовую строку или логическое значение в число"
+  },
+  "Sequence byteLen": {
+    "prefix": "byteLen",
+    "body": "byteLen(${1:text})$0",
+    "description": "Размер строки в байтах UTF-8 / UTF-8 byte length"
+  },
+  "Sequence slice": {
+    "prefix": "slice",
+    "body": "slice(${1:items}, ${2:0}, ${3:2})$0",
+    "description": "Срез без правой границы / Slice with an exclusive end"
+  },
+  "Sequence find": {
+    "prefix": "find",
+    "body": "find(${1:items}, ${2:value})$0",
+    "description": "Индекс первого совпадения или -1 / First index or -1"
+  },
+  "Sequence contains": {
+    "prefix": "contains",
+    "body": "contains(${1:items}, ${2:value})$0",
+    "description": "Проверить вхождение / Check for a match"
+  },
+  "Sequence replace": {
+    "prefix": "replace",
+    "body": "replace(${1:items}, ${2:value}, ${3:replacement})$0",
+    "description": "Заменить все совпадения / Replace all matches"
+  },
+  "Sequence split": {
+    "prefix": "split",
+    "body": "split(${1:text}, \"${2:,}\")$0",
+    "description": "Разделить строку или массив / Split a string or array"
+  },
+  "Sequence join": {
+    "prefix": "join",
+    "body": "join(${1:parts}, \"${2:, }\")$0",
+    "description": "Соединить строки / Join strings"
+  },
+  "Sequence concat": {
+    "prefix": "concat",
+    "body": "concat(${1:items}, ${2:more})$0",
+    "description": "Соединить два массива или строки / Concatenate arrays or strings"
+  },
+  "Sequence removeitem": {
+    "prefix": "removeitem",
+    "body": "${1:items} = remove($1, ${2:0})$0",
+    "description": "Удалить по индексу / Remove by index"
+  },
+  "Sequence fortext": {
+    "prefix": "fortext",
+    "body": [
+      "for ${1:ch} in ${2:text} {",
+      "\tprint $1",
+      "}$0"
+    ],
+    "description": "Обойти кодовые точки Unicode / Iterate over Unicode code points"
   },
   "len": {
     "prefix": "len",

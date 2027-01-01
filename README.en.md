@@ -1,0 +1,51 @@
+# MITQ
+
+[Русский](README.md) · English
+
+![MITQ](brand/mitq.svg)
+
+MITQ takes its name from the Armenian word «միտք», meaning “thought”. Use it for command-line tools, desktop applications and HTTP APIs. You can run a script directly or build a standalone native executable. The default compiler, package manager and garbage collector are written in MITQ.
+
+[Language guide](docs/guide.en.md) · [Native distribution](docs/native.en.md) · [Roadmap](docs/roadmap.en.md) · [Examples](examples) · [VS Code and Cursor extension](editor/mitq.vsix)
+
+## Start from the repository
+
+Open a terminal in the project root. If you downloaded the smaller [MITQ Native archive](MITQ-native.zip), use [its layout](docs/native.en.md) instead.
+
+| System | Run the example |
+|---|---|
+| Windows x64, PowerShell | `.\dist\mitq.exe examples\sequences.mtq` |
+| Linux x64 | `./dist/mitq-linux-amd64 examples/sequences.mtq` |
+| Linux ARM64 | `./dist/mitq-linux-arm64 examples/sequences.mtq` |
+| macOS Intel | `./dist/mitq-darwin-amd64 examples/sequences.mtq` |
+| macOS Apple Silicon | `./dist/mitq-darwin-arm64 examples/sequences.mtq` |
+
+On Unix, check `uname -m` and grant execute permission, for example `chmod +x dist/mitq-linux-amd64`. macOS builds are experimental.
+
+To run `mitq` by name on Windows, run `.\install.ps1` once and ensure `%USERPROFILE%\.local\bin` is on PATH. The launcher points at this checkout. Rerun the installer if you move it. On Linux or macOS install the matching binary in a PATH directory, for example `install -m 755 dist/mitq-linux-amd64 ~/.local/bin/mitq`.
+
+## Write a script
+
+Save as `tags.mtq` and run `mitq tags.mtq`.
+
+```mitq
+tags = split("web,old,api", ",")
+tags = replace(tags, "old", "native")
+print join(tags, " / ")
+print len("Աя🙂a"), byteLen("Աя🙂a")
+```
+
+The output is `web / native / api` followed by `4 9`. See [strings and arrays](docs/guide.en.md#strings-and-arrays) for Unicode indexing, slicing and search.
+
+Build with `mitq build tags.mtq -o Tags`. Run `.\Tags.exe` on Windows or `./Tags` on Unix. A console program built this way runs without an installed compiler. Packages may require platform libraries.
+
+## Choose an example
+
+| Goal | Where to start |
+|---|---|
+| Use language features | [Loops](examples/loops.mtq), [operators](examples/operators.mtq), [types](examples/types.mtq), [dictionaries](examples/dictionaries.mtq), [sequences](examples/sequences.mtq) |
+| Build a desktop app | [Packages and WebView](docs/packages.en.md), [JavaScript bridge](docs/bridge.en.md), [MITQ Desk](examples/desk/main.mtq) |
+| Serve an API with SQL | [Native setup](docs/native.en.md#http-and-databases), [task server](examples/backend/main.mtq), [notes API](examples/database/main.mtq) |
+| Build or modify the compiler | [Native builds](docs/build.en.md), [self-hosting](docs/selfhost.en.md) |
+
+For syntax highlighting and snippets, open the editor command palette, choose **Extensions: Install from VSIX...** and select `editor/mitq.vsix`. In a `.mtq` file try `slice`, `iftype` or `fortext`, then press Tab to move through the fields.

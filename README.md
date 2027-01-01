@@ -1,5 +1,7 @@
 # MITQ
 
+Русский · [English](README.en.md)
+
 ![MITQ](brand/mitq.svg)
 
 Название происходит от армянского слова «միտք» — «мысль». Запуск первой программы из корня проекта — `mitq main.mtq`.
@@ -126,6 +128,17 @@ for score in [80, 105, 90, -1, 100] {
 ```
 
 Программа выведет 80 и 90. Запустите `mitq examples/loops.mtq`, чтобы посмотреть [полный пример](examples/loops.mtq) с подсчётом среднего, обратным отсчётом и циклом `while`. [Синтаксис и правила обхода](docs/guide.md#4-условия-и-циклы).
+
+## Строки и массивы
+
+```mitq
+name = "Աя🙂a"
+print len(name), byteLen(name), name[2]  // 4 9 🙂
+tags = split("web,old,api", ",")
+print join(replace(tags, "old", "native"), " / ")
+```
+
+Запустите `mitq examples/sequences.mtq`. [Пример](examples/sequences.mtq) показывает поиск, замену и удаление элементов. [Руководство на русском](docs/guide.md#строки-и-массивы) · [English reference](docs/guide.en.md#strings-and-arrays).
 
 ## Словари
 

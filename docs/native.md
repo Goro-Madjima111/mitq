@@ -1,5 +1,7 @@
 # MITQ Native
 
+Английская версия — `docs/native.en.md` в репозитории и `README.en.md` в архиве MITQ Native.
+
 В архиве находятся пять версий MITQ для Windows x64, Linux x64 и ARM64, macOS Intel и Apple Silicon. Каждая запускает сценарии и собирает исполняемые файлы для своей платформы. Для работы компилятора не нужны C, Zig, Python, Node.js или внешняя библиотека MITQ.
 
 ## Первое приложение
@@ -43,6 +45,12 @@ chmod +x linux-amd64/mitq
 ## Циклы
 
 Запустите `mitq examples/loops.mtq` или соберите пример командой `mitq build examples/loops.mtq -o Loops`. Результат одинаков в обоих режимах. Программа пропускает ошибочные оценки через `continue`, завершает обход через `break`, считает в обратном порядке через `for i in range(3, 0, -1)` и удваивает число в `while`.
+
+## Строки и массивы
+
+Запустите `mitq examples/sequences.mtq` или соберите пример командой `mitq build examples/sequences.mtq -o Sequences`. В строке `"Աя🙂a"` четыре кодовые точки Unicode и девять байт UTF-8. Для длины используйте `len`, для размера в байтах — `byteLen`. Индексы и границы срезов считаются в кодовых точках.
+
+Для строк и массивов доступны `slice`, `find`, `contains`, `replace`, `split`, `concat` и `remove`. Функция `join` объединяет массив строк. Подробные примеры есть в `docs/guide.md` и `docs/guide.en.md`.
 
 ## Словари
 

@@ -103,6 +103,14 @@ try{
   compare('str-gc','value=input() label=str([null,value,1.25]) repeat num(input()) {tmp=str([true,1])} print label=="[null, "+value+", 1.25]"',
     [['Ա'.repeat(60000)+'\n2000\n','true\n']]);
   assert.equal(run(join(dir,'str-gc'+ext),[],'Hello\n150000\n'),'true\n');
+  compare('sequences',readFileSync(join(root,'examples/sequences.mtq'),'utf8'),
+    [['','4 9 🙂\nя🙂 3\nweb / old / desktop\nweb / native / api\nMITQ: web + native\n']]);
+  writeFileSync(join(dir,'tags.mtq'),'fn clean(s){return join(replace(split(s,","),"old","new"),"/")}');
+  compare('sequence-module','import tags print tags.clean(input())',[['Ա,old,🙂','Ա/new/🙂\n']]);
+  compare('sequence-gc',
+    's=input() a=split(s,"") b=slice(a,1,-1) repeat num(input()) {tmp=replace(a,"x","y")} print join(a)==s,join(b),find(s,"🙂"),byteLen(s)',
+    [['xԱ🙂яx\n2000\n','true Ա🙂я 2 10\n']]);
+  assert.equal(run(join(dir,'sequence-gc'+ext),[],'xԱ🙂яx\n150000\n'),'true Ա🙂я 2 10\n');
   compare('update-gc',
     'fn work(n){repeat n {tmp=[n,[n+1]]} return "!"} a=[["a"+"b"]] a[num(input())][num(input())]+=work(num(input())) print a[0][0],input()',
     [['0\n0\n1000\nlast\n','ab! last\n']]);
