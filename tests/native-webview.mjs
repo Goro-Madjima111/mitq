@@ -42,7 +42,7 @@ try {
         if(await mitq.call("greet")!=="Hi Ani" || await mitq.call("greet","Aram")!=="Hi Aram" ||
            await mitq.call("greet","Aram",null)!==null)throw Error("defaults");
         off();
-        for(const [name,...args] of [["secret"],["bad"],["input"],["missing"],["sum",1],["sum",1,true],["result"]]){
+        for(const [name,...args] of [["secret"],["bad"],["input"],["missing"],["sum",1],["sum",1,true],["result"],["double","2"],["double",null],["wrongType"],["next",true]]){
           let caught=false;
           try{await mitq.call(name,...args)}catch(e){caught=true}
           if(!caught)throw Error(name);
@@ -56,10 +56,11 @@ try {
   `;
   writeFileSync(join(project,'assets','app.js'),script);
   const binds=['sum','echo','bad','report','missing','result','input','inspect','greet'].map(n=>'webview.bind("'+n+'",'+(n==='input'?'blocked':n)+')');
-  binds.push('webview.bind("double",fn(x){return x*2})');
+  binds.push('webview.bind("double",fn(x:number):number{return x*2})');
+  binds.push('webview.bind("wrongType",fn():number{return "2"})');
   binds.push('webview.bind("next",counter(0))');
   writeFileSync(src,[
-    'fn counter(n){return fn(step=1){n+=step return n}}',
+    'fn counter(n:number):function{return fn(step:number=1):number{n+=step return n}}',
     'import webview','fn sum(a,b){return a+b}','fn echo(x){webview.emit("data",x) return x}',
     'fn inspect(x){return [type(x),x==null,null,str(num("42.50"))]}',
     'fn greet(name="Ani",text="Hi "+name){return text}',

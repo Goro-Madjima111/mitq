@@ -2,8 +2,8 @@
   "name": "mitq",
   "displayName": "MITQ",
   "publisher": "mitq-local",
-  "version": "0.20.0",
-  "description": "MITQ syntax, lexical closures, function signatures, definition lookup, module completion, WebView and backend snippets",
+  "version": "0.21.0",
+  "description": "MITQ syntax, optional type annotations, signatures, lexical closures, definition lookup, module completion, WebView and backend snippets",
   "engines": {
     "vscode": "^1.75.0"
   },

@@ -119,6 +119,28 @@ try{
     'fn cycle(){f=fn(){return f} return f} fn make(x){d={"s":x} return [fn(){d["s"]+="!"},fn(){return d["s"]}]} pair=make(input()) pair[0]() repeat num(input()){tmp=cycle()} pair[0]() print pair[1](),tmp()==tmp',
     [['hello\n500\n','hello!! true\n']]);
   assert.equal(run(join(dir,'closure-gc'+ext),[],'hello\n150000\n'),'hello!! true\n');
+  compare('annotations',readFileSync(join(root,'examples/annotations.mtq'),'utf8'),
+    [['','250 750\nGuest Ani\n25\n11 14\n']]);
+  writeFileSync(join(dir,'typed.mtq'),
+    'fn apply(x:number,f:function):number{return f(x)} fn wrong(x):boolean{return x}');
+  compare('typed-module',
+    'import typed call=typed.apply print call(num(input()),fn(x:number):number{return x*2})',
+    [['21','42\n']]);
+  for (const [src,diagnostic] of [
+    ['import typed typed.apply(input(),len)',/typed\.apply.*number.*string/],
+    ['import typed typed.wrong(input())',/typed\.wrong.*boolean.*string/]
+  ]) {
+    const source=join(dir,'typed-error.mtq'), app=join(dir,'typed-error'+ext);
+    writeFileSync(source,src);
+    run(compiler,['build',source,'-o',app]);
+    const options={cwd:dir,env,input:'42\n',encoding:'utf8',timeout:10000};
+    const vm=spawnSync(compiler,[source],options), native=spawnSync(app,[],options);
+    assert.equal(vm.status,1);
+    assert.equal(native.status,1);
+    assert.match(vm.stderr,diagnostic);
+    assert.equal(native.stderr,vm.stderr);
+    rmSync(app);
+  }
   compare('dictionaries',readFileSync(join(root,'examples/dictionaries.mtq'),'utf8'),
     [['','Ani 3\nAram 2\nMariam 1\n[title, results]\nfalse\n2 3\n']]);
   writeFileSync(join(dir,'catalog.mtq'),'fn lookup(d,k){if has(d,k){return d[k]} return getOr(d,k,"missing")}');

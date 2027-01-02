@@ -650,6 +650,15 @@ fn typeName(v) {
     if kind==8 { return "dictionary" }
     fail("Неизвестный тип значения")
 }
+fn guardType(v,prefix,tag) {
+    kind=load(check(v))
+    if tag>=16 {
+        if kind==5 { return v }
+        tag=tag-16
+    }
+    if kind!=tag { fail(binary(prefix,typeName(v),16,0)) }
+    return v
+}
 fn toString(v) {
     if load(check(v))==3 { return v }
     out=heap(16)
@@ -1125,6 +1134,7 @@ fn at(v,id) {
     return load(v+24)+8*id
 }
 fn vmHost(name,args,n,a,b) {
+    if same(name,"guard") { return guardType(a,b,value(arg(args,n,3))) }
     if same(name,"capture") {
         ids=arg(args,n,3)
         count=expect(ids,4)

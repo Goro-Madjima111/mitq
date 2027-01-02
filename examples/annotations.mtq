@@ -1,0 +1,25 @@
+fn total(price: number, count: number = 1): number {
+    return price * count
+}
+
+fn label(name: string? = null): string {
+    if name == null { return "Guest" }
+    return name
+}
+
+fn apply(value, transform: function) {
+    return transform(value)
+}
+
+fn counter(start: number = 0): function {
+    return fn(step: number = 1): number {
+        start += step
+        return start
+    }
+}
+
+print total(250), total(250, 3)
+print label(), label("Ani")
+print apply(5, fn(x: number): number { return x * x })
+next = counter(10)
+print next(), next(3)

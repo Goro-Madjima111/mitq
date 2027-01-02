@@ -165,6 +165,16 @@
       "}$0"
     ]
   },
+  "Function with types": {
+    "prefix": "fntyped",
+    "body": [
+      "fn ${1:double}(${2:x}: ${3:number}): ${4:number} {",
+      "    return ${5:$2 * 2}",
+      "}",
+      "$0"
+    ],
+    "description": "Функция с типами параметра и результата / Typed parameter and return value"
+  },
   "Lexical closure": {
     "prefix": "fnclosure",
     "body": [

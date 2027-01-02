@@ -46,6 +46,24 @@ assert.equal(editor.definitionPosition(callbacks,'double'), null);
 assert.equal(atEnd('print "foo(" // bar('), undefined);
 
 const snippets = JSON.parse(read('editor/mitq/snippets.json'));
+const typed = read('examples/annotations.mtq');
+const [total,nullable,mixed] = moduleFunctions(typed);
+assert.equal(editor.signatureLabel(total),'total(price: number, count: number = 1): number');
+assert.equal(editor.signatureLabel(nullable),'label(name: string? = null): string');
+assert.equal(editor.signatureLabel(mixed),'apply(value, transform: function)');
+assert.equal(snippet(total.name,total.params),'total(${1:price})$0');
+assert.equal(snippet(mixed.name,mixed.params),'apply(${1:value}, ${2:transform})$0');
+const next = editor.declarationsAt(typed,typed.length).find(f=>f.name==='next');
+assert.equal(editor.signatureLabel(next),'next(step: number = 1): number');
+assert.deepEqual(editor.definitionPosition(typed,'start',typed.indexOf('start +=')),{line:13,character:11});
+const [record] = moduleFunctions('fn read(data: dictionary = {"x": [1,2]}, cb: function = fn(x: number): string {return str(x)}): string? {}');
+assert.deepEqual(record.params,['data: dictionary = {"x": [1,2]}','cb: function = fn(x: number): string {return str(x)}']);
+assert.equal(record.returnType,'string?');
+for(const s of ['fn f(x:','fn f(x = [1,2], y: nu','fn(x: number):','fn f(cb = fn(a,b){return b}): str'])
+  assert.equal(editor.typePosition(s,s.length),true,s);
+for(const s of ['{"key":','fn f(d={"key":','print "x:','// fn f(x:','call(x:','print f():'])
+  assert.equal(editor.typePosition(s,s.length),false,s);
+assert.ok(Object.values(snippets).some(s=>s.prefix==='fntyped'));
 const counter = read('examples/closures.mtq');
 const signatureAt = (source,name,offset) => editor.declarationsAt(source,offset).find(f => f.name === name)?.params;
 assert.deepEqual(signatureAt(counter,'first',counter.indexOf('first()')),['step = 1']);
@@ -68,10 +86,14 @@ assert.ok(Object.values(snippets).find(s=>s.prefix==='fnclosure').body.join('\n'
 assert.equal(Object.values(snippets).filter(s => s.prefix === 'fndef').length, 1);
 assert.ok(Object.values(snippets).find(s => s.prefix === 'fnanon').body[0].startsWith('fn('));
 const grammar = JSON.parse(read('editor/mitq/mitq.tmLanguage.json'));
+const annotation = grammar.patterns.find(p => p.captures?.[3]?.name === 'storage.type.mitq');
+const types = new RegExp(annotation.match,'gu');
+assert.deepEqual([...('fn f(name: string?, x: number = 1): boolean {').matchAll(types)].map(m=>m[3]+(m[4]||'')), ['string?','number','boolean']);
+assert.equal(types.test('{"flag": null, "value": number}'),false);
 const anonymous = grammar.patterns.find(p => p.name === 'entity.name.function.mitq' && p.match.includes('fn'));
 assert.deepEqual('double = fn(x){} other == fn(){}'.match(new RegExp(anonymous.match,'gu')), ['double']);
 const optional = grammar.patterns.find(p => p.captures?.[1]?.name === 'variable.parameter.optional.mitq');
 const pattern = new RegExp(optional.match,'gu');
 assert.deepEqual([...('fn f(x, count=1, limit = 2)').matchAll(pattern)].map(m=>m[1]), ['count','limit']);
 assert.equal(pattern.test('if (x == 1)'), false);
-console.log('Editor signatures, anonymous bindings, definitions, snippets and call positions passed');
+console.log('Editor annotations, completions, signatures, definitions, snippets and call positions passed');

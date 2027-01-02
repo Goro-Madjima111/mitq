@@ -156,6 +156,11 @@ fn armRow(row,locals,raw) {
     n=row[1]
     id=row[2]
     if op=="jump" { armDrop(id); armLink(0,n) }
+    if op==33 {
+        armConst(n)
+        armCall(kernelId("guardType"),3)
+        armPush()
+    }
     if op==32 {
         armSlot(id+1)
         emitBytes(word(0xf9400040p0))

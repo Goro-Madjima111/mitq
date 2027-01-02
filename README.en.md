@@ -72,6 +72,17 @@ print next(), next()  // 1 2
 
 Each call to `counter` creates independent state. Run `mitq examples/closures.mtq` or read the [closure guide](docs/guide.en.md#lexical-closures).
 
+## Optional function types
+
+```mitq
+fn total(price: number, count: number = 1): number {
+    return price * count
+}
+print total(250, 3)  // 750
+```
+
+Annotate only the parameters you want to check. Use `string?` for a string or `null`. MITQ checks values on call and return. [Type rules](docs/guide.en.md#optional-function-types) · [Example](examples/annotations.mtq)
+
 ## Choose an example
 
 | Goal | Where to start |

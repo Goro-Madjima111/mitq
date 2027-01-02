@@ -189,6 +189,17 @@ print next(), next()  // 1 2
 
 Каждый вызов `counter` создаёт собственное состояние. Запустите `mitq examples/closures.mtq` или откройте [руководство по замыканиям](docs/guide.md#лексические-замыкания).
 
+### Необязательные типы функций
+
+```mitq
+fn total(price: number, count: number = 1): number {
+    return price * count
+}
+print total(250, 3)  // 750
+```
+
+Можно указать типы только для части параметров. Запись `string?` допускает строку или `null`. MITQ проверяет значения при вызове и возврате. [Правила типизации](docs/guide.md#необязательные-типы-функций) · [Пример](examples/annotations.mtq)
+
 ## Интерактивный пример
 
 В PowerShell запустите `mitq examples\scores.mtq`. Введите имя и три оценки по одной на строке. [Программа](examples/scores.mtq) использует ввод с клавиатуры, массивы, логические операторы и функцию вычисления среднего. На Linux и macOS подставьте `examples/scores.mtq` вместо `examples/hello.mtq` в таблице ниже.

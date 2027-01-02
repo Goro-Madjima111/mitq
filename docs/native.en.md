@@ -33,6 +33,8 @@ Run `mitq examples/anonymous.mtq` or build it with `mitq build examples/anonymou
 
 Run `mitq examples/closures.mtq` or compile it with `mitq build examples/closures.mtq -o Closures`. The two counters print `1 2 11 5`. The shared wallet prints `125`.
 
+Run `mitq examples/annotations.mtq` or compile it with `mitq build examples/annotations.mtq -o Annotations`. Both modes check annotated parameters at call time and the result when the function returns. Unknown type names fail during parsing.
+
 ## Packages
 
 Run `mitq install examples/packages/geometry.mtq`, then `mitq list`. A script containing `import geometry` followed by `print geometry.distanceSquared(3, 4)` prints `25`. Remove the installed copy with `mitq remove geometry`. Local modules next to the script take priority over `MITQ_HOME` or the default `.mitq` directory under your home folder.

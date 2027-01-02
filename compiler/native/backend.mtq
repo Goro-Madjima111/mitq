@@ -384,6 +384,11 @@ fn generate() {
             if id==1 { emitBytes("\x58") }
             rel("\xe9",n)
         }
+        if op==33 {
+            pushInt(n)
+            helper(kernelId("guardType"),3)
+            emitBytes("\x50")
+        }
         if op==32 {
             // Only omitted arguments have a zero pointer. MITQ null is boxed.
             if boxedParameter(locals,id) {

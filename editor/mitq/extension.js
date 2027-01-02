@@ -7,6 +7,7 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const TYPES = ['number','string','boolean','array','dictionary','function','null','any'];
 
 const WEBVIEW = [
   { name: 'html', params: ['title', 'html', 'width', 'height'] },
@@ -80,19 +81,25 @@ function bindingsAt(source, offset) {
       const c = code[i];
       if (depth === 0 && (c === ',' || c === ')')) {
         const field = code.slice(start, i);
-        const name = field.match(/^\s*([\p{L}_][\p{L}\p{Nd}_]*)/u);
+        const name = field.match(/^\s*([\p{L}_][\p{L}\p{Nd}_]*)(?:\s*:\s*(\w+)\s*(\?)?)?/u);
         if (name) {
           parameters.push({name:name[1], at:start + name[0].indexOf(name[1])});
           const eq = field.indexOf('=');
           const value = eq < 0 ? '' : ' = ' + source.slice(start + eq + 1, i).trim();
-          params.push(name[1] + value);
+          const annotation = name[2] ? ': ' + name[2] + (name[3] || '') : '';
+          params.push(name[1] + annotation + value);
         }
         if (c === ')') {
-          if (m[1]) functions.push({name:m[1], params, at:m.index + m[0].indexOf(m[1], 2)});
-          if (!m[1]) closures.set(m.index, params);
+          const tail = code.slice(i + 1);
+          const result = tail.match(/^\s*:\s*(\w+)\s*(\?)?/);
+          const signature = {params};
+          if (result) signature.returnType = result[1] + (result[2] || '');
+          if (m[1]) functions.push({name:m[1], ...signature, at:m.index + m[0].indexOf(m[1], 2)});
+          if (!m[1]) closures.set(m.index, signature);
           if (offset !== undefined) {
-            const brace = code.slice(i + 1).match(/^\s*\{/);
-            if (brace) scopes.push({name:m[1], start:m.index + m[0].length, body:i + brace[0].length, parameters});
+            const suffix = result ? result[0].length : 0;
+            const brace = tail.slice(suffix).match(/^\s*\{/);
+            if (brace) scopes.push({name:m[1], start:m.index + m[0].length, body:i + suffix + brace[0].length, parameters});
           }
           break;
         }
@@ -139,11 +146,11 @@ function bindingsAt(source, offset) {
       if (scopes.some(s => s.start <= a.index && a.index < s.body)) continue;
       const name = a[1] || a[2], rhs = a.index + a[0].length;
       const factory = a[1] && /^([\p{L}_][\p{L}\p{Nd}_]*)\s*\(/u.exec(code.slice(rhs));
-      const params = (a[1] ? closures.get(rhs) : undefined) ?? (factory ? factories.get(factory[1]) : undefined);
+      const signature = (a[1] ? closures.get(rhs) : undefined) ?? (factory ? factories.get(factory[1]) : undefined);
       const previous = visible.get(name);
-      const at = !params && previous && !previous.params ? previous.at : a.index + a[0].indexOf(name);
+      const at = !signature && previous && !previous.params ? previous.at : a.index + a[0].indexOf(name);
       visible.delete(name);
-      visible.set(name,{name,params,at});
+      visible.set(name,{name,...signature,at});
     }
   }
   return [...visible.values()].reverse();
@@ -154,7 +161,32 @@ function declarationsAt(source, offset) {
 }
 
 function moduleFunctions(source) {
-  return declarationsAt(source).map(({name,params}) => ({name,params}));
+  return declarationsAt(source).map(({at,...fn}) => fn);
+}
+
+function signatureLabel(f) {
+  return f.name + '(' + f.params.join(', ') + ')' + (f.returnType ? ': ' + f.returnType : '');
+}
+
+// Restrict type completion to parameter and result annotations. A colon
+// in a dictionary, comment or string must not trigger type suggestions.
+function typePosition(source, offset) {
+  const code = codeOnly(source.slice(0,offset));
+  const colon = /:\s*\w*$/.exec(code);
+  if (!colon) return false;
+  const head = code.slice(0,colon.index).trimEnd();
+  const result = head.endsWith(')');
+  const stack = [];
+  for (let i = 0; i < head.length - Number(result); i++) {
+    const c = head[i];
+    if ('([{'.includes(c)) stack.push({at:i,start:i+1});
+    else if (')]}'.includes(c)) stack.pop();
+    else if (c === ',' && stack.length) stack[stack.length-1].start = i+1;
+  }
+  const top = stack[stack.length-1];
+  if (!top || head[top.at] !== '(') return false;
+  if (!result && !/^\s*[\p{L}_][\p{L}\p{Nd}_]*$/u.test(head.slice(top.start))) return false;
+  return /\bfn\b\s*(?:[\p{L}_][\p{L}\p{Nd}_]*\s*)?$/u.test(head.slice(0,top.at));
 }
 
 // Track the active argument of the innermost call at the cursor.
@@ -198,7 +230,7 @@ function moduleFile(name, scriptDir) {
 }
 
 function snippet(name, params) {
-  const args = params.filter(p => !p.includes('=')).map((p, i) => '${' + (i + 1) + ':' + p + '}').join(', ');
+  const args = params.filter(p => !p.includes('=')).map((p, i) => '${' + (i + 1) + ':' + p.split(':')[0] + '}').join(', ');
   return name + '(' + args + ')$0';
 }
 
@@ -237,7 +269,7 @@ function activate(context) {
       const decls = declarations(document, call.module, position);
       const f = decls && decls.functions.find(item => item.name === call.name);
       if (!f) return undefined;
-      const info = new vscode.SignatureInformation(f.name + '(' + f.params.join(', ') + ')');
+      const info = new vscode.SignatureInformation(signatureLabel(f));
       let offset = f.name.length + 1;
       info.parameters = f.params.map(p => {
         const range = [offset, offset + p.length];
@@ -257,7 +289,10 @@ function activate(context) {
         .lineAt(position.line)
         .text.slice(0, position.character);
       const member = /(?:^|[^\p{L}\p{Nd}_])([\p{L}_][\p{L}\p{Nd}_]*)\s*\.\s*[\p{L}\p{Nd}_]*$/u.exec(before);
-      if (!member) return undefined;
+      if (!member) {
+        if (!/:\s*\w*$/.test(before) || !typePosition(document.getText(),document.offsetAt(position))) return undefined;
+        return TYPES.map(name => new vscode.CompletionItem(name,vscode.CompletionItemKind.TypeParameter));
+      }
       const decls = declarations(document, member[1]);
       if (!decls) return undefined;
       const {functions, origin} = decls;
@@ -266,7 +301,7 @@ function activate(context) {
           f.name,
           vscode.CompletionItemKind.Function
         );
-        item.detail = f.name + '(' + f.params.join(', ') + ') — ' + origin;
+        item.detail = signatureLabel(f) + ' — ' + origin;
         item.insertText = new vscode.SnippetString(snippet(f.name, f.params));
         return item;
       });
@@ -314,7 +349,7 @@ function activate(context) {
     vscode.languages.registerCompletionItemProvider(
       { language: 'mitq' },
       provider,
-      '.'
+      '.', ':'
     )
   );
   context.subscriptions.push(
@@ -329,6 +364,8 @@ module.exports = {
   deactivate,
   codeOnly,
   importedModules,
+  signatureLabel,
+  typePosition,
   declarationsAt,
   moduleFunctions,
   callAt,

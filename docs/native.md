@@ -44,6 +44,8 @@ chmod +x linux-amd64/mitq
 
 Запустите `mitq examples/closures.mtq` или соберите пример командой `mitq build examples/closures.mtq -o Closures`. Два независимых счётчика выведут `1 2 11 5`. Общий кошелёк покажет `125`.
 
+Запустите `mitq examples/annotations.mtq` или соберите пример командой `mitq build examples/annotations.mtq -o Annotations`. В обоих режимах MITQ проверяет указанные типы параметров при вызове и тип результата при возврате. Неизвестное имя типа вызывает ошибку при разборе программы.
+
 ## Условия и операторы
 
 Запустите `mitq examples/operators.mtq` или соберите программу командой `mitq build examples/operators.mtq -o Operators`. Она выведет `Grade B` и `Points 20` на отдельных строках.

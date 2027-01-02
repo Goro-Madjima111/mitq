@@ -15,6 +15,15 @@
       "match": "\"(?:[^\"\\\\]|\\\\.)*\"(?=\\s*:)"
     },
     {
+      "match": "(?:([\\p{L}_][\\p{L}\\p{Nd}_]*)|(?<=\\)))\\s*(:)\\s*(number|string|boolean|array|dictionary|function|null|any)\\b(\\?)?(?=\\s*[,=){]|\\s*$)",
+      "captures": {
+        "1": { "name": "variable.parameter.mitq" },
+        "2": { "name": "punctuation.separator.type.mitq" },
+        "3": { "name": "storage.type.mitq" },
+        "4": { "name": "keyword.operator.nullable.mitq" }
+      }
+    },
+    {
       "name": "punctuation.separator.key-value.mitq",
       "match": ":"
     },

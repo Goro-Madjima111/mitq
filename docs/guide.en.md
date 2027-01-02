@@ -159,7 +159,7 @@ print show()       // Choosing a default, then Guest on a new line
 
 Supplying any value, including `null`, `false`, `0` or `""`, skips evaluation of the default. The same rules apply to calls through variables, imported modules and [JavaScript](bridge.en.md).
 
-Run `mitq examples/defaults.mtq` or build the [example](../examples/defaults.mtq) with `mitq build examples/defaults.mtq -o Defaults`. In VS Code and Cursor, version 0.20.0 of the MITQ extension provides the `fndef` snippet. Type `(` or a comma to see the full signature. Module completions insert only required arguments.
+Run `mitq examples/defaults.mtq` or build the [example](../examples/defaults.mtq) with `mitq build examples/defaults.mtq -o Defaults`. In VS Code and Cursor, version 0.21.0 of the MITQ extension provides the `fndef` snippet. Type `(` or a comma to see the full signature. Module completions insert only required arguments.
 
 ### Anonymous functions
 
@@ -198,7 +198,7 @@ import transforms
 print transforms.apply(21, fn(x) { return x * 2 })
 ```
 
-Run the [example](../examples/anonymous.mtq) with `mitq examples/anonymous.mtq` or compile it with `mitq build examples/anonymous.mtq -o Anonymous`. In VS Code and Cursor, MITQ 0.20.0 adds the `fnanon` snippet. After `double = fn(x) { … }`, type `double(` for signature help or press F12 on a call to jump to the assignment.
+Run the [example](../examples/anonymous.mtq) with `mitq examples/anonymous.mtq` or compile it with `mitq build examples/anonymous.mtq -o Anonymous`. In VS Code and Cursor, MITQ 0.21.0 adds the `fnanon` snippet. After `double = fn(x) { … }`, type `double(` for signature help or press F12 on a call to jump to the assignment.
 
 ### Lexical closures
 
@@ -242,7 +242,57 @@ print account["read"]()  // 125
 - Inside a function, a `for` loop shares one loop variable across iterations. For independent values, call a function on each iteration that takes the value as a parameter and returns a closure.
 - The garbage collector reclaims unreachable closures and captured data, including cycles.
 
-Run [both examples](../examples/closures.mtq) with `mitq examples/closures.mtq` or compile them with `mitq build examples/closures.mtq -o Closures`. MITQ 0.20.0 for VS Code and Cursor adds the `fnclosure` snippet. Press F12 on `count` inside the closure to find the outer assignment. Type `first(` to see `step = 1`.
+Run [both examples](../examples/closures.mtq) with `mitq examples/closures.mtq` or compile them with `mitq build examples/closures.mtq -o Closures`. MITQ 0.21.0 for VS Code and Cursor adds the `fnclosure` snippet. Press F12 on `count` inside the closure to find the outer assignment. Type `first(` to see `step = 1`.
+
+### Optional function types
+
+Write a parameter type after its name and the return type after the closing parenthesis. You can omit any of the annotations. Existing unannotated code keeps its behavior.
+
+```mitq
+fn total(price: number, count: number = 1): number {
+    return price * count
+}
+
+fn label(name: string? = null): string {
+    if name == null { return "Guest" }
+    return name
+}
+
+print total(250), total(250, 3)  // 250 750
+print label(), label("Ani")      // Guest Ani
+```
+
+Nullability and argument omission are separate. A parameter declared as `name: string?` accepts a string or `null`. To **omit** the argument, supply a default such as `name: string? = null`. You can omit `count: number = 1`, but passing `null` explicitly causes an error.
+
+| Annotation | Accepted values |
+| --- | --- |
+| `number`, `string`, `boolean` | A number, string or boolean respectively |
+| `array`, `dictionary` | An array or dictionary. Check individual items and fields separately |
+| `function` | Any callable, including built-ins and closures. The signature of the callable is unchecked |
+| `null` | Only `null`. Useful for functions that return no value |
+| `any` or no annotation | Any value, including `null` |
+
+The suffix `?` allows `null` as an additional argument or result value. It is redundant and rejected on `any` and `null`. Type names are lowercase.
+
+Annotations work in modules, [WebView handlers](bridge.en.md#calls-events-and-limits), anonymous functions and closures. Here `value` stays dynamic and `transform` must be callable.
+
+```mitq
+fn apply(value, transform: function) {
+    return transform(value)
+}
+
+print apply(5, fn(x: number): number { return x * x })  // 25
+```
+
+**When checks run**
+
+1. MITQ validates type names while parsing. For example, `integer` causes an error even in an unused function.
+2. At call time, MITQ processes parameters from left to right. For each parameter it evaluates a missing default first, then checks the value. A mismatch stops the call before the body runs.
+3. MITQ checks the result as the function exits. A bare `return;` or reaching the end produces `null`. Both fail if the declared result is `number`.
+
+Value checks run at runtime in the interpreter and in programs compiled with `mitq build`. Annotations leave subsequent local assignments unrestricted. Calling `total("250")` reports the line declaring `price`, the expected type `number` and the actual type `string`. Convert explicitly with `total(num("250"))`. A result mismatch points to the `return` statement or closing brace.
+
+Run the [example](../examples/annotations.mtq) with `mitq examples/annotations.mtq` or compile it with `mitq build examples/annotations.mtq -o Annotations`. In VS Code and Cursor, MITQ 0.21.0 suggests types after `:`, shows the result type in signature help and adds the `fntyped` snippet.
 
 ## Strings and arrays
 

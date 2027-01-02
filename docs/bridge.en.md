@@ -45,6 +45,8 @@ else window.addEventListener("mitq-ready", start, {once: true})
 
 ## Calls, events and limits
 
+To register a [typed handler](guide.en.md#optional-function-types), add `webview.bind("double", fn(x: number): number { return x * 2 })` before opening the window. Calling `await mitq.call("double", 21)` returns 42. Passing the string `"21"` or returning a value of the wrong type rejects the Promise. Handle the error with `try/catch`. Annotations leave the supported message formats unchanged.
+
 A handler can retain state between JavaScript calls. Add this code after `import webview` and before opening the window.
 
 ```mitq
