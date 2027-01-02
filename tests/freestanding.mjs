@@ -131,12 +131,24 @@ try{
     'record State{count:number,label:string} fn make(s:State){return fn(){s.count+=1 return s}} get=make(State{label:input()+"!",count:3}) repeat num(input()){tmp=State{count:1,label:"x"}} print get().label,get().count',
     [['Ani\n500\n','Ani! 5\n']]);
   assert.equal(run(join(dir,'record-gc'+ext),[],'Ani\n150000\n'),'Ani! 5\n');
+  compare('variants',readFileSync(join(root,'examples/variants.mtq'),'utf8'),
+    [['','Value: 4\nError: Division by zero\nWaiting\n10\n']]);
+  writeFileSync(join(dir,'choices.mtq'),
+    'variant Choice{Some(value:string),None} fn make(s:string):Choice{if s=="" {return Choice.None} return Choice.Some(s)} fn label(c:Choice):string{return match c{Choice.Some(x)=>x,Choice.None=>"empty"}}');
+  compare('variant-module',
+    'import choices fn show(c:choices.Choice){match c{choices.Choice.Some(s){print s} choices.Choice.None{print "none"}}} show(choices.make(input())) print choices.label(choices.Choice.Some("ok"))',
+    [['Ani\n','Ani\nok\n'],['\n','none\nok\n']]);
+  compare('variant-gc',
+    'variant V{Data(array),None} fn churn(n){repeat n{t=V.Data([1,2,3])} return 5} item=V.Data([input()+"!"]) repeat num(input()){tmp=V.Data([1,2])} print match item{V.Data(a)=>a[0],V.None=>"lost"},match V.Data(["ok"+"!",churn(500)]){V.Data(v)=>v,_=>null}',
+    [['Ani\n1000\n','Ani! [ok!, 5]\n']]);
+  assert.equal(run(join(dir,'variant-gc'+ext),[],'Ani\n150000\n'),'Ani! [ok!, 5]\n');
   writeFileSync(join(dir,'typed.mtq'),
     'fn apply(x:number,f:function):number{return f(x)} fn wrong(x):boolean{return x}');
   compare('typed-module',
     'import typed call=typed.apply print call(num(input()),fn(x:number):number{return x*2})',
     [['21','42\n']]);
   for (const [src,diagnostic] of [
+    ['import choices variant Choice{None} choices.label(Choice.None)',/choices\.Choice.*получен Choice/],
     ['import models record User{name:string} models.label(User{name:input()})',/models\.User.*получен User/],
     ['import typed typed.apply(input(),len)',/typed\.apply.*number.*string/],
     ['import typed typed.wrong(input())',/typed\.wrong.*boolean.*string/]

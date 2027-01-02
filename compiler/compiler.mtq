@@ -186,6 +186,7 @@ fn scan(s) {
                             i=i+1
                         } else {
                             if c==33 { text="not" }
+                            if c==61 and next==62 { text="=>"; i=i+1 }
                             if c==38 and next==38 { text="and"; i=i+1 }
                             if c==124 and next==124 { text="or"; i=i+1 }
                         }
@@ -207,8 +208,11 @@ boxedLocals=vec()
 parameters=vec()
 requiredArgs=vec()
 imports=vec()
-recordNames=vec()
+nominalNames=vec()
 recordFields=vec()
+variantCases=vec()
+patternScope=vec()
+put(patternScope,false)
 primitiveTypes=["any","number","boolean","string","array","null","function","","dictionary"]
 ir=vec()
 literals=vec()
@@ -282,6 +286,12 @@ fn intern(t) {
     return put(symbols,t)
 }
 fn variable(t) {
+    bindings=get(patternScope,0)
+    while bindings!=false {
+        pos=find(bindings[0],t)
+        if pos>=0 { return bindings[1][pos] }
+        bindings=bindings[2]
+    }
     scope=get(state,2)
     if scope!="" and not builtinName(t) { return intern(scope+"."+t) }
     return intern(t)
@@ -298,7 +308,7 @@ fn reference() {
         if name=="db" and take("null") { qualified="db.null" }
         else { qualified=name+"."+identifier() }
         id=intern(qualified)
-        if get(parameters,id)==false and not builtinName(qualified) and __io("find",recordNames,qualified)<0 { error(at,"Нет такой функции в пакете") }
+        if get(parameters,id)==false and not builtinName(qualified) and __io("find",nominalNames,qualified)<0 { error(at,"Нет такой функции в пакете") }
     }
     return id
 }
@@ -408,6 +418,7 @@ fn expression(minimum,depth) {
                 emit(4,n,0,at)
             } else {
                 if take("null") { literal(5,0,at) }
+                else if startsMatch() { matchBody(depth,at,true) }
                 else if take("fn") { anonymous(at) }
                 else if take("{") { emit(31,dictionaryItems(depth),0,at) }
                 else if take("#literal") { literal(t[1],t[2],at) }
@@ -419,8 +430,9 @@ fn expression(minimum,depth) {
                             if t[1]!=4 { error(at,"Ожидалось выражение") }
                             id=reference()
                             schema=-1
-                            if peek()=="{" { schema=__io("find",recordNames,get(symbols,id)) }
-                            if schema>=0 { recordLiteral(schema,depth,at) }
+                            if peek()=="{" or peek()=="." { schema=__io("find",nominalNames,get(symbols,id)) }
+                            if schema>=0 and get(variantCases,schema)!=false and take(".") { variantLiteral(schema,depth,at) }
+                            else if schema>=0 and get(recordFields,schema)!=false and peek()=="{" { recordLiteral(schema,depth,at) }
                             else { loadName(id,at) }
                         }
                     }
@@ -447,10 +459,13 @@ fn expression(minimum,depth) {
     }
 }
 // A missing annotation and "any" both leave the value unchecked.
-// Primitive tags use bit 4 for nullability. Record types have their own
+// Primitive tags use bit 4 for nullability. Records and variants share a
 // namespace of even tags starting at 32, with the low bit for nullability.
 fn readAnnotation() {
     if not take(":") { return false }
+    return readType()
+}
+fn readType() {
     at=lineNo()
     name=peek()
     if token()[1]!=4 and name!="null" { error(at,"Ожидалось имя типа") }
@@ -461,7 +476,7 @@ fn readAnnotation() {
             if __io("find",imports,name)<0 { error(at,"Сначала добавьте import для пакета") }
             name=name+"."+identifier()
         } else if get(state,2)!="" { name=get(state,2)+"."+name }
-        index=__io("find",recordNames,name)
+        index=__io("find",nominalNames,name)
         if index<0 { error(at,"Неизвестный тип "+name) }
         tag=32+2*index
     }
@@ -477,9 +492,10 @@ fn recordDefinition(at) {
     name=identifier()
     if contains(primitiveTypes,name) or builtinName(name) { error(at,"Недопустимое имя записи "+name) }
     if get(state,2)!="" { name=get(state,2)+"."+name }
-    if __io("find",recordNames,name)>=0 { error(at,"Запись уже определена "+name) }
+    if __io("find",nominalNames,name)>=0 { error(at,"Запись уже определена или имя типа занято "+name) }
     // Register before parsing fields so a nullable field can refer to itself.
-    put(recordNames,name)
+    put(nominalNames,name)
+    put(variantCases,false)
     need("{")
     fields=[]
     specs=[]
@@ -496,8 +512,75 @@ fn recordDefinition(at) {
     }
     put(recordFields,[fields,specs])
 }
+// Each case has a name and an ordered list of typed payload slots.
+// Register the type first so recursive variants can mention themselves.
+fn variantDefinition(at) {
+    name=identifier()
+    if contains(primitiveTypes,name) or builtinName(name) { error(at,"Недопустимое имя варианта "+name) }
+    if get(state,2)!="" { name=get(state,2)+"."+name }
+    if __io("find",nominalNames,name)>=0 { error(at,"Имя типа уже занято "+name) }
+    put(nominalNames,name)
+    put(recordFields,false)
+    need("{")
+    cases=[]
+    payloads=[]
+    while not take("}") {
+        line=lineNo()
+        key=identifier()
+        if contains(cases,key) { error(line,"Повтор случая "+name+"."+key) }
+        fields=[]
+        specs=[]
+        if take("(") {
+            while not take(")") {
+                label="#"+str(len(specs)+1)
+                if token()[1]==4 and get(get(state,0),get(state,1)+1)[0]==":" {
+                    label=identifier()
+                    if contains(fields,label) { error(lineNo(),"Повтор поля "+name+"."+key+"."+label) }
+                    need(":")
+                }
+                fields=append(fields,label)
+                specs=append(specs,readType())
+                if not take(",") { need(")"); break }
+            }
+        }
+        cases=append(cases,key)
+        payloads=append(payloads,[fields,specs])
+        if not take(",") { need("}"); break }
+    }
+    if len(cases)==0 { error(at,"Укажите хотя бы один случай для "+name) }
+    put(variantCases,[cases,payloads])
+}
+fn caseInfo(index,key,at) {
+    schema=get(variantCases,index)
+    pos=find(schema[0],key)
+    if pos<0 { error(at,"Неизвестный случай "+get(nominalNames,index)+"."+key) }
+    return schema[1][pos]
+}
+fn variantLiteral(index,depth,at) {
+    name=get(nominalNames,index)
+    key=identifier()
+    info=caseInfo(index,key,at)
+    specs=info[1]
+    literal(1,32+2*index,at)
+    literal(3,name,at)
+    literal(3,key,at)
+    count=0
+    if take("(") {
+        while not take(")") {
+            line=lineNo()
+            if count>=len(specs) { error(line,"Лишний аргумент "+name+"."+key) }
+            expression(1,depth+1)
+            if specs[count]!=false { emitGuard(specs[count],"Поле "+name+"."+key+"."+info[0][count],line) }
+            count+=1
+            if not take(",") { need(")"); break }
+        }
+    }
+    if count!=len(specs) { error(at,"Не хватает аргументов "+name+"."+key) }
+    emit(4,3+count,0,at)
+    emit(35,0,0,at)
+}
 fn recordLiteral(index,depth,at) {
-    name=get(recordNames,index)
+    name=get(nominalNames,index)
     fields=get(recordFields,index)[0]
     specs=get(recordFields,index)[1]
     seen=[]
@@ -733,7 +816,7 @@ fn indices(base,at) {
 }
 fn statement(at) {
     if token()[1]!=4 or peek()=="true" or peek()=="false" { error(at,"Ожидалось имя переменной") }
-    member=get(get(state,0),get(state,1)+1)[0]=="." and __io("find",imports,peek())>=0
+    member=get(get(state,0),get(state,1)+1)[0]=="." and __io("find",imports,get(symbols,variable(peek())))>=0
     id=reference()
     if member and peek()!="(" { error(at,"Функции пакета доступны только для вызова") }
     base=loadName(id,at)
@@ -822,6 +905,123 @@ fn conditional(depth,at) {
         }
     }
 }
+// Keep "match" contextual so a pre-existing match(x) call still works.
+fn startsMatch() {
+    if peek()!="match" { return false }
+    tokens=get(state,0)
+    i=get(state,1)+1
+    next=get(tokens,i)
+    if next[0]!="(" {
+        if next[1]==4 {
+            if contains(["print","return","if","repeat","import","else"],next[0]) { return false }
+            if get(tokens,i+1)[0]=="=" { return false }
+        }
+        return next[1]!=0 or next[0]=="null" or next[0]=="["
+    }
+    level=0
+    while i<size(tokens)-1 {
+        t=get(tokens,i)[0]
+        if t=="(" { level+=1 }
+        if t==")" {
+            level-=1
+            if level==0 {
+                if get(tokens,i+1)[0]!="{" { return false }
+                // Distinguish a parenthesized subject from if match(x) {...}.
+                first=get(tokens,i+2)
+                return first[0]=="_" or first[0]=="}" or (first[1]==4 and get(tokens,i+3)[0]==".")
+            }
+        }
+        i+=1
+    }
+    return false
+}
+fn patternBindings(count,at) {
+    names=[]
+    ids=[]
+    i=0
+    if take("(") {
+        while not take(")") {
+            key=identifier()
+            i+=1
+            if key!="_" {
+                if contains(names,key) { error(at,"Повтор имени в образце "+key) }
+                slot=intern("#match"+str(size(symbols)))
+                names=append(names,key)
+                ids=append(ids,slot)
+                emit(36,i,0,at)
+                emit(3,0,slot,at)
+            }
+            if not take(",") { need(")"); break }
+        }
+    }
+    if i!=count { error(at,"Неверное число полей в образце") }
+    set(patternScope,0,[names,ids,get(patternScope,0)])
+}
+// Evaluate once. Op 36 peeks at the subject and pushes the case name
+// (slot zero) or one payload. Drop the subject before entering an arm,
+// so return, break and continue keep their normal stack layout.
+fn matchBody(depth,at,wantValue) {
+    need("match")
+    expression(1,depth+1)
+    need("{")
+    parent=get(patternScope,0)
+    exits=vec()
+    family=-1
+    seen=[]
+    fallback=false
+    while not take("}") {
+        line=lineNo()
+        if fallback { error(line,"Образец _ должен быть последним") }
+        test=-1
+        if take("_") {
+            if family<0 {
+                // Even a wildcard-only match requires a variant subject.
+                emit(36,0,0,line)
+                emit(8,0,0,line)
+            }
+            fallback=true
+        } else {
+            id=reference()
+            name=get(symbols,id)
+            index=__io("find",nominalNames,name)
+            if index<0 or get(variantCases,index)==false { error(line,"Ожидался тип варианта, получен "+name) }
+            if family<0 {
+                family=index
+                emitGuard([32+2*index,name],"Значение match",at)
+            }
+            if index!=family { error(line,"Разные типы вариантов в match") }
+            need(".")
+            key=identifier()
+            info=caseInfo(index,key,line)
+            if contains(seen,key) { error(line,"Повтор образца "+name+"."+key) }
+            seen=append(seen,key)
+            emit(36,0,0,line)
+            literal(3,key,line)
+            emit(20,0,0,line)
+            test=emit(12,0,0,line)
+            patternBindings(len(info[1]),line)
+        }
+        emit(8,0,0,line)
+        if wantValue {
+            need("=>")
+            expression(1,depth+1)
+        } else {
+            take("=>")
+            program(depth+1)
+        }
+        set(patternScope,0,parent)
+        put(exits,emit("jump",0,0,line))
+        if test>=0 { patch(test) }
+        take(",")
+    }
+    if family<0 and not fallback { error(at,"Пустой match") }
+    if not fallback {
+        for key in get(variantCases,family)[0] {
+            if not contains(seen,key) { error(at,"В match пропущен случай "+get(nominalNames,family)+"."+key) }
+        }
+    }
+    patchAll(exits)
+}
 fn command(depth) {
     at=lineNo()
     // Contextual keyword: older programs can still use record as a name.
@@ -831,7 +1031,14 @@ fn command(depth) {
         recordDefinition(at)
         return
     }
-    if get(state,2)!="" and depth==0 and peek()!="fn" { error(at,"В библиотеке разрешены только объявления fn и record") }
+    if peek()=="variant" and get(get(state,0),get(state,1)+1)[1]==4 {
+        if depth!=0 { error(at,"Объявите вариант на верхнем уровне") }
+        advance()
+        variantDefinition(at)
+        return
+    }
+    if get(state,2)!="" and depth==0 and peek()!="fn" { error(at,"В библиотеке разрешены только объявления fn, record и variant") }
+    if startsMatch() { matchBody(depth,at,false); return }
     if take("import") {
         if depth!=0 { error(at,"import разрешён только на верхнем уровне") }
         module(at)
@@ -839,7 +1046,7 @@ fn command(depth) {
     }
     if take("fn") {
         if peek()=="(" {
-            if get(state,2)!="" and depth==0 { error(at,"В библиотеке разрешены только объявления fn и record") }
+            if get(state,2)!="" and depth==0 { error(at,"В библиотеке разрешены только объявления fn, record и variant") }
             anonymous(at)
             if peek()!="(" { error(lineNo(),"Ожидался вызов анонимной функции") }
             postfix(0)
@@ -2082,6 +2289,11 @@ fn executeBody(pc,locals,depth,supplied) {
         at=row[3]
         if op==32 and supplied>row[2] { pc=n }
         if op==34 { set(stack,sp-1,__io("record",get(stack,sp-1))) }
+        if op==35 { set(stack,sp-1,__io("variant",get(stack,sp-1))) }
+        if op==36 {
+            __io("slot",stack,sp,__io("variantPart",get(stack,sp-1),n))
+            sp=sp+1
+        }
         if op==33 {
             sp=sp-1
             __io("guard",get(stack,sp-1),get(stack,sp),n)

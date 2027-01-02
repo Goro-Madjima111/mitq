@@ -37,6 +37,8 @@ Run `mitq examples/annotations.mtq` or compile it with `mitq build examples/anno
 
 Run `mitq examples/records.mtq` or build it with `mitq build examples/records.mtq -o Records`. Reading `team.owner.name` returns `Ani`. Updating the nested owner preserves the original user.
 
+Run `mitq examples/variants.mtq` or build it with `mitq build examples/variants.mtq -o Variants`. Both modes check that `match` covers every case before execution.
+
 ## Packages
 
 Run `mitq install examples/packages/geometry.mtq`, then `mitq list`. A script containing `import geometry` followed by `print geometry.distanceSquared(3, 4)` prints `25`. Remove the installed copy with `mitq remove geometry`. Local modules next to the script take priority over `MITQ_HOME` or the default `.mitq` directory under your home folder.

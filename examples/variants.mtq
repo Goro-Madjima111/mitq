@@ -1,0 +1,27 @@
+variant Result {
+    Ok(value: number),
+    Err(message: string),
+    Pending
+}
+
+fn divide(a: number, b: number): Result {
+    if b == 0 { return Result.Err("Division by zero") }
+    return Result.Ok(a / b)
+}
+
+fn describe(result: Result): string {
+    return match result {
+        Result.Ok(value) => "Value: " + str(value),
+        Result.Err(message) => "Error: " + message,
+        Result.Pending => "Waiting"
+    }
+}
+
+for result in [divide(12, 3), divide(12, 0), Result.Pending] {
+    print describe(result)
+}
+
+match divide(20, 4) {
+    Result.Ok(value) { print value * 2 }
+    _ { print "No value" }
+}

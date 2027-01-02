@@ -79,6 +79,33 @@ function recordDeclarations(source) {
   return records;
 }
 
+function variantDeclarations(source) {
+  const code = codeOnly(source);
+  const variants = [];
+  for (const type of code.matchAll(/\bvariant\s+([\p{L}_][\p{L}\p{Nd}_]*)\s*\{([^{}]*)\}/gu)) {
+    const start = type.index + type[0].indexOf('{') + 1;
+    const cases = [];
+    for (const item of type[2].matchAll(/([\p{L}_][\p{L}\p{Nd}_]*)(?:\s*\(([^()]*)\))?/gu)) {
+      const params = (item[2] || '').split(',').map(p=>p.trim()).filter(Boolean).map((p,i)=>{
+        const parts = p.split(':');
+        const name = parts.length > 1 ? parts[0].trim() : 'value' + (i+1);
+        return name + ': ' + parts[parts.length-1].replace(/\s/g,'');
+      });
+      cases.push({name:item[1], params, returnType:type[1], at:start+item.index});
+    }
+    variants.push({name:type[1],cases,at:type.index+type[0].indexOf(type[1],7)});
+  }
+  return variants;
+}
+
+function variantMembers(source, path, loadModule = () => undefined) {
+  if (path.length !== 1 && path.length !== 2) return;
+  const module = path.length === 2 ? loadModule(path[0]) : undefined;
+  const types = path.length === 2 ? module?.variants : variantDeclarations(source);
+  const variant = types?.find(v=>v.name === path[path.length-1]);
+  if (variant) return {variant,module};
+}
+
 // A module exports named declarations only. For a local lookup, also
 // include bindings on the lexical path from the file to the cursor.
 function bindingsAt(source, offset) {
@@ -130,7 +157,7 @@ function bindingsAt(source, offset) {
   const owners = new Map(), stack = [];
   const factories = new Map();
   let owner, cursor;
-  const names = /(?<![.\p{L}\p{Nd}_])([\p{L}_][\p{L}\p{Nd}_]*)\s*=(?!=)\s*|\bfor\s+([\p{L}_][\p{L}\p{Nd}_]*)\s+in\b/gu;
+  const names = /(?<![.\p{L}\p{Nd}_])([\p{L}_][\p{L}\p{Nd}_]*)\s*=(?![=>])\s*|\bfor\s+([\p{L}_][\p{L}\p{Nd}_]*)\s+in\b/gu;
   const assignments = [...code.matchAll(names)];
   const positions = new Set(assignments.map(a => a.index));
   for (let i = 0; i <= code.length; i++) {
@@ -237,6 +264,8 @@ function typePosition(source, offset) {
   }
   if (!top || head[top.at] !== '(') return false;
   if (!result && !/^\s*[\p{L}_][\p{L}\p{Nd}_]*$/u.test(head.slice(top.start))) return false;
+  const parent = stack[stack.length-2];
+  if (!result && parent && head[parent.at]==='{' && /\bvariant\s+[\p{L}_][\p{L}\p{Nd}_]*\s*$/u.test(head.slice(0,parent.at))) return true;
   return /\bfn\b\s*(?:[\p{L}_][\p{L}\p{Nd}_]*\s*)?$/u.test(head.slice(0,top.at));
 }
 
@@ -253,10 +282,10 @@ function callAt(source, offset) {
   for (const {at, index} of stack.reverse()) {
     if (code[at] !== '(') continue;
     const before = code.slice(0, at);
-    const m = before.match(/(?:([a-z_][a-z_0-9]*)\s*\.\s*)?([\p{L}_][\p{L}\p{Nd}_]*)\s*$/u);
+    const m = before.match(/(?:((?:[a-z_][a-z_0-9]*\s*\.\s*)?[\p{L}_][\p{L}\p{Nd}_]*)\s*\.\s*)?([\p{L}_][\p{L}\p{Nd}_]*)\s*$/u);
     if (!m) continue;
     if (m[2] === 'fn' || /\bfn\s+$/.test(before.slice(0, m.index))) return undefined;
-    return { module: m[1], name: m[2], index };
+    return { module: m[1]?.replace(/\s/g,''), name: m[2], index };
   }
   return undefined;
 }
@@ -286,7 +315,7 @@ function snippet(name, params) {
 }
 
 function definitionPosition(source, name, cursor) {
-  for (const item of [...bindingsAt(source, cursor), ...recordDeclarations(source)]) {
+  for (const item of [...bindingsAt(source, cursor), ...recordDeclarations(source), ...variantDeclarations(source)]) {
     if (item.name !== name) continue;
     const offset = item.at;
     const before = source.slice(0, offset);
@@ -309,7 +338,7 @@ function activate(context) {
     if (!file) return undefined;
     try {
       const source = fs.readFileSync(file,'utf8');
-      return { functions: moduleFunctions(source), records: recordDeclarations(source), file, source, origin: path.basename(file) };
+      return { functions: moduleFunctions(source), records: recordDeclarations(source), variants: variantDeclarations(source), file, source, origin: path.basename(file) };
     } catch {
       return undefined;
     }
@@ -318,8 +347,9 @@ function activate(context) {
     provideSignatureHelp(document, position) {
       const call = callAt(document.getText(), document.offsetAt(position));
       if (!call) return undefined;
-      const decls = declarations(document, call.module, position);
-      const f = decls && decls.functions.find(item => item.name === call.name);
+      const family = call.module && variantMembers(document.getText(),call.module.split('.'),n=>declarations(document,n));
+      const functions = family ? family.variant.cases : declarations(document,call.module,position)?.functions;
+      const f = functions?.find(item=>item.name===call.name);
       if (!f) return undefined;
       const info = new vscode.SignatureInformation(signatureLabel(f));
       let offset = f.name.length + 1;
@@ -343,10 +373,17 @@ function activate(context) {
       const member = memberPath(before);
       if (!member) {
         if (!/:\s*[\p{L}\p{Nd}_]*$/u.test(before) || !typePosition(document.getText(),document.offsetAt(position))) return undefined;
-        const names = [...TYPES,...recordDeclarations(document.getText()).map(r=>r.name)];
+        const names = [...TYPES,...recordDeclarations(document.getText()).map(r=>r.name),...variantDeclarations(document.getText()).map(v=>v.name)];
         return names.map(name => new vscode.CompletionItem(name,vscode.CompletionItemKind.TypeParameter));
       }
       const loadModule = name => declarations(document,name);
+      const family = variantMembers(document.getText(),member,loadModule);
+      if (family) return family.variant.cases.map(c=>{
+        const item = new vscode.CompletionItem(c.name,vscode.CompletionItemKind.EnumMember);
+        item.detail = member.join('.') + '.' + signatureLabel(c);
+        if (c.params.length) item.insertText = new vscode.SnippetString(snippet(c.name,c.params));
+        return item;
+      });
       const found = recordMembers(document.getText(),document.offsetAt(position),member,loadModule);
       if (found) return found.record.fields.map(field=>{
         const item = new vscode.CompletionItem(field.name,vscode.CompletionItemKind.Field);
@@ -366,6 +403,11 @@ function activate(context) {
         item.insertText = new vscode.SnippetString(snippet(f.name, f.params));
         return item;
       });
+      for (const variant of decls.variants || []) {
+        const item = new vscode.CompletionItem(variant.name,vscode.CompletionItemKind.Enum);
+        item.detail = 'variant ' + variant.name + ' — ' + origin;
+        items.push(item);
+      }
       for (const record of decls.records || []) {
         const item = new vscode.CompletionItem(record.name,vscode.CompletionItemKind.Struct);
         item.detail = 'record ' + record.name + ' — ' + origin;
@@ -386,9 +428,11 @@ function activate(context) {
       const member = memberPath(before);
       let source, uri;
       if (member) {
-        const found = recordMembers(document.getText(),document.offsetAt(position),member,n=>declarations(document,n));
+        const loadModule = n=>declarations(document,n);
+        const found = variantMembers(document.getText(),member,loadModule) ||
+          recordMembers(document.getText(),document.offsetAt(position),member,loadModule);
         if (found) {
-          const field = found.record.fields.find(f=>f.name===name);
+          const field = (found.variant?.cases || found.record.fields).find(f=>f.name===name);
           if (!field) return undefined;
           const prefix = (found.module?.source || document.getText()).slice(0,field.at);
           const uri = found.module ? vscode.Uri.file(found.module.file) : document.uri;
@@ -442,6 +486,8 @@ module.exports = {
   importedModules,
   recordDeclarations,
   recordMembers,
+  variantDeclarations,
+  variantMembers,
   memberPath,
   signatureLabel,
   typePosition,

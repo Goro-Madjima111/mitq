@@ -157,6 +157,12 @@ fn armRow(row,locals,raw) {
     id=row[2]
     if op=="jump" { armDrop(id); armLink(0,n) }
     if op==34 { armCall(kernelId("recordOf"),1); armPush() }
+    if op==35 { armCall(kernelId("variantOf"),1); armPush() }
+    if op==36 {
+        armConst(n)
+        armCall(kernelId("variantPart"),1) // retain the subject
+        armPush()
+    }
     if op==33 {
         armConst(n)
         armCall(kernelId("guardType"),3)

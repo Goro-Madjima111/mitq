@@ -42,6 +42,7 @@ The language reserves `if`, `else`, `repeat`, `while`, `for`, `in`, `break`, `co
 | `{"id": 1}` | `"dictionary"` |
 | `len` or a user function | `"function"` |
 | An instance of the [record](#records) `User` | `"User"` or a qualified name such as `"models.User"` |
+| `Result.Ok(42)` or `Result.Pending` | The [variant](#variants-and-match) name `"Result"` |
 
 ```mitq
 price = "12.50"
@@ -270,6 +271,7 @@ Nullability and argument omission are separate. A parameter declared as `name: s
 | `number`, `string`, `boolean` | A number, string or boolean respectively |
 | `array`, `dictionary` | An array or dictionary. Check individual items and fields separately |
 | `User`, `models.User` | An instance of the specified [record](#records) type |
+| `Result`, `choices.Choice` | Any case of the specified [variant](#variants-and-match) |
 | `function` | Any callable, including built-ins and closures. The signature of the callable is unchecked |
 | `null` | Only `null`. Useful for functions that return no value |
 | `any` or no annotation | Any value, including `null` |
@@ -341,6 +343,62 @@ print home.city.name, office.city.name  // Yerevan Gyumri
 In a [module](packages.en.md#records-in-modules) named `models.mtq` use `User`. After `import models` in the main file use `models.User`. The function `http.json` serializes records and nested records as JSON objects. JSON omits the type name. Construct records explicitly from validated input fields when reading external data.
 
 Run the [example](../examples/records.mtq) with `mitq examples/records.mtq` or compile it with `mitq build examples/records.mtq -o Records`. MITQ 0.22.0 for VS Code and Cursor adds the `record` snippet. In the example, typing `team.owner.` suggests `name`, `age` and `email`. Press F12 on a field to open its declaration.
+
+### Variants and match
+
+A variant groups several possible cases into one type. Each value has exactly one active case. For example, division can produce a number, an error message, or a pending state.
+
+```mitq
+variant Result {
+    Ok(value: number),
+    Err(message: string),
+    Pending
+}
+
+fn divide(a: number, b: number): Result {
+    if b == 0 { return Result.Err("Division by zero") }
+    return Result.Ok(a / b)
+}
+
+fn describe(result: Result): string {
+    return match result {
+        Result.Ok(value) => "Value: " + str(value),
+        Result.Err(message) => "Error: " + message,
+        Result.Pending => "Waiting"
+    }
+}
+
+print describe(divide(12, 3))  // Value: 4
+print describe(divide(12, 0))  // Error: Division by zero
+print describe(Result.Pending) // Waiting
+```
+
+Declare `variant` at the top level before first use. Separate cases with commas. Arguments are positional. Write `Ok(number)` or name the field with `Ok(value: number)` for editor hints and error messages. A case without data accepts either `Result.Pending` or `Result.Pending()`.
+
+A `match` expression yields the value after `=>` in the selected arm. For several statements, use `match` with blocks. MITQ evaluates the input once and runs only the selected arm.
+
+```mitq
+variant Event { Move(x: number, y: number), Click, Close }
+
+for event in [Event.Move(12, 5), Event.Close] {
+    match event {
+        Event.Move(left, _) { print left }
+        Event.Close { break }
+        _ { print "Click" }
+    }
+}
+```
+
+This example prints `12`. The pattern `Event.Move(left, _)` binds the first field to `left` and ignores the second. Names belong to their arm and may differ from the declared field names. A standalone `_` arm handles all remaining cases and must come last.
+
+**Checks and limits**
+
+- MITQ checks exhaustiveness before execution. Without `_`, list every case of one type. Duplicate cases, unknown cases and incorrect field counts are errors. Adding a new case reveals which matches need updating.
+- MITQ checks payload types on construction. For example, `Result.Ok("42")` is an error. At runtime `match` checks the subject's type. For `Result?` handle `null` with `if` first.
+- For nested data, use another `match` in the selected arm. Cases without data compare by type and case name. For cases with data, `==` checks whether both references point to the same value.
+- A [module](packages.en.md#variants-in-modules) qualifies the type name. For JSON or WebView, match the value first and return data in a supported format.
+
+Run the [example](../examples/variants.mtq) with `mitq examples/variants.mtq` or build it with `mitq build examples/variants.mtq -o Variants`. In VS Code and Cursor, MITQ 0.23.0 suggests cases after `Result.` and parameters after `Result.Ok(`. F12 opens the case declaration. Snippets include `variant`, `match` and `matchexpr`.
 
 ## Strings and arrays
 

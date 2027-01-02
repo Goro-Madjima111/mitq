@@ -18,7 +18,7 @@ print geometry.distanceSquared(3, 4)
 
 Run the file to see `25`. Use `mitq remove geometry` to uninstall the package. MITQ checks for a module next to the script first. Installed packages live in `MITQ_HOME` or the `.mitq` directory in the user's home folder. Remove the existing package before installing different contents with the same name.
 
-For a project-local library, save `fn twice(n) { return n * 2 }` in `maths.mtq` beside your script. In the script, write `import maths` and call `maths.twice(21)`. Library files contain only top-level function and record declarations. Use a name of up to 64 lowercase ASCII letters, digits and underscores, starting with a letter or underscore. Avoid reserved words and built-in package names.
+For a project-local library, save `fn twice(n) { return n * 2 }` in `maths.mtq` beside your script. In the script, write `import maths` and call `maths.twice(21)`. Library files contain only top-level function, record and variant declarations. Use a name of up to 64 lowercase ASCII letters, digits and underscores, starting with a letter or underscore. Avoid reserved words and built-in package names.
 
 Installation from a direct HTTPS URL uses the system curl and supports `MITQ_CA_BUNDLE` for a custom certificate bundle. The file limit is 1 MiB. Review third-party code before installing it. Package installation checks syntax.
 
@@ -40,6 +40,32 @@ user = models.User { name: "Ani" }
 show(user)        // Ani
 print type(user)  // models.User
 ```
+
+## Variants in modules
+
+Define the type and function in `choices.mtq`.
+
+```mitq
+variant Choice { Some(value: string), None }
+fn sample(): Choice { return Choice.Some("Ani") }
+```
+
+Save `main.mtq` in the same directory. Include the module name in the type annotation, constructor and `match` patterns.
+
+```mitq
+import choices
+
+fn show(item: choices.Choice): string {
+    return match item {
+        choices.Choice.Some(name) => name,
+        choices.Choice.None => "Guest"
+    }
+}
+
+print show(choices.sample()), show(choices.Choice.None)
+```
+
+Run `mitq main.mtq` to print `Ani Guest`. [Pattern matching rules](guide.en.md#variants-and-match)
 
 ## Open a window
 

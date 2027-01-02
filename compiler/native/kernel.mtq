@@ -233,6 +233,13 @@ fn eq(a,b) {
     if load(a)==3 { return same(a,b) }
     if load(a)==1 { return fpEq(load(a+8),load(b+8)) }
     if load(a)==2 or load(a)==5 { return load(a+8)==load(b+8) }
+    // Nullary cases are constants. Payload-bearing values keep the
+    // identity semantics of records and arrays.
+    if load(a)==11 and load(a+8)==load(b+8) {
+        left=load(a+16)
+        right=load(b+16)
+        if load(left+8)==3 and load(right+8)==3 { return same(load(left+32),load(right+32)) }
+    }
     return 0
 }
 // Magnitudes of finite binary64 values compare in bit order. Subtract
@@ -402,6 +409,22 @@ fn recordValue(tag,name,fields,checks) {
     store(obj+24,fields)
     store(obj+32,checks)
     return obj
+}
+// Kind 11 owns a private immutable array [tag, type, case, ...payload].
+// The public value cannot be indexed or mutated as a user array.
+fn variantOf(items) {
+    if expect(items,4)<3 { fail("Invalid variant layout") }
+    obj=heap(24)
+    store(obj,11)
+    store(obj+8,value(load(items+16)))
+    store(obj+16,items)
+    return obj
+}
+fn variantPart(obj,i) {
+    if load(check(obj))!=11 { fail("Для match требуется значение варианта") }
+    items=load(obj+16)
+    if i<0 or i>=load(items+8)-2 { fail("Invalid variant slot") }
+    return load(items+32+8*i)
 }
 fn recordOf(items) {
     count=expect(items,4)
@@ -680,6 +703,24 @@ fn render(out,v,depth) {
         formatText(out,"]")
     }
     if kind==5 { formatText(out,"null") }
+    if kind==11 {
+        items=load(v+16)
+        formatText(out,load(items+24))
+        formatText(out,".")
+        formatText(out,load(items+32))
+        count=load(items+8)-3
+        if count>0 {
+            formatText(out,"(")
+            i=0
+            repeat count {
+                if i>0 { formatText(out,", ") }
+                render(out,load(items+40+8*i),depth+1)
+                i=i+1
+            }
+            formatText(out,")")
+        }
+        return 0
+    }
     if kind==10 {
         formatText(out,load(v+16))
         formatText(out," ")
@@ -712,6 +753,7 @@ fn typeName(v) {
     if kind==6 { return "function" }
     if kind==8 { return "dictionary" }
     if kind==10 { return load(v+16) }
+    if kind==11 { return load(load(v+16)+24) }
     fail("Неизвестный тип значения")
 }
 fn guardType(v,prefix,tag) {
@@ -722,7 +764,7 @@ fn guardType(v,prefix,tag) {
             if kind==5 { return v }
             tag=tag-1
         }
-        if kind!=10 or load(v+8)!=tag { fail(binary(prefix,typeName(v),16,0)) }
+        if (kind!=10 and kind!=11) or load(v+8)!=tag { fail(binary(prefix,typeName(v),16,0)) }
         return v
     }
     if tag>=16 {
@@ -1207,6 +1249,7 @@ fn at(v,id) {
     return load(v+24)+8*id
 }
 fn vmHost(name,args,n,a,b) {
+    if same(name,"variantPart") { return variantPart(a,value(b)) }
     if same(name,"guard") { return guardType(a,b,value(arg(args,n,3))) }
     if same(name,"capture") {
         ids=arg(args,n,3)
@@ -1348,6 +1391,7 @@ fn host(args,n) {
         if same(name,"type") { return integer(load(a)) }
         if same(name,"dict") { return dictOf(a) }
         if same(name,"record") { return recordOf(a) }
+        if same(name,"variant") { return variantOf(a) }
         if same(name,"floor") {
             i=value(a)
             if fpLt(load(a+8),asFloat(i)) { i=i-1 }

@@ -11,6 +11,32 @@
       "end": "\\*/"
     },
     {
+      "match": "\\b(variant)\\s+([\\p{L}_][\\p{L}\\p{Nd}_]*)(?=\\s*(?:\\{|$))",
+      "captures": {
+        "1": { "name": "storage.type.variant.mitq" },
+        "2": { "name": "entity.name.type.variant.mitq" }
+      }
+    },
+    {
+      "name": "keyword.control.match.mitq",
+      "match": "\\bmatch\\b(?=\\s+(?:[\\p{L}_]|\\())"
+    },
+    {
+      "name": "keyword.operator.match.mitq",
+      "match": "=>"
+    },
+    {
+      "name": "constant.language.wildcard.mitq",
+      "match": "\\b_\\b(?=\\s*(?:=>|\\{|[,)]))"
+    },
+    {
+      "match": "\\b(\\p{Lu}[\\p{L}\\p{Nd}_]*)\\s*\\.\\s*(\\p{Lu}[\\p{L}\\p{Nd}_]*)",
+      "captures": {
+        "1": { "name": "entity.name.type.variant.mitq" },
+        "2": { "name": "constant.other.enum.mitq" }
+      }
+    },
+    {
       "match": "\\b(record)\\s+([\\p{L}_][\\p{L}\\p{Nd}_]*)(?=\\s*(?:\\{|$))",
       "captures": {
         "1": { "name": "storage.type.record.mitq" },

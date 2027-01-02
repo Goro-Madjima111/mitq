@@ -211,6 +211,16 @@ print user.name, user.age  // Ani 25
 
 MITQ проверяет типы полей при создании и изменении записи. [Руководство](docs/guide.md#записи) · [Пример с вложенными записями](examples/records.mtq)
 
+### Варианты и match
+
+```mitq
+variant Choice { Some(value: string), None }
+item = Choice.Some("Ani")
+print match item { Choice.Some(name) => name, Choice.None => "Guest" }  // Ani
+```
+
+Тип `Choice` описывает два случая. Если пропустить `Choice.None`, MITQ сообщит об этом до запуска. Ветвь `_` в конце обрабатывает все оставшиеся случаи. [Руководство](docs/guide.md#варианты-и-match) · [Пример](examples/variants.mtq)
+
 ## Интерактивный пример
 
 В PowerShell запустите `mitq examples\scores.mtq`. Введите имя и три оценки по одной на строке. [Программа](examples/scores.mtq) использует ввод с клавиатуры, массивы, логические операторы и функцию вычисления среднего. На Linux и macOS подставьте `examples/scores.mtq` вместо `examples/hello.mtq` в таблице ниже.

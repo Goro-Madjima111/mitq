@@ -2,7 +2,7 @@
 
 [Русский](roadmap.md) · [Language guide](guide.en.md)
 
-**Next up is 2.5.3, variants and pattern matching.** Records with checked fields are available.
+**Next up is 2.5.4, strict static checks.** Variants and pattern matching are available.
 
 **MITQ aims to take a developer from a single file to a desktop app and API with shared data rules.** Use one task application to measure manual edits, errors caught before execution and time to a working build when changing a field. [Blood comparison, baseline and methodology](blood.en.md).
 
@@ -27,7 +27,7 @@ Checked items are available. Open items are proposals. Claims of an advantage re
 - [ ] **2.5. Optional types.** Small scripts continue to work without annotations.
   - [x] **2.5.1.** Parameter and return types. Checks on call and return, `any`, `null`, the `?` suffix, defaults, closures, modules and WebView. [Rules](guide.en.md#optional-function-types) · [Example](../examples/annotations.mtq) · [Tests](../tests/test.mjs)
   - [x] **2.5.2.** Records with named fields, type checks on construction and update, nested values and module support. [Rules](guide.en.md#records) · [Example](../examples/records.mtq) · [Tests](../tests/test.mjs)
-  - [ ] **2.5.3.** Variants and pattern matching.
+  - [x] **2.5.3.** Variants with typed data, exhaustive `match` expressions and statements, arm-local bindings and `_`. [Rules](guide.en.md#variants-and-match) · [Example](../examples/variants.mtq) · [Tests](../tests/test.mjs)
   - [ ] **2.5.4.** Strict static checks for misspelled fields, incompatible types and unhandled `null`. Keep runtime checks on external data.
 
 ## 3. Errors and standard library

@@ -91,6 +91,7 @@ fn collect() {
         if load(v)==6 { trace(load(v+40+load(v+24))) }
         if load(v)==9 { trace(load(v+8)) }
         if load(v)==10 { roots(v+16,3) }
+        if load(v)==11 { trace(load(v+16)) }
         if load(v)==8 { roots(v+24,2*load(v+8)) }
         if load(v)==7 and load(v+24)!=0 { trace(load(v+24)-16) }
     }

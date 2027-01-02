@@ -385,6 +385,12 @@ fn generate() {
             rel("\xe9",n)
         }
         if op==34 { helper(kernelId("recordOf"),1); emitBytes("\x50") }
+        if op==35 { helper(kernelId("variantOf"),1); emitBytes("\x50") }
+        if op==36 {
+            pushInt(n)
+            helper(kernelId("variantPart"),1) // retain the subject
+            emitBytes("\x50")
+        }
         if op==33 {
             pushInt(n)
             helper(kernelId("guardType"),3)

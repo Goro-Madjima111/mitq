@@ -94,6 +94,16 @@ print user.name, user.age  // Ani 25
 
 MITQ checks field types when you create or update a record. [Guide](docs/guide.en.md#records) · [Nested records example](examples/records.mtq)
 
+## Variants and match
+
+```mitq
+variant Choice { Some(value: string), None }
+item = Choice.Some("Ani")
+print match item { Choice.Some(name) => name, Choice.None => "Guest" }  // Ani
+```
+
+`Choice` has two cases. If you omit `Choice.None`, MITQ reports the missing case before execution. A final `_` arm handles all remaining cases. [Guide](docs/guide.en.md#variants-and-match) · [Example](examples/variants.mtq)
+
 ## Choose an example
 
 | Goal | Where to start |

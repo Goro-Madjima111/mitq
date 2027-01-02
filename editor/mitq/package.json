@@ -2,8 +2,8 @@
   "name": "mitq",
   "displayName": "MITQ",
   "publisher": "mitq-local",
-  "version": "0.22.0",
-  "description": "MITQ syntax, typed records, field completion, function signatures, lexical closures, definition lookup, modules, WebView and backend snippets",
+  "version": "0.23.0",
+  "description": "MITQ syntax, variants and pattern matching, typed records, completion, signatures, definition lookup, modules, WebView and backend snippets",
   "engines": {
     "vscode": "^1.75.0"
   },

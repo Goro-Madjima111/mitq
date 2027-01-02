@@ -46,6 +46,25 @@ assert.equal(editor.definitionPosition(callbacks,'double'), null);
 assert.equal(atEnd('print "foo(" // bar('), undefined);
 
 const snippets = JSON.parse(read('editor/mitq/snippets.json'));
+const variants = read('examples/variants.mtq');
+const [resultType] = editor.variantDeclarations(variants);
+assert.equal(resultType.name,'Result');
+assert.deepEqual(resultType.cases.map(editor.signatureLabel),
+  ['Ok(value: number): Result','Err(message: string): Result','Pending(): Result']);
+assert.equal(variants.slice(resultType.cases[1].at).startsWith('Err('),true);
+assert.deepEqual(editor.definitionPosition(variants,'Result'),{line:0,character:8});
+assert.deepEqual(editor.variantDeclarations('// variant A { X }\nprint "variant B { Y }"'),[]);
+const choices = editor.variantDeclarations('variant Choice {Some(x: User?, number), None}');
+const loadChoices = name=>name==='remote'?{variants:choices}:undefined;
+const some = editor.variantMembers('',['remote','Choice'],loadChoices).variant.cases[0];
+assert.deepEqual(some.params,['x: User?','value2: number']);
+assert.equal(snippet(some.name,some.params),'Some(${1:x}, ${2:value2})$0');
+assert.equal(editor.variantMembers(variants,['Result']).variant.cases.length,3);
+assert.deepEqual(atEnd('remote.Choice.Some(x, '),{module:'remote.Choice',name:'Some',index:1});
+assert.deepEqual(atEnd('Result.Ok('),{module:'Result',name:'Ok',index:0});
+const typeStart='variant V{Item(data: ';
+assert.equal(editor.typePosition(typeStart,typeStart.length),true);
+for(const prefix of ['variant','match','matchexpr']) assert.ok(Object.values(snippets).some(s=>s.prefix===prefix));
 const records = read('examples/records.mtq');
 const [user,team] = editor.recordDeclarations(records);
 assert.deepEqual(user.fields.map(f=>[f.name,f.type]),[['name','string'],['age','number'],['email','string?']]);
@@ -103,6 +122,10 @@ assert.ok(Object.values(snippets).find(s=>s.prefix==='fnclosure').body.join('\n'
 assert.equal(Object.values(snippets).filter(s => s.prefix === 'fndef').length, 1);
 assert.ok(Object.values(snippets).find(s => s.prefix === 'fnanon').body[0].startsWith('fn('));
 const grammar = JSON.parse(read('editor/mitq/mitq.tmLanguage.json'));
+const variantHead = grammar.patterns.find(p=>p.captures?.[1]?.name==='storage.type.variant.mitq');
+assert.equal(new RegExp(variantHead.match,'u').exec('variant Result {')[2],'Result');
+assert.equal(new RegExp(variantHead.match,'u').test('variant = 2'),false);
+for(const p of grammar.patterns) if(p.match) new RegExp(p.match,'u');
 const recordHead = grammar.patterns.find(p=>p.captures?.[1]?.name==='storage.type.record.mitq');
 assert.equal(new RegExp(recordHead.match,'u').exec('record User {')[2],'User');
 assert.equal(new RegExp(recordHead.match,'u').test('record = 123'),false);
