@@ -345,14 +345,58 @@ function checkOnSave(mode, firstLine) {
 }
 
 function compilerDiagnostic(text) {
-  const match = /^Строка (\d+)\. (.+)$/mu.exec(text.trim());
+  const lines = text.trim().split(/\r?\n/u);
+  const match = /^Строка (\d+)\. (.+)$/u.exec(lines[0]);
   if (!match) return null;
+  // Keep compatibility with line-only output from earlier compilers.
   const location = /^\[strict\] ([a-z_][a-z_0-9]*)\.mtq: (.+)$/u.exec(match[2]);
-  return {
+  const info = {
     line: Math.max(0, Number(match[1]) - 1),
     message: location ? location[2] : match[2].replace(/^\[strict\] /u, ''),
     module: location?.[1]
   };
+  const span = /^  --> (MTQ\d{4}) (.+):(\d+):(\d+):(\d+)$/u.exec(lines[1]);
+  if (!span) return info;
+  const [,code,file,line,column,width] = span;
+  const frames = [];
+  for (const row of lines.slice(2)) {
+    const frame = /^  at ([^ (]+) \((.+):(\d+):(\d+)\)$/u.exec(row);
+    if (frame) frames.push({name:frame[1], file:frame[2], line:+frame[3]-1, column:+frame[4]-1});
+  }
+  return {...info,code,file,line:+line-1,column:+column-1,width:+width,frames};
+}
+
+// MITQ counts scalar values. VS Code's Position.character counts UTF-16
+// code units, so a non-BMP character before the token adds one extra unit.
+function sourceRange(text, column, width = 1) {
+  const chars = Array.from(text);
+  const first = Math.max(0, Math.min(column, chars.length));
+  const start = chars.slice(0, first).join('').length;
+  return [start, start + chars.slice(first, first + width).join('').length];
+}
+
+function diagnosticLocation(vscode, doc, info) {
+  let file = info.module;
+  if (info.file && info.file !== path.basename(doc.uri.fsPath)) {
+    file = /^([a-z_][a-z_0-9]*)\.mtq$/u.exec(info.file)?.[1];
+  }
+  const mod = file && moduleFile(file, path.dirname(doc.uri.fsPath));
+  const uri = mod ? vscode.Uri.file(mod) : doc.uri;
+  let line = info.line;
+  let text;
+  if (mod) {
+    try {
+      const lines = fs.readFileSync(mod,'utf8').replace(/^\uFEFF/u,'').split(/\r?\n/u);
+      line = Math.min(line,lines.length-1);
+      text = lines[line];
+    } catch { return null; }
+  } else {
+    line = Math.min(line,doc.lineCount-1);
+    if (info.column == null) return {uri,range:doc.lineAt(line).range};
+    text = doc.lineAt(line).text;
+  }
+  const [start,end] = info.column == null ? [0,text.length] : sourceRange(text,info.column,info.width);
+  return {uri,range:new vscode.Range(line,start,line,end)};
 }
 
 function registerChecks(vscode, context, run = require('node:child_process').execFile) {
@@ -393,12 +437,20 @@ function registerChecks(vscode, context, run = require('node:child_process').exe
             'compiler not found. Set mitq.executablePath.' : stderr.trim() || err.message));
           return;
         }
-        const mod = info.module && moduleFile(info.module, path.dirname(doc.uri.fsPath));
-        const uri = mod ? vscode.Uri.file(mod) : doc.uri;
-        const line = mod ? info.line : Math.min(info.line, doc.lineCount - 1);
-        const range = mod ? new vscode.Range(line, 0, line, 10000) : doc.lineAt(line).range;
+        const location = diagnosticLocation(vscode,doc,info);
+        if (!location) return;
+        const {uri,range} = location;
         const diagnostic = new vscode.Diagnostic(range, info.message, vscode.DiagnosticSeverity.Error);
         diagnostic.source = 'MITQ';
+        if (info.code) diagnostic.code = info.code;
+        if (info.frames?.length) {
+          diagnostic.relatedInformation = info.frames.flatMap(frame => {
+            const caller = diagnosticLocation(vscode,doc,frame);
+            if (!caller) return [];
+            return [new vscode.DiagnosticRelatedInformation(
+              new vscode.Location(caller.uri, caller.range), frame.name)];
+          });
+        }
         problems.set(uri, [diagnostic]);
         published.set(doc, uri);
         if (manual) window.showErrorMessage('MITQ: ' + (stderr || stdout).trim());
@@ -407,7 +459,12 @@ function registerChecks(vscode, context, run = require('node:child_process').exe
   context.subscriptions.push(problems,
     vscode.commands.registerCommand('mitq.check', () => check(window.activeTextEditor?.document, true)),
     workspace.onDidSaveTextDocument(doc => check(doc, false)),
-    workspace.onDidChangeTextDocument(event => clear(event.document)),
+    workspace.onDidChangeTextDocument(event => {
+      clear(event.document);
+      for (const [entry,uri] of published) {
+        if (uri.fsPath === event.document.uri.fsPath) clear(entry);
+      }
+    }),
     workspace.onDidCloseTextDocument(clear),
     { dispose() { for (const doc of pending.keys()) clear(doc); } });
 }
@@ -570,6 +627,8 @@ module.exports = {
   registerChecks,
   checkOnSave,
   compilerDiagnostic,
+  sourceRange,
+  diagnosticLocation,
   deactivate,
   codeOnly,
   importedModules,

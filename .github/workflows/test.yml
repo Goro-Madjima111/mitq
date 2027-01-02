@@ -63,6 +63,7 @@ jobs:
           if (!$IsWindows) { chmod +x $exe }
           if ($IsMacOS) { codesign --verify --verbose $exe }
       - run: node tests/strict.mjs ${{ env.MITQ_EXE }}
+      - run: node tests/diagnostics.mjs ${{ env.MITQ_EXE }}
       - run: node tests/freestanding.mjs
       - run: node tests/native-http.mjs ${{ env.MITQ_EXE }}
       - run: node tests/native-db.mjs ${{ env.MITQ_EXE }}

@@ -1,0 +1,9 @@
+// Աղյուսակ 🙂
+fn share(total, count) {
+    մաս = "Բարև 🙂" + str(total / count)
+    return մաս
+}
+
+fn label() {
+    return "Բարև 🙂"
+}

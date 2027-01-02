@@ -255,6 +255,10 @@ fn strictStore(env,facts,id,args,at) {
         obj=refined(env[key],facts)
         i=0
         repeat last {
+            if get(mapping,0)!=0 {
+                entry=get(locations,at-1)
+                at=byte(entry,20)+256*(byte(entry,21)+256*(byte(entry,22)+256*byte(entry,23)))
+            }
             obj=strictField(obj,args[i],facts,at,i==last-1)
             i+=1
         }

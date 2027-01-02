@@ -13,7 +13,66 @@ fn chr(n) { return __io("chr",n) }
 fn word(n) { return __io("u32",n) }
 fn div(a,b) { return __io("floor",a/b) }
 fn mod(a,b) { return a-div(a,b)*b }
-fn error(line,message) { __io("error",line,message) }
+// User instructions carry a one-based token id. Kernel/bootstrap input
+// keeps plain line numbers. The portable map starts with a count, followed
+// by 24-byte entries and a pool of length-prefixed UTF-8 names and lines.
+// Columns are decoded only on error, so the scanner stays linear.
+locations=vec()
+sourcePool=vec()
+mapping=vec()
+// Phase, pool size, file offset, cached line number/start/offset, lexer start.
+repeat 7 { put(mapping,0) }
+fn poolString(s) {
+    off=get(mapping,1)
+    put(sourcePool,word(size(s))+s)
+    set(mapping,1,off+4+size(s))
+    return off
+}
+fn locationTable() {
+    return word(size(locations))+joinParts(locations)+joinParts(sourcePool)
+}
+fn sourceToken(s,line,start,end) {
+    if line!=get(mapping,3) {
+        first=start
+        while first>0 and byte(s,first-1)!=10 { first-=1 }
+        if first==0 and size(s)>=3 and cut(s,0,3)=="\xef\xbb\xbf" { first=3 }
+        if start==end { first=start }
+        last=__io("locate",s,"\n",start)
+        if last<0 { last=size(s) }
+        if last>first and byte(s,last-1)==13 { last-=1 }
+        set(mapping,3,line)
+        set(mapping,4,first)
+        set(mapping,5,poolString(cut(s,first,last)))
+    }
+    return 1+put(locations,word(line)+word(get(mapping,2))+word(get(mapping,5))+word(start-get(mapping,4))+word(end-start)+word(0))
+}
+// A trailing line comment is not part of the token excerpt. Keep pool
+// offsets stable by padding the discarded bytes after the shorter string.
+fn endExcerpt(line,pos) {
+    if get(mapping,3)!=line { return }
+    slot=size(sourcePool)-1
+    data=get(sourcePool,slot)
+    n=pos-get(mapping,4)
+    set(sourcePool,slot,word(n)+cut(data,4,n+4)+__io("zeros",size(data)-4-n))
+}
+fn sourceTokens(s,name) {
+    if get(mapping,0)==0 { return scan(s) }
+    set(mapping,0,1)
+    set(mapping,2,poolString(name))
+    set(mapping,3,0)
+    tokens=scan(s)
+    set(mapping,0,2)
+    return tokens
+}
+fn error(line,message) {
+    phase=get(mapping,0)
+    if phase==1 {
+        lex=get(mapping,6)
+        line=sourceToken(lex[0],lex[1],lex[2],lex[2]+1)
+    }
+    if phase>0 and phase<5 { __io("diagnostics",locationTable(),phase) }
+    __io("error",line,message)
+}
 
 // Scanner
 fn digit(c) {
@@ -119,7 +178,9 @@ fn decimal(s,i,line) {
                         if (hex and not exponent) or (not dot and not exponent and high and byte(s,start)==48) {
                             error(line,"Некорректное число")
                         }
-                        return [__io("parse",digits,line),i]
+                        number=__io("parse",digits,line)
+                        if number==false { error(line,"Некорректное число") }
+                        return [number,i]
                     }
                 }
             }
@@ -147,19 +208,27 @@ fn endName(s,i) {
     }
 }
 fn scan(s) {
+    tracking=get(mapping,0)!=0
     tokens=vec()
     line=1
     i=0
     if size(s)>=3 and cut(s,0,3)=="\xef\xbb\xbf" { i=3 }
     repeat size(s)+1 {
         c=byte(s,i)
-        if c<0 { put(tokens,["",0,0,line]); return tokens }
+        if c<0 {
+            at=line
+            if tracking { at=sourceToken(s,line,i,i) }
+            put(tokens,["",0,0,at])
+            return tokens
+        }
         next=byte(s,i+1)
         if c==32 or (c>=9 and c<=13) {
             if c==10 { line=line+1 }
             i=i+1
         } else {
             if c==47 and (next==47 or next==42) {
+                if tracking { set(mapping,6,[s,line,i]) }
+                if tracking and next==47 { endExcerpt(line,i) }
                 pair=skipComment(s,i+2,line,next==42)
                 i=pair[0]
                 line=pair[1]
@@ -168,6 +237,7 @@ fn scan(s) {
                 kind=0
                 value=0
                 if c==34 or digit(c)<10 or (c==46 and digit(next)<10) {
+                    if tracking { set(mapping,6,[s,line,i]) }
                     if c==34 { pair=quoted(s,i+1,line); kind=3 }
                     else { pair=decimal(s,i,line); kind=1 }
                     value=pair[0]
@@ -192,7 +262,9 @@ fn scan(s) {
                         }
                     }
                 }
-                put(tokens,[text,kind,value,line])
+                at=line
+                if tracking { at=sourceToken(s,line,start,i) }
+                put(tokens,[text,kind,value,at])
             }
         }
     }
@@ -316,7 +388,7 @@ fn reference() {
     return id
 }
 
-// Intermediate records contain operation, operand, symbol and line.
+// Intermediate records contain operation, operand, symbol and source location.
 // Numeric operations use the runtime ABI in src/abi.h.
 fn emit(op,arg,id,at) { return put(ir,[op,arg,id,at]) }
 fn patch(i) {
@@ -379,21 +451,29 @@ fn dictionaryItems(depth) {
     }
 }
 // Dot access uses the same key path as indexing, including nested writes.
-fn readKey(depth,at) {
-    if take(".") { literal(3,identifier(),at); return true }
+fn readKey(depth) {
+    if take(".") {
+        at=lineNo()
+        literal(3,identifier(),at)
+        return at
+    }
     if not take("[") { return false }
+    at=lineNo()
     expression(1,depth+1)
     need("]")
-    return true
+    return at
 }
 fn postfix(depth) {
     repeat size(get(state,0)) {
         at=lineNo()
         if take("(") {
+            prev=get(get(state,0),get(state,1)-2)
+            if prev[1]==4 { at=prev[3] }
             n=arguments(")",depth)
             emit(6,n,0,at)
         } else {
-            if not readKey(depth,at) { return }
+            at=readKey(depth)
+            if at==false { return }
             emit(5,0,0,at)
         }
     }
@@ -775,10 +855,12 @@ fn resolveCaptures(start,outer) {
     return free
 }
 fn module(at) {
+    at=lineNo()
     name=peek()
     if token()[1]!=4 or size(name)>64 { error(at,"Ожидалось имя пакета") }
     advance()
     if __io("find",imports,name)>=0 { return }
+    if get(mapping,0)!=0 { __io("diagnostics",locationTable(),3) }
     s=__io("module",name,at)
     put(imports,name)
     if name=="db" and s=="db 1.0.0\n" {
@@ -804,19 +886,33 @@ fn module(at) {
     }
     saved=get(state,0)
     pos=get(state,1)
-    set(state,0,scan(s))
+    set(state,0,sourceTokens(s,name+".mtq"))
     set(state,1,0)
     set(state,2,name)
-    if peek()=="" { error(1,"Пустая библиотека") }
+    if peek()=="" { error(lineNo(),"Пустая библиотека") }
     program(0)
     set(state,0,saved)
     set(state,1,pos)
     set(state,2,"")
 }
-fn indices(base,at) {
+// A nested assignment is a single store. Link its target locations so
+// each descent into a record or collection can report the failing key.
+fn linkTarget(chain) {
+    if get(mapping,0)==0 { return }
+    previous=get(ir,chain[0])[3]
+    k=1
+    while k<len(chain) {
+        next=get(ir,chain[k])[3]
+        set(locations,previous-1,cut(get(locations,previous-1),0,20)+word(next))
+        previous=next
+        k+=1
+    }
+}
+fn indices(base) {
     chain=[base]
     repeat size(get(state,0)) {
-        if not readKey(0,at) { return chain }
+        at=readKey(0)
+        if at==false { return chain }
         chain=append(chain,emit(5,0,0,at))
     }
 }
@@ -826,19 +922,20 @@ fn statement(at) {
     id=reference()
     if member and peek()!="(" { error(at,"Функции пакета доступны только для вызова") }
     base=loadName(id,at)
-    chain=indices(base,at)
+    chain=indices(base)
     if peek()=="(" {
         postfix(0)
         emit(8,0,0,at)
     } else {
         op=peek()
         opLine=lineNo()
+        if len(chain)>1 { linkTarget(chain) }
         if op=="+=" or op=="-=" or op=="*=" or op=="/=" {
             advance()
             // Keep each index below the value it selected. The final store
             // consumes those same keys, so no index expression runs twice.
             k=1
-            repeat len(chain)-1 { set(ir,chain[k],[30,0,0,at]); k=k+1 }
+            repeat len(chain)-1 { set(ir,chain[k],[30,0,0,get(ir,chain[k])[3]]); k=k+1 }
         } else {
             need("=")
             k=0
@@ -1389,6 +1486,10 @@ fn strictStore(env,facts,id,args,at) {
         obj=refined(env[key],facts)
         i=0
         repeat last {
+            if get(mapping,0)!=0 {
+                entry=get(locations,at-1)
+                at=byte(entry,20)+256*(byte(entry,21)+256*(byte(entry,22)+256*byte(entry,23)))
+            }
             obj=strictField(obj,args[i],facts,at,i==last-1)
             i+=1
         }
@@ -1641,7 +1742,9 @@ fn interpretFunction(callee,args,depth,at) {
     if len(get(captures,id))>0 or len(get(boxedLocals,id))>0 {
         __io("enclose",locals,callee,get(captures,id),get(boxedLocals,id))
     }
+    if get(mapping,0)==5 { __io("traceEnter",get(symbols,id),at) }
     result=executeBody(get(entries,id),locals,depth,len(args))
+    if get(mapping,0)==5 { __io("traceLeave") }
     __io("release",locals)
     return result
 }
@@ -1945,6 +2048,7 @@ put(kernel,"    roots(base()+4096,30000)\n")
 put(kernel,"    roots(base()+300000,load(base()+128))\n")
 put(kernel,"    roots(base()+524288,32768)\n")
 put(kernel,"    roots(base()+810000,256)\n")
+put(kernel,"    roots(base()+840000,3*load(base()+880))\n")
 put(kernel,"    repeat 2147483647 {\n")
 put(kernel,"        v=load(base()+152)\n")
 put(kernel,"        if v==0 { sweep(); return 0 }\n")
@@ -2324,29 +2428,177 @@ put(kernel,"        n=n-count\n")
 put(kernel,"    }\n")
 put(kernel,"    return 0\n")
 put(kernel,"}\n")
+put(kernel,"// +856 token id, +864 map string, +872 phase (0 native, 1..5 compiler/VM),\n")
+put(kernel,"// +880 MITQ call depth. Only user calls enter this stack, never compiler helpers.\n")
+put(kernel,"fn tracePush(owner,offset,site) {\n")
+put(kernel,"    depth=load(base()+880)\n")
+put(kernel,"    if depth>=512 { return 0 }\n")
+put(kernel,"    slot=base()+840000+depth*24\n")
+put(kernel,"    store(slot,owner)\n")
+put(kernel,"    store(slot+8,offset)\n")
+put(kernel,"    store(slot+16,site)\n")
+put(kernel,"    store(base()+880,depth+1)\n")
+put(kernel,"}\n")
+put(kernel,"fn tracePop() {\n")
+put(kernel,"    depth=load(base()+880)\n")
+put(kernel,"    if depth>0 {\n")
+put(kernel,"        store(base()+880,depth-1)\n")
+put(kernel,"        store(base()+856,load(base()+840000+(depth-1)*24+16))\n")
+put(kernel,"    }\n")
+put(kernel,"}\n")
+put(kernel,"fn diagWord(p) {\n")
+put(kernel,"    return load8(p)+256*(load8(p+1)+256*(load8(p+2)+256*load8(p+3)))\n")
+put(kernel,"}\n")
+put(kernel,"fn diagEntry(id) {\n")
+put(kernel,"    map=load(base()+864)\n")
+put(kernel,"    if map==0 or id<=0 or id>diagWord(map+16) { return 0 }\n")
+put(kernel,"    return map+20+(id-1)*24\n")
+put(kernel,"}\n")
+put(kernel,"fn diagPool() {\n")
+put(kernel,"    map=load(base()+864)\n")
+put(kernel,"    return map+20+24*diagWord(map+16)\n")
+put(kernel,"}\n")
+put(kernel,"fn diagCode() {\n")
+put(kernel,"    phase=load(base()+872)\n")
+put(kernel,"    if phase==1 { return \"MTQ1001\" }\n")
+put(kernel,"    if phase==2 { return \"MTQ1002\" }\n")
+put(kernel,"    if phase==3 { return \"MTQ1003\" }\n")
+put(kernel,"    if phase==4 { return \"MTQ2001\" }\n")
+put(kernel,"    if load(base()+888)==2 { return \"MTQ3002\" }\n")
+put(kernel,"    if load(base()+888)==3 { return \"MTQ3003\" }\n")
+put(kernel,"    if load(base()+888)==4 { return \"MTQ3004\" }\n")
+put(kernel,"    return \"MTQ3001\"\n")
+put(kernel,"}\n")
+put(kernel,"// Render source as data. Never send control bytes from the script or\n")
+put(kernel,"// filename to the terminal. Public coordinates count Unicode scalars.\n")
+put(kernel,"fn diagText(p,n) {\n")
+put(kernel,"    start=p\n")
+put(kernel,"    repeat n {\n")
+put(kernel,"        c=load8(p)\n")
+put(kernel,"        if c<32 or c==127 {\n")
+put(kernel,"            if p>start { formatBytes(0,start,p-start) }\n")
+put(kernel,"            say(\" \")\n")
+put(kernel,"            start=p+1\n")
+put(kernel,"        }\n")
+put(kernel,"        p=p+1\n")
+put(kernel,"    }\n")
+put(kernel,"    if p>start { formatBytes(0,start,p-start) }\n")
+put(kernel,"}\n")
+put(kernel,"fn diagColumns(p,n) {\n")
+put(kernel,"    count=0\n")
+put(kernel,"    repeat n {\n")
+put(kernel,"        if band(load8(p),192)!=128 { count=count+1 }\n")
+put(kernel,"        p=p+1\n")
+put(kernel,"    }\n")
+put(kernel,"    return count\n")
+put(kernel,"}\n")
+put(kernel,"fn diagWidth(p,n) {\n")
+put(kernel,"    width=0\n")
+put(kernel,"    repeat n {\n")
+put(kernel,"        c=load8(p)\n")
+put(kernel,"        if band(c,192)!=128 { width=width+1 }\n")
+put(kernel,"        // Common wide emoji and full-width CJK glyphs take two cells.\n")
+put(kernel,"        if (c==240 and load8(p+1)==159) or (c>=228 and c<=233) { width=width+1 }\n")
+put(kernel,"        p=p+1\n")
+put(kernel,"    }\n")
+put(kernel,"    return width\n")
+put(kernel,"}\n")
+put(kernel,"fn diagPosition(entry,excerpt) {\n")
+put(kernel,"    pool=diagPool()\n")
+put(kernel,"    file=pool+diagWord(entry+4)\n")
+put(kernel,"    line=pool+diagWord(entry+8)\n")
+put(kernel,"    n=diagWord(line)\n")
+put(kernel,"    p=line+4\n")
+put(kernel,"    start=diagWord(entry+12)\n")
+put(kernel,"    lenToken=diagWord(entry+16)\n")
+put(kernel,"    if start>n { start=n }\n")
+put(kernel,"    if start+lenToken>n { lenToken=n-start }\n")
+put(kernel,"    diagText(file+4,diagWord(file))\n")
+put(kernel,"    say(\":\")\n")
+put(kernel,"    digits(diagWord(entry))\n")
+put(kernel,"    say(\":\")\n")
+put(kernel,"    digits(1+diagColumns(p,start))\n")
+put(kernel,"    if not excerpt { return 0 }\n")
+put(kernel,"    say(\":\")\n")
+put(kernel,"    span=diagColumns(p+start,lenToken)\n")
+put(kernel,"    if span==0 { span=1 }\n")
+put(kernel,"    digits(span)\n")
+put(kernel,"    say(\"\\n  | \")\n")
+put(kernel,"    left=0\n")
+put(kernel,"    right=n\n")
+put(kernel,"    if start>120 {\n")
+put(kernel,"        left=start-120\n")
+put(kernel,"        while left<start and band(load8(p+left),192)==128 { left=left+1 }\n")
+put(kernel,"        say(\"...\")\n")
+put(kernel,"    }\n")
+put(kernel,"    if n>start+200 {\n")
+put(kernel,"        right=start+200\n")
+put(kernel,"        while right<n and band(load8(p+right),192)==128 { right=right+1 }\n")
+put(kernel,"    }\n")
+put(kernel,"    diagText(p+left,right-left)\n")
+put(kernel,"    if right<n { say(\"...\") }\n")
+put(kernel,"    say(\"\\n  | \")\n")
+put(kernel,"    if left { say(\"   \") }\n")
+put(kernel,"    repeat diagWidth(p+left,start-left) { say(\" \") }\n")
+put(kernel,"    if start+lenToken>right { lenToken=right-start }\n")
+put(kernel,"    width=diagWidth(p+start,lenToken)\n")
+put(kernel,"    if width==0 { width=1 }\n")
+put(kernel,"    repeat width { say(\"^\") }\n")
+put(kernel,"    say(\"\\n\")\n")
+put(kernel,"}\n")
+put(kernel,"fn reportFailure(msg) {\n")
+put(kernel,"    site=load(base()+856)\n")
+put(kernel,"    entry=diagEntry(site)\n")
+put(kernel,"    store(base()+856,0)\n")
+put(kernel,"    store(base()+16,load(base()+32))\n")
+if withWeb or withHttp or withDb {
+put(kernel,"    store(base()+296,0) // common-only\n")
+}
+put(kernel,"    if site>0 {\n")
+put(kernel,"        say(\"Строка \")\n")
+put(kernel,"        if entry { digits(diagWord(entry)) } else { digits(site) }\n")
+put(kernel,"        say(\". \")\n")
+put(kernel,"    }\n")
+put(kernel,"    say(msg)\n")
+put(kernel,"    say(\"\\n\")\n")
+put(kernel,"    if entry==0 { return 0 }\n")
+put(kernel,"    say(\"  --> \")\n")
+put(kernel,"    say(diagCode())\n")
+put(kernel,"    say(\" \")\n")
+put(kernel,"    diagPosition(entry,1)\n")
+put(kernel,"    depth=load(base()+880)\n")
+put(kernel,"    shown=0\n")
+put(kernel,"    repeat depth {\n")
+put(kernel,"        if shown==31 and depth>1 { say(\"  ...\\n\"); depth=1 }\n")
+put(kernel,"        if depth==0 { return 0 }\n")
+put(kernel,"        shown=shown+1\n")
+put(kernel,"        depth=depth-1\n")
+put(kernel,"        slot=base()+840000+depth*24\n")
+put(kernel,"        name=load(slot)+load(slot+8)\n")
+put(kernel,"        caller=diagEntry(load(slot+16))\n")
+put(kernel,"        say(\"  at \")\n")
+put(kernel,"        diagText(name+8,load(name))\n")
+put(kernel,"        if caller { say(\" (\"); diagPosition(caller,0); say(\")\") }\n")
+put(kernel,"        say(\"\\n\")\n")
+put(kernel,"    }\n")
+put(kernel,"}\n")
 put(kernel,"fn fail(msg) {\n")
 if withWeb {
 put(kernel,"    if load(base()+248) { abortCall() } // web-only\n")
 }
-put(kernel,"    // +856 holds the source line of the active user instruction.\n")
-put(kernel,"    line=load(base()+856)\n")
-put(kernel,"    if line>0 {\n")
-put(kernel,"        store(base()+856,0)\n")
-put(kernel,"        store(base()+16,load(base()+32))\n")
-put(kernel,"        say(\"Строка \")\n")
-put(kernel,"        digits(line)\n")
-put(kernel,"        say(\". \")\n")
-put(kernel,"    }\n")
-put(kernel,"    writeAll(load(base()+32),msg+16,load(msg+8))\n")
-put(kernel,"    writeAll(load(base()+32),\"\\n\"+16,1)\n")
+put(kernel,"    reportFailure(msg)\n")
 put(kernel,"    quit(1)\n")
 put(kernel,"}\n")
+put(kernel,"fn failCode(code,msg) {\n")
+put(kernel,"    store(base()+888,code)\n")
+put(kernel,"    fail(msg)\n")
+put(kernel,"}\n")
 put(kernel,"fn checkMember(v) {\n")
-put(kernel,"    if v==0 { fail(\"Неизвестная переменная. Для доступа к модулю добавьте import\") }\n")
+put(kernel,"    if v==0 { failCode(4,\"Неизвестная переменная. Для доступа к модулю добавьте import\") }\n")
 put(kernel,"    return v\n")
 put(kernel,"}\n")
 put(kernel,"fn check(v) {\n")
-put(kernel,"    if v==0 { fail(\"Неизвестная переменная\") }\n")
+put(kernel,"    if v==0 { failCode(4,\"Неизвестная переменная\") }\n")
 put(kernel,"    return v\n")
 put(kernel,"}\n")
 put(kernel,"fn expect(v,kind) {\n")
@@ -2383,7 +2635,7 @@ put(kernel,"    if load(addr)==0 { store(addr,box(2,x)) }\n")
 put(kernel,"    return load(addr)\n")
 put(kernel,"}\n")
 put(kernel,"fn callable(v) {\n")
-put(kernel,"    if v==0 { fail(\"Неизвестная функция\") }\n")
+put(kernel,"    if v==0 { failCode(4,\"Неизвестная функция\") }\n")
 put(kernel,"    return v\n")
 put(kernel,"}\n")
 put(kernel,"fn branch(v) {\n")
@@ -2531,7 +2783,7 @@ put(kernel,"    if op==18 { return number(fpMul(x,y)) }\n")
 put(kernel,"    if op==19 or op==29 {\n")
 put(kernel,"        if y==0 or y==unit()*1024*2 {\n")
 put(kernel,"            store(base()+856,line)\n")
-put(kernel,"            fail(\"Деление на ноль\")\n")
+put(kernel,"            failCode(2,\"Деление на ноль\")\n")
 put(kernel,"        }\n")
 put(kernel,"        if op==29 { return number(remainder(x,y)) }\n")
 put(kernel,"        return number(fpDiv(x,y))\n")
@@ -2732,10 +2984,16 @@ put(kernel,"    return load(v+index(v,k))\n")
 put(kernel,"}\n")
 put(kernel,"fn change(v,args,n) {\n")
 put(kernel,"    if n==0 { return load(args) }\n")
+put(kernel,"    check(v)\n")
+put(kernel,"    site=diagEntry(load(base()+856))\n")
+put(kernel,"    if site and diagWord(site+20) { store(base()+856,diagWord(site+20)) }\n")
+put(kernel,"    return changeKey(v,args,n)\n")
+put(kernel,"}\n")
+put(kernel,"fn changeKey(v,args,n) {\n")
 put(kernel,"    k=load(args+8*n)\n")
 put(kernel,"    if load(check(v))==10 {\n")
 put(kernel,"        offset=recordOffset(v,k)\n")
-put(kernel,"        fields=change(load(v+24),args,n)\n")
+put(kernel,"        fields=changeKey(load(v+24),args,n)\n")
 put(kernel,"        // Each pair in the field dictionary has a matching descriptor pair.\n")
 put(kernel,"        checkPair=load(v+32)+16+(offset-24)\n")
 put(kernel,"        guardType(load(fields+offset+8),load(checkPair+8),value(load(checkPair)))\n")
@@ -3014,14 +3272,14 @@ put(kernel,"        if tag%2==1 {\n")
 put(kernel,"            if kind==5 { return v }\n")
 put(kernel,"            tag=tag-1\n")
 put(kernel,"        }\n")
-put(kernel,"        if (kind!=10 and kind!=11) or load(v+8)!=tag { fail(binary(prefix,typeName(v),16,0)) }\n")
+put(kernel,"        if (kind!=10 and kind!=11) or load(v+8)!=tag { failCode(3,binary(prefix,typeName(v),16,0)) }\n")
 put(kernel,"        return v\n")
 put(kernel,"    }\n")
 put(kernel,"    if tag>=16 {\n")
 put(kernel,"        if kind==5 { return v }\n")
 put(kernel,"        tag=tag-16\n")
 put(kernel,"    }\n")
-put(kernel,"    if kind!=tag { fail(binary(prefix,typeName(v),16,0)) }\n")
+put(kernel,"    if kind!=tag { failCode(3,binary(prefix,typeName(v),16,0)) }\n")
 put(kernel,"    return v\n")
 put(kernel,"}\n")
 put(kernel,"fn toString(v) {\n")
@@ -3053,6 +3311,13 @@ put(kernel,"    return 0\n")
 put(kernel,"}\n")
 put(kernel,"fn whitespace(c) { return c==32 or (c>=9 and c<=13) }\n")
 put(kernel,"fn parse(s) {\n")
+put(kernel,"    result=tryNumber(s)\n")
+put(kernel,"    if result==0 { fail(\"Некорректное число\") }\n")
+put(kernel,"    return result\n")
+put(kernel,"}\n")
+put(kernel,"// The scanner can attach a span to a malformed literal. A null pointer\n")
+put(kernel,"// signals invalid input and is distinct from the boxed number zero.\n")
+put(kernel,"fn tryNumber(s) {\n")
 put(kernel,"    length=expect(s,3)\n")
 put(kernel,"    p=s+16\n")
 put(kernel,"    end=p+length\n")
@@ -3089,43 +3354,43 @@ put(kernel,"            p=p+1\n")
 put(kernel,"        } else {\n")
 put(kernel,"            if p<end and c==46 and not dot { dot=1; p=p+1 }\n")
 put(kernel,"            else {\n")
-put(kernel,"                if not seen { fail(\"Некорректное число\") }\n")
+put(kernel,"                if not seen { return 0 }\n")
 put(kernel,"                if radix==16 { scale=scale*4 }\n")
 put(kernel,"                if p<end and ((radix==16 and (c==112 or c==80)) or (radix==10 and (c==101 or c==69))) {\n")
 put(kernel,"                    p=p+1\n")
 put(kernel,"                    minus=load8(p)==45\n")
 put(kernel,"                    if minus or load8(p)==43 { p=p+1 }\n")
 put(kernel,"                    e=0\n")
-put(kernel,"                    if p>=end { fail(\"Некорректное число\") }\n")
+put(kernel,"                    if p>=end { return 0 }\n")
 put(kernel,"                    repeat end-p {\n")
 put(kernel,"                        digit=load8(p)-48\n")
-put(kernel,"                        if digit<0 or digit>=10 { fail(\"Некорректное число\") }\n")
+put(kernel,"                        if digit<0 or digit>=10 { return 0 }\n")
 put(kernel,"                        if e<100000000 { e=e*10+digit }\n")
 put(kernel,"                        p=p+1\n")
 put(kernel,"                    }\n")
 put(kernel,"                    if minus { scale=scale-e } else { scale=scale+e }\n")
 put(kernel,"                }\n")
-put(kernel,"                if p!=end { fail(\"Некорректное число\") }\n")
+put(kernel,"                if p!=end { return 0 }\n")
 put(kernel,"                if count==0 { x=0 } else {\n")
 put(kernel,"                    if radix==16 {\n")
 put(kernel,"                        if count>15 { scale=scale+4*(count-15) }\n")
 put(kernel,"                        x=asFloat(leading)\n")
-put(kernel,"                        if scale>1024 { fail(\"Некорректное число\") }\n")
+put(kernel,"                        if scale>1024 { return 0 }\n")
 put(kernel,"                        if scale< -1200 { x=0; scale=0 }\n")
 put(kernel,"                        if scale>0 { repeat scale { x=fpMul(x,asFloat(2)) } }\n")
 put(kernel,"                        else { repeat -scale { x=fpDiv(x,asFloat(2)) } }\n")
 put(kernel,"                    } else { x=fromDecimal(buffer,leading,count,scale,sticky) }\n")
 put(kernel,"                }\n")
-put(kernel,"                if x>=2047*unit() { fail(\"Некорректное число\") }\n")
+put(kernel,"                if x>=2047*unit() { return 0 }\n")
 put(kernel,"                if neg { x=fpMul(x,asFloat(-1)) }\n")
 put(kernel,"                return number(x)\n")
 put(kernel,"            }\n")
 put(kernel,"        }\n")
 put(kernel,"    }\n")
-put(kernel,"    fail(\"Некорректное число\")\n")
+put(kernel,"    return 0\n")
 put(kernel,"}\n")
 put(kernel,"fn fromDecimal(buffer,leading,count,scale,sticky) {\n")
-put(kernel,"    if count+scale>309 { fail(\"Некорректное число\") }\n")
+put(kernel,"    if count+scale>309 { return 2047*unit() }\n")
 put(kernel,"    if count+scale< -323 { return 0 }\n")
 put(kernel,"    power=scale\n")
 put(kernel,"    if count>15 { power=power+count-15 }\n")
@@ -5080,7 +5345,12 @@ put(kernel,"            store(base()+240,1)\n")
 put(kernel,"            store(base()+424,67108864)\n")
 put(kernel,"            store(base()+432,2000000)\n")
 put(kernel,"            depth=load(base()+96)\n")
+put(kernel,"            traceDepth=load(base()+880)\n")
+put(kernel,"            savedSite=load(base()+856)\n")
 put(kernel,"            result=tryDispatch()\n")
+put(kernel,"            store(base()+880,traceDepth)\n")
+put(kernel,"            store(base()+856,savedSite)\n")
+put(kernel,"            store(base()+888,0)\n")
 put(kernel,"            store(base()+96,depth)\n")
 put(kernel,"            store(base()+240,0)\n")
 put(kernel,"            store(base()+272,0)\n")
@@ -6586,10 +6856,24 @@ put(kernel,"    if same(name,\"numeric\") { expect(a,1); return a }\n")
 put(kernel,"    if same(name,\"append\") { return extend(a,b) }\n")
 put(kernel,"    fail(\"Unsupported compiler operation\")\n")
 put(kernel,"}\n")
+put(kernel,"fn sourceName() {\n")
+put(kernel,"    if load(base()+176) { return binary(load(base()+176),\".mtq\",16,0) }\n")
+put(kernel,"    path=load(base()+104)\n")
+put(kernel,"    if path==0 or pathMatches(path,\"-\") { return \"<stdin>\" }\n")
+put(kernel,"    p=path+load(base()+112)\n")
+put(kernel,"    if platform()==1 { return fromWide(p) }\n")
+put(kernel,"    n=0\n")
+put(kernel,"    while load8(p+n)!=0 { n=n+1 }\n")
+put(kernel,"    s=text(n)\n")
+put(kernel,"    copy(s+16,p,n)\n")
+put(kernel,"    return s\n")
+put(kernel,"}\n")
 put(kernel,"fn host(args,n) {\n")
 put(kernel,"    name=arg(args,n,0)\n")
 put(kernel,"    expect(name,3)\n")
 put(kernel,"    if n==1 {\n")
+put(kernel,"        if same(name,\"sourceName\") { return sourceName() }\n")
+put(kernel,"        if same(name,\"traceLeave\") { tracePop(); return box(5,0) }\n")
 put(kernel,"        if same(name,\"assets\") { return packProject() }\n")
 put(kernel,"        if same(name,\"source\") {\n")
 put(kernel,"            if load(base()+176) { return load(base()+184) }\n")
@@ -6683,7 +6967,20 @@ put(kernel,"        }\n")
 put(kernel,"        return integer(-1)\n")
 put(kernel,"    }\n")
 put(kernel,"    if same(name,\"digest\") { return digestPage(a,value(b)) }\n")
-put(kernel,"    if same(name,\"module\") { return readModule(a) }\n")
+put(kernel,"    if same(name,\"diagnostics\") {\n")
+put(kernel,"        expect(a,3)\n")
+put(kernel,"        store(base()+864,a)\n")
+put(kernel,"        store(base()+872,value(b))\n")
+put(kernel,"        store(base()+856,0)\n")
+put(kernel,"        return box(5,0)\n")
+put(kernel,"    }\n")
+put(kernel,"    if same(name,\"traceEnter\") { tracePush(a,8,value(b)); return box(5,0) }\n")
+put(kernel,"    if same(name,\"module\") {\n")
+put(kernel,"        store(base()+856,value(b))\n")
+put(kernel,"        moduleSource=readModule(a)\n")
+put(kernel,"        store(base()+856,0)\n")
+put(kernel,"        return moduleSource\n")
+put(kernel,"    }\n")
 put(kernel,"    if same(name,\"push\") { return vecAdd(a,b) }\n")
 put(kernel,"    if same(name,\"byte\") {\n")
 put(kernel,"        i=value(b)\n")
@@ -6702,7 +6999,11 @@ put(kernel,"        }\n")
 put(kernel,"        return integer(-1)\n")
 put(kernel,"    }\n")
 put(kernel,"    if same(name,\"slice\") { return byteSlice(a,value(b),value(arg(args,n,3))) }\n")
-put(kernel,"    if same(name,\"parse\") { return parse(a) }\n")
+put(kernel,"    if same(name,\"parse\") {\n")
+put(kernel,"        result=tryNumber(a)\n")
+put(kernel,"        if result==0 { return truth(0) }\n")
+put(kernel,"        return result\n")
+put(kernel,"    }\n")
 put(kernel,"    if same(name,\"error\") { store(base()+856,value(a)); fail(b) }\n")
 put(kernel,"    if same(name,\"beginFile\") { publishFile(a); return integer(load(a+8)) }\n")
 put(kernel,"    if same(name,\"finishFile\") { return box(5,0) }\n")
@@ -6776,7 +7077,10 @@ put(kernel,"    }\n")
 put(kernel,"    depth=load(base()+96)\n")
 put(kernel,"    if depth>=512 { fail(\"Превышена глубина вызовов\") }\n")
 put(kernel,"    store(base()+96,depth+1)\n")
+put(kernel,"    traced=load(base()+864)!=0 and load(base()+872)==0\n")
+put(kernel,"    if traced { tracePush(fnValue,24,load(base()+856)) }\n")
 put(kernel,"    out=indirect(fnValue+20+load(fnValue+16),args)\n")
+put(kernel,"    if traced { tracePop() }\n")
 put(kernel,"    store(base()+96,depth)\n")
 put(kernel,"    return out\n")
 put(kernel,"}\n")
@@ -6835,6 +7139,10 @@ fn armEntry() {
     }
     emitBytes(word(0xaa1a03f9p0)) // save top of value stack in x25
     armCall(kernelId("init"),0)
+    if not tool {
+        armLink(2,litBase+mapLiteral)
+        emitBytes(word(0xf9000380p0+108*1024)) // str x0,[x28,#864]
+    }
     armLink(0,boundary)
 }
 fn armPrim(name,body) {
@@ -7685,6 +7993,10 @@ fn generate() {
     if os==3 { emitBytes("\x4c\x8d\x76\xf8\x31\xed\x45\x31\xff") }
     else { emitBytes("\x49\x89\xe6\x31\xed\x45\x31\xff") }
     helper(kernelId("init"),0)
+    if not tool {
+        rel("\x48\x8d\x05",litBase+mapLiteral)
+        emitBytes("\x49\x89\x87"+word(864)) // r15+864 = immutable diagnostic table
+    }
     rel("\xe9",boundary)
     primitives()
     }
@@ -7705,7 +8017,7 @@ fn generate() {
         op=row[0]
         n=row[1]
         id=row[2]
-        // The VM records the same location in step(). Compiler internals
+        // The VM records the same token id in step(). Compiler internals
         // must not overwrite it when they implement an interpreted call.
         if not raw and not tool and op!=0 and op!=7 and op!=8 and op!=26 and op!="begin" and op!="end" and op!="jump" {
             if os==2 or os==4 {
@@ -7931,17 +8243,29 @@ if not running {
 }
 if tool { set(state,4,2) }
 userStart=size(ir)
-set(state,0,scan(source))
+if tool { set(state,0,scan(source)) }
+else {
+    set(mapping,0,1)
+    set(state,0,sourceTokens(source,__io("sourceName")))
+}
 set(state,1,0)
 if running {
     packageName=__io("package")
     set(state,2,packageName)
-    if packageName!="" and peek()=="" { error(1,"Пустая библиотека") }
+    if packageName!="" and peek()=="" { error(lineNo(),"Пустая библиотека") }
 }
 program(0)
-if runMode==2 or runMode==3 or runMode==4 or strictHeader(source) { checkTypes(userStart) }
+if runMode==2 or runMode==3 or runMode==4 or strictHeader(source) {
+    if not tool { set(mapping,0,4) }
+    checkTypes(userStart)
+}
 if runMode==2 { __io("write","OK\n") }
-else if running { interpret() } else {
+else if running {
+    set(mapping,0,5)
+    __io("diagnostics",locationTable(),5)
+    interpret()
+} else {
+    if not tool { mapLiteral=put(values,locationTable()) }
     fnBase=size(ir)+1
     litBase=fnBase+size(symbols)
     objBase=litBase+size(values)

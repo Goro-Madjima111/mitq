@@ -1,0 +1,4 @@
+import notes
+
+print notes.label()
+print notes.share(10, 0)

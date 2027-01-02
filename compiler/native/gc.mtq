@@ -81,6 +81,7 @@ fn collect() {
     roots(base()+300000,load(base()+128))
     roots(base()+524288,32768)
     roots(base()+810000,256)
+    roots(base()+840000,3*load(base()+880))
     repeat 2147483647 {
         v=load(base()+152)
         if v==0 { sweep(); return 0 }

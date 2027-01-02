@@ -337,6 +337,10 @@ fn generate() {
     if os==3 { emitBytes("\x4c\x8d\x76\xf8\x31\xed\x45\x31\xff") }
     else { emitBytes("\x49\x89\xe6\x31\xed\x45\x31\xff") }
     helper(kernelId("init"),0)
+    if not tool {
+        rel("\x48\x8d\x05",litBase+mapLiteral)
+        emitBytes("\x49\x89\x87"+word(864)) // r15+864 = immutable diagnostic table
+    }
     rel("\xe9",boundary)
     primitives()
     }
@@ -357,7 +361,7 @@ fn generate() {
         op=row[0]
         n=row[1]
         id=row[2]
-        // The VM records the same location in step(). Compiler internals
+        // The VM records the same token id in step(). Compiler internals
         // must not overwrite it when they implement an interpreted call.
         if not raw and not tool and op!=0 and op!=7 and op!=8 and op!=26 and op!="begin" and op!="end" and op!="jump" {
             if os==2 or os==4 {
@@ -583,17 +587,29 @@ if not running {
 }
 if tool { set(state,4,2) }
 userStart=size(ir)
-set(state,0,scan(source))
+if tool { set(state,0,scan(source)) }
+else {
+    set(mapping,0,1)
+    set(state,0,sourceTokens(source,__io("sourceName")))
+}
 set(state,1,0)
 if running {
     packageName=__io("package")
     set(state,2,packageName)
-    if packageName!="" and peek()=="" { error(1,"Пустая библиотека") }
+    if packageName!="" and peek()=="" { error(lineNo(),"Пустая библиотека") }
 }
 program(0)
-if runMode==2 or runMode==3 or runMode==4 or strictHeader(source) { checkTypes(userStart) }
+if runMode==2 or runMode==3 or runMode==4 or strictHeader(source) {
+    if not tool { set(mapping,0,4) }
+    checkTypes(userStart)
+}
 if runMode==2 { __io("write","OK\n") }
-else if running { interpret() } else {
+else if running {
+    set(mapping,0,5)
+    __io("diagnostics",locationTable(),5)
+    interpret()
+} else {
+    if not tool { mapLiteral=put(values,locationTable()) }
     fnBase=size(ir)+1
     litBase=fnBase+size(symbols)
     objBase=litBase+size(values)

@@ -2,8 +2,8 @@
   "name": "mitq",
   "displayName": "MITQ",
   "publisher": "mitq-local",
-  "version": "0.24.0",
-  "description": "MITQ strict type checks, syntax, variants and pattern matching, typed records, completion, signatures, definition lookup, modules, WebView and backend snippets",
+  "version": "0.25.0",
+  "description": "MITQ compiler diagnostics with precise Unicode ranges, strict type checks, syntax, variants and pattern matching, typed records, completion, signatures, definition lookup, modules, WebView and backend snippets",
   "engines": {
     "vscode": "^1.75.0"
   },

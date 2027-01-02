@@ -13,7 +13,66 @@ fn chr(n) { return __io("chr",n) }
 fn word(n) { return __io("u32",n) }
 fn div(a,b) { return __io("floor",a/b) }
 fn mod(a,b) { return a-div(a,b)*b }
-fn error(line,message) { __io("error",line,message) }
+// User instructions carry a one-based token id. Kernel/bootstrap input
+// keeps plain line numbers. The portable map starts with a count, followed
+// by 24-byte entries and a pool of length-prefixed UTF-8 names and lines.
+// Columns are decoded only on error, so the scanner stays linear.
+locations=vec()
+sourcePool=vec()
+mapping=vec()
+// Phase, pool size, file offset, cached line number/start/offset, lexer start.
+repeat 7 { put(mapping,0) }
+fn poolString(s) {
+    off=get(mapping,1)
+    put(sourcePool,word(size(s))+s)
+    set(mapping,1,off+4+size(s))
+    return off
+}
+fn locationTable() {
+    return word(size(locations))+joinParts(locations)+joinParts(sourcePool)
+}
+fn sourceToken(s,line,start,end) {
+    if line!=get(mapping,3) {
+        first=start
+        while first>0 and byte(s,first-1)!=10 { first-=1 }
+        if first==0 and size(s)>=3 and cut(s,0,3)=="\xef\xbb\xbf" { first=3 }
+        if start==end { first=start }
+        last=__io("locate",s,"\n",start)
+        if last<0 { last=size(s) }
+        if last>first and byte(s,last-1)==13 { last-=1 }
+        set(mapping,3,line)
+        set(mapping,4,first)
+        set(mapping,5,poolString(cut(s,first,last)))
+    }
+    return 1+put(locations,word(line)+word(get(mapping,2))+word(get(mapping,5))+word(start-get(mapping,4))+word(end-start)+word(0))
+}
+// A trailing line comment is not part of the token excerpt. Keep pool
+// offsets stable by padding the discarded bytes after the shorter string.
+fn endExcerpt(line,pos) {
+    if get(mapping,3)!=line { return }
+    slot=size(sourcePool)-1
+    data=get(sourcePool,slot)
+    n=pos-get(mapping,4)
+    set(sourcePool,slot,word(n)+cut(data,4,n+4)+__io("zeros",size(data)-4-n))
+}
+fn sourceTokens(s,name) {
+    if get(mapping,0)==0 { return scan(s) }
+    set(mapping,0,1)
+    set(mapping,2,poolString(name))
+    set(mapping,3,0)
+    tokens=scan(s)
+    set(mapping,0,2)
+    return tokens
+}
+fn error(line,message) {
+    phase=get(mapping,0)
+    if phase==1 {
+        lex=get(mapping,6)
+        line=sourceToken(lex[0],lex[1],lex[2],lex[2]+1)
+    }
+    if phase>0 and phase<5 { __io("diagnostics",locationTable(),phase) }
+    __io("error",line,message)
+}
 
 // Scanner
 fn digit(c) {
@@ -119,7 +178,9 @@ fn decimal(s,i,line) {
                         if (hex and not exponent) or (not dot and not exponent and high and byte(s,start)==48) {
                             error(line,"Некорректное число")
                         }
-                        return [__io("parse",digits,line),i]
+                        number=__io("parse",digits,line)
+                        if number==false { error(line,"Некорректное число") }
+                        return [number,i]
                     }
                 }
             }
@@ -147,19 +208,27 @@ fn endName(s,i) {
     }
 }
 fn scan(s) {
+    tracking=get(mapping,0)!=0
     tokens=vec()
     line=1
     i=0
     if size(s)>=3 and cut(s,0,3)=="\xef\xbb\xbf" { i=3 }
     repeat size(s)+1 {
         c=byte(s,i)
-        if c<0 { put(tokens,["",0,0,line]); return tokens }
+        if c<0 {
+            at=line
+            if tracking { at=sourceToken(s,line,i,i) }
+            put(tokens,["",0,0,at])
+            return tokens
+        }
         next=byte(s,i+1)
         if c==32 or (c>=9 and c<=13) {
             if c==10 { line=line+1 }
             i=i+1
         } else {
             if c==47 and (next==47 or next==42) {
+                if tracking { set(mapping,6,[s,line,i]) }
+                if tracking and next==47 { endExcerpt(line,i) }
                 pair=skipComment(s,i+2,line,next==42)
                 i=pair[0]
                 line=pair[1]
@@ -168,6 +237,7 @@ fn scan(s) {
                 kind=0
                 value=0
                 if c==34 or digit(c)<10 or (c==46 and digit(next)<10) {
+                    if tracking { set(mapping,6,[s,line,i]) }
                     if c==34 { pair=quoted(s,i+1,line); kind=3 }
                     else { pair=decimal(s,i,line); kind=1 }
                     value=pair[0]
@@ -192,7 +262,9 @@ fn scan(s) {
                         }
                     }
                 }
-                put(tokens,[text,kind,value,line])
+                at=line
+                if tracking { at=sourceToken(s,line,start,i) }
+                put(tokens,[text,kind,value,at])
             }
         }
     }
@@ -316,7 +388,7 @@ fn reference() {
     return id
 }
 
-// Intermediate records contain operation, operand, symbol and line.
+// Intermediate records contain operation, operand, symbol and source location.
 // Numeric operations use the runtime ABI in src/abi.h.
 fn emit(op,arg,id,at) { return put(ir,[op,arg,id,at]) }
 fn patch(i) {
@@ -379,21 +451,29 @@ fn dictionaryItems(depth) {
     }
 }
 // Dot access uses the same key path as indexing, including nested writes.
-fn readKey(depth,at) {
-    if take(".") { literal(3,identifier(),at); return true }
+fn readKey(depth) {
+    if take(".") {
+        at=lineNo()
+        literal(3,identifier(),at)
+        return at
+    }
     if not take("[") { return false }
+    at=lineNo()
     expression(1,depth+1)
     need("]")
-    return true
+    return at
 }
 fn postfix(depth) {
     repeat size(get(state,0)) {
         at=lineNo()
         if take("(") {
+            prev=get(get(state,0),get(state,1)-2)
+            if prev[1]==4 { at=prev[3] }
             n=arguments(")",depth)
             emit(6,n,0,at)
         } else {
-            if not readKey(depth,at) { return }
+            at=readKey(depth)
+            if at==false { return }
             emit(5,0,0,at)
         }
     }
@@ -775,10 +855,12 @@ fn resolveCaptures(start,outer) {
     return free
 }
 fn module(at) {
+    at=lineNo()
     name=peek()
     if token()[1]!=4 or size(name)>64 { error(at,"Ожидалось имя пакета") }
     advance()
     if __io("find",imports,name)>=0 { return }
+    if get(mapping,0)!=0 { __io("diagnostics",locationTable(),3) }
     s=__io("module",name,at)
     put(imports,name)
     if name=="db" and s=="db 1.0.0\n" {
@@ -804,19 +886,33 @@ fn module(at) {
     }
     saved=get(state,0)
     pos=get(state,1)
-    set(state,0,scan(s))
+    set(state,0,sourceTokens(s,name+".mtq"))
     set(state,1,0)
     set(state,2,name)
-    if peek()=="" { error(1,"Пустая библиотека") }
+    if peek()=="" { error(lineNo(),"Пустая библиотека") }
     program(0)
     set(state,0,saved)
     set(state,1,pos)
     set(state,2,"")
 }
-fn indices(base,at) {
+// A nested assignment is a single store. Link its target locations so
+// each descent into a record or collection can report the failing key.
+fn linkTarget(chain) {
+    if get(mapping,0)==0 { return }
+    previous=get(ir,chain[0])[3]
+    k=1
+    while k<len(chain) {
+        next=get(ir,chain[k])[3]
+        set(locations,previous-1,cut(get(locations,previous-1),0,20)+word(next))
+        previous=next
+        k+=1
+    }
+}
+fn indices(base) {
     chain=[base]
     repeat size(get(state,0)) {
-        if not readKey(0,at) { return chain }
+        at=readKey(0)
+        if at==false { return chain }
         chain=append(chain,emit(5,0,0,at))
     }
 }
@@ -826,19 +922,20 @@ fn statement(at) {
     id=reference()
     if member and peek()!="(" { error(at,"Функции пакета доступны только для вызова") }
     base=loadName(id,at)
-    chain=indices(base,at)
+    chain=indices(base)
     if peek()=="(" {
         postfix(0)
         emit(8,0,0,at)
     } else {
         op=peek()
         opLine=lineNo()
+        if len(chain)>1 { linkTarget(chain) }
         if op=="+=" or op=="-=" or op=="*=" or op=="/=" {
             advance()
             // Keep each index below the value it selected. The final store
             // consumes those same keys, so no index expression runs twice.
             k=1
-            repeat len(chain)-1 { set(ir,chain[k],[30,0,0,at]); k=k+1 }
+            repeat len(chain)-1 { set(ir,chain[k],[30,0,0,get(ir,chain[k])[3]]); k=k+1 }
         } else {
             need("=")
             k=0
@@ -2218,7 +2315,9 @@ fn interpretFunction(callee,args,depth,at) {
     if len(get(captures,id))>0 or len(get(boxedLocals,id))>0 {
         __io("enclose",locals,callee,get(captures,id),get(boxedLocals,id))
     }
+    if get(mapping,0)==5 { __io("traceEnter",get(symbols,id),at) }
     result=executeBody(get(entries,id),locals,depth,len(args))
+    if get(mapping,0)==5 { __io("traceLeave") }
     __io("release",locals)
     return result
 }

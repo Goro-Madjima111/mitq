@@ -52,6 +52,10 @@ fn armEntry() {
     }
     emitBytes(word(0xaa1a03f9p0)) // save top of value stack in x25
     armCall(kernelId("init"),0)
+    if not tool {
+        armLink(2,litBase+mapLiteral)
+        emitBytes(word(0xf9000380p0+108*1024)) // str x0,[x28,#864]
+    }
     armLink(0,boundary)
 }
 fn armPrim(name,body) {

@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
+import {mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
+import {join} from 'node:path';
+import {tmpdir} from 'node:os';
 import editor from '../editor/mitq/extension.js';
 
 const {moduleFunctions, snippet, callAt} = editor;
@@ -155,6 +157,61 @@ assert.deepEqual(editor.compilerDiagnostic('Строка 1. [strict] Ожида�
   {line:0,message:'Ожидался тип string, получен number',module:undefined});
 assert.equal(editor.compilerDiagnostic('Missing source'),null);
 
+// The compiler reports code, file, line, column, width and a call stack.
+const diagnosticText = [
+  'Строка 3. Деление на ноль',
+  '  --> MTQ3002 notes.mtq:3:32:1',
+  '  |     մաս = "Բարև 🙂" + str(total / count)',
+  '  |                                 ^',
+  '  at notes.share (main.mtq:4:13)',
+  ''
+].join('\n');
+const parsed = editor.compilerDiagnostic(diagnosticText);
+assert.equal(parsed.code,'MTQ3002');
+assert.equal(parsed.file,'notes.mtq');
+assert.equal(parsed.message,'Деление на ноль');
+assert.equal(parsed.line,2);
+assert.equal(parsed.column,31);
+assert.equal(parsed.width,1);
+assert.deepEqual(parsed.frames,[{name:'notes.share',file:'main.mtq',line:3,column:12}]);
+assert.deepEqual(editor.compilerDiagnostic('Строка 2. Ошибка\n'),{line:1,message:'Ошибка',module:undefined});
+const wide = 'print "Բարև 🙂" + 1/0';
+assert.deepEqual(editor.sourceRange(wide,18,1),[19,20]);
+assert.equal(wide.slice(19,20),'/');
+assert.deepEqual(editor.sourceRange('a🙂b',1,1),[1,3]);
+assert.deepEqual(editor.sourceRange('漢字 x',2,1),[2,3]);
+assert.deepEqual(editor.sourceRange('x',9),[1,1]);
+
+// A module diagnostic opens the module file and marks the same expression.
+const folder = mkdtempSync(join(tmpdir(),'MITQ editor '));
+writeFileSync(join(folder,'main.mtq'),'import notes\n\nprint notes.label()\nprint notes.share(10, 0)\n');
+writeFileSync(join(folder,'notes.mtq'),
+  '// Աղյուսակ 🙂\nfn share(total, count) {\n    մաս = "Բարև 🙂" + str(total / count)\n    return մաս\n}\n');
+const vscode = {
+  Uri:{file:target=>({scheme:'file',fsPath:target})},
+  Range:class{constructor(line,character,endLine,endCharacter){
+    this.start={line,character}; this.end={line:endLine,character:endCharacter};
+  }}
+};
+const mainLines = readFileSync(join(folder,'main.mtq'),'utf8').split('\n');
+const moduleDoc = {
+  uri:{scheme:'file',fsPath:join(folder,'main.mtq')},
+  lineCount:mainLines.length,
+  lineAt:i=>({text:mainLines[i],range:{line:i}})
+};
+const marked = editor.diagnosticLocation(vscode,moduleDoc,parsed);
+assert.equal(marked.uri.fsPath,join(folder,'notes.mtq'));
+assert.deepEqual(marked.range.start,{line:2,character:32});
+assert.deepEqual(marked.range.end,{line:2,character:33});
+const notesLines = readFileSync(join(folder,'notes.mtq'),'utf8').split('\n');
+assert.equal(notesLines[2].slice(32,33),'/');
+const caller = editor.diagnosticLocation(vscode,moduleDoc,parsed.frames[0]);
+assert.equal(caller.uri.fsPath,join(folder,'main.mtq'));
+assert.equal(mainLines[3].slice(caller.range.start.character,caller.range.end.character),'s');
+const legacy = editor.diagnosticLocation(vscode,moduleDoc,{line:1,message:'Ошибка'});
+assert.deepEqual(legacy.range,{line:1});
+rmSync(folder,{recursive:true,force:true,maxRetries:10});
+
 // Exercise the command and lifecycle without launching a VS Code window.
 const jobs = [], issues = new Map(), handlers = {};
 const doc = {
@@ -172,6 +229,12 @@ const api = {
   },
   window:{activeTextEditor:{document:doc},showErrorMessage(){},showWarningMessage(){},showInformationMessage(){}},
   Diagnostic:class {constructor(range,message){Object.assign(this,{range,message});}},
+  DiagnosticRelatedInformation:class {constructor(location,message){Object.assign(this,{location,message});}},
+  Location:class {constructor(uri,range){Object.assign(this,{uri,range});}},
+  Uri:{file:target=>({scheme:'file',fsPath:target})},
+  Range:class {constructor(line,character,endLine,endCharacter){
+    this.start={line,character}; this.end={line:endLine,character:endCharacter};
+  }},
   DiagnosticSeverity:{Error:0},
   commands:{registerCommand:(name,f)=>handlers[name]=f},
   languages:{createDiagnosticCollection:()=>issues}
@@ -191,9 +254,18 @@ handlers['mitq.check']();
 jobs[1](new Error(),'','Строка 2. [strict] Ошибка');
 assert.equal(issues.get(doc.uri)[0].range.line,1);
 assert.equal(issues.get(doc.uri)[0].message,'Ошибка');
+handlers['mitq.check']();
+jobs[2](new Error(),'',
+  'Строка 2. Деление на ноль\n  --> MTQ3002 MITQ & test.mtq:2:7:1\n  | print 1 + null\n  |       ^\n  at f (MITQ & test.mtq:1:1)\n');
+const rich = issues.get(doc.uri)[0];
+assert.equal(rich.code,'MTQ3002');
+assert.equal(rich.message,'Деление на ноль');
+assert.equal(rich.range.start.character,6);
+assert.equal(rich.relatedInformation.length,1);
+assert.equal(rich.relatedInformation[0].message,'f');
 handlers.close(doc);
 assert.equal(issues.size,0);
 api.workspace.isTrusted=false;
 handlers.save(doc);
-assert.equal(jobs.length,2);
+assert.equal(jobs.length,3);
 console.log('Editor strict mode, check command and diagnostic lifecycle passed');
