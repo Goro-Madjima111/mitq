@@ -1059,19 +1059,24 @@ fn appendPath(dest,s) {
 fn configure() {
     cmd=pathArg(1)
     if cmd==0 or pathMatches(cmd,"--help") {
-        say("mitq file.mtq | mitq - | mitq build file.mtq [-o output]\nmitq install webview | mitq install http | mitq install auth | mitq install db | mitq install <file.mtq|HTTPS> | mitq list | mitq remove <name>\n")
+        say("mitq [--strict] file.mtq | mitq - | mitq check file.mtq | mitq build [--strict] file.mtq [-o output]\nmitq install webview | mitq install http | mitq install auth | mitq install db | mitq install <file.mtq|HTTPS> | mitq list | mitq remove <name>\n")
         quit(0)
     }
     if pathMatches(cmd,"list") or pathMatches(cmd,"install") or pathMatches(cmd,"remove") { return packageCommand(cmd) }
     building=pathMatches(cmd,"build")
     store(base()+168,building)
+    checking=pathMatches(cmd,"check")
+    pos=1+building+checking
+    if pos!=1 { cmd=pathArg(pos) }
+    strict=pathMatches(cmd,"--strict")
+    if strict { pos=pos+1; cmd=pathArg(pos) }
+    if cmd==0 { fail("Expected a script path") }
     if building {
-        cmd=pathArg(2)
-        opt=pathArg(3)
-        if cmd==0 or (opt!=0 and not pathMatches(opt,"-o")) or pathArg(5)!=0 { fail("Usage: mitq-native build file.mtq [-o output]") }
+        opt=pathArg(pos+1)
+        if (opt!=0 and not pathMatches(opt,"-o")) or pathArg(pos+3)!=0 { fail("Usage: mitq build [--strict] file.mtq [-o output]") }
     } else {
-        if pathArg(2)!=0 { fail("Expected a single script path") }
-        linuxPrepare() // linux-only
+        if pathArg(pos+1)!=0 { fail("Expected a single script path") }
+        if not checking { linuxPrepare() } // linux-only
     }
     store(base()+104,cmd)
     stride=platform()+1
@@ -1088,7 +1093,7 @@ fn configure() {
                     copy(out,cmd,p-cmd-4*stride)
                     if platform()==1 { appendPath(p-cmd-4*stride+out,".exe") }
                 } else {
-                    out=pathArg(4)
+                    out=pathArg(pos+2)
                     if out==0 or pathChar(out)==0 { fail("Missing output path") }
                     if platform()==1 {
                         end=out
@@ -1103,6 +1108,8 @@ fn configure() {
                 }
                 store(base()+120,out)
             }
+            if checking { return integer(2) }
+            if strict { return integer(3+building) }
             return truth(not building)
         }
         p=p+stride

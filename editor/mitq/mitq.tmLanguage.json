@@ -2,6 +2,10 @@
   "scopeName": "source.mitq",
   "patterns": [
     {
+      "name": "keyword.control.directive.mitq",
+      "match": "^// @mitq-strict$"
+    },
+    {
       "name": "comment.line.double-slash.mitq",
       "match": "//.*$"
     },

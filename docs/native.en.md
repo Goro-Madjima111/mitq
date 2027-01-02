@@ -39,6 +39,8 @@ Run `mitq examples/records.mtq` or build it with `mitq build examples/records.mt
 
 Run `mitq examples/variants.mtq` or build it with `mitq build examples/variants.mtq -o Variants`. Both modes check that `match` covers every case before execution.
 
+Run `mitq check examples/strict.mtq` to check the program without executing it. Use `mitq --strict main.mtq` or `mitq build --strict main.mtq` to check before running or building. Put `// @mitq-strict` on the first line of the entry file to enable checks every time.
+
 ## Packages
 
 Run `mitq install examples/packages/geometry.mtq`, then `mitq list`. A script containing `import geometry` followed by `print geometry.distanceSquared(3, 4)` prints `25`. Remove the installed copy with `mitq remove geometry`. Local modules next to the script take priority over `MITQ_HOME` or the default `.mitq` directory under your home folder.

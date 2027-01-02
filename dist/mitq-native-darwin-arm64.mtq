@@ -206,6 +206,7 @@ anonymousIds=vec()
 captures=vec()
 boxedLocals=vec()
 parameters=vec()
+signatures=vec()
 requiredArgs=vec()
 imports=vec()
 nominalNames=vec()
@@ -217,7 +218,8 @@ primitiveTypes=["any","number","boolean","string","array","null","function","","
 ir=vec()
 literals=vec()
 values=vec()
-running=__io("run")
+runMode=__io("run")
+running=runMode==true or runMode==2 or runMode==3
 activeLoop=vec()
 put(activeLoop,false)
 activeResult=vec()
@@ -280,6 +282,7 @@ fn intern(t) {
     if id>=0 { return id }
     if t=="input" { set(state,5,true) }
     put(parameters,false)
+    put(signatures,false)
     put(requiredArgs,0)
     put(captures,[])
     put(boxedLocals,[])
@@ -645,7 +648,8 @@ fn checkDefaults(start,args) {
 }
 fn readParams(id) {
     args=[]
-    if take(")") { return args }
+    specs=[]
+    if take(")") { return [args,specs] }
     start=size(ir)
     required=0
     repeat size(get(state,0)) {
@@ -653,6 +657,7 @@ fn readParams(id) {
         name=identifier()
         param=variable(name)
         spec=readAnnotation()
+        specs=append(specs,spec)
         k=0
         repeat len(args) {
             if args[k]==param { error(lineNo(),"Повтор параметра") }
@@ -678,7 +683,7 @@ fn readParams(id) {
             need(")")
             set(requiredArgs,id,required)
             if required<len(args) { checkDefaults(start,args) }
-            return args
+            return [args,specs]
         }
     }
 }
@@ -704,10 +709,11 @@ fn functionBody(id,at) {
     need("(")
     skip=emit("jump",0,0,at)
     start=emit("begin",0,id,at)
-    args=readParams(id)
-    set(parameters,id,args)
+    params=readParams(id)
+    set(parameters,id,params[0])
     parentResult=get(activeResult,0)
     result=readAnnotation()
+    set(signatures,id,[params[1],result])
     if result!=false { result=[result,"Результат функции "+get(symbols,id)] }
     set(activeResult,0,result)
     program(1)
@@ -935,7 +941,8 @@ fn startsMatch() {
     }
     return false
 }
-fn patternBindings(count,at) {
+fn patternBindings(specs,at) {
+    count=len(specs)
     names=[]
     ids=[]
     i=0
@@ -948,7 +955,9 @@ fn patternBindings(count,at) {
                 slot=intern("#match"+str(size(symbols)))
                 names=append(names,key)
                 ids=append(ids,slot)
-                emit(36,i,0,at)
+                tag=0
+                if i<=count and specs[i-1]!=false { tag=specs[i-1][0] }
+                emit(36,i,tag,at)
                 emit(3,0,slot,at)
             }
             if not take(",") { need(")"); break }
@@ -999,7 +1008,7 @@ fn matchBody(depth,at,wantValue) {
             literal(3,key,line)
             emit(20,0,0,line)
             test=emit(12,0,0,line)
-            patternBindings(len(info[1]),line)
+            patternBindings(info[1],line)
         }
         emit(8,0,0,line)
         if wantValue {
@@ -1019,6 +1028,9 @@ fn matchBody(depth,at,wantValue) {
         for key in get(variantCases,family)[0] {
             if not contains(seen,key) { error(at,"В match пропущен случай "+get(nominalNames,family)+"."+key) }
         }
+        // Exhaustiveness makes the last test’s false edge unreachable.
+        row=get(ir,test)
+        set(ir,test,[12,row[1],1,row[3]])
     }
     patchAll(exits)
 }
@@ -1120,6 +1132,498 @@ fn program(depth) {
 // Backends. target 0 = System V x64, 1 = Win64, 2 = AArch64.
 // Each call passes the native frame, a fixed slot, immediate and line.
 // Store carries the destination symbol in the high half of the immediate.
+// Static analysis over the same stack instructions used by both backends.
+// A value is [type tag, stable access path, detail]. Detail is a literal key,
+// a known function id, an array element tag or a null-test condition.
+// Tag zero is dynamic. The pass never evaluates a user function or removes
+// runtime guards, including those at the boundary with external input.
+fn strictHeader(text) {
+    prefix="// @mitq-strict"
+    if size(text)<size(prefix) or cut(text,0,size(prefix))!=prefix { return false }
+    c=byte(text,size(prefix))
+    return c<0 or c==10 or c==13
+}
+fn specTag(spec) {
+    if spec==false { return 0 }
+    return spec[0]
+}
+fn plainTag(t) {
+    if t>=32 { return t-mod(t,2) }
+    if t>=16 { return t-16 }
+    return t
+}
+fn optionalTag(t) {
+    if t==0 or t==5 or t!=plainTag(t) { return t }
+    if t>=32 { return t+1 }
+    return t+16
+}
+fn tagLabel(t) {
+    b=plainTag(t)
+    if b>=32 { name=get(nominalNames,(b-32)/2) }
+    else { name=primitiveTypes[b] }
+    if b!=t { name=name+"?" }
+    return name
+}
+fn typed(t) { return [t,"",-1] }
+// Per-body context: module, global fallback and shared lexical cells.
+strictScope=vec()
+put(strictScope,"")
+put(strictScope,{})
+put(strictScope,[])
+fn typeError(at,reason) { error(at,"[strict] "+get(strictScope,0)+reason) }
+fn requireTag(want,t,at,context) {
+    if want==0 or t==0 or want==t { return }
+    if want!=plainTag(want) and (t==5 or t==plainTag(want)) { return }
+    typeError(at,context+" — ожидался тип "+tagLabel(want)+", получен "+tagLabel(t))
+}
+fn requireOne(options,t,at,name) {
+    if t!=0 and not contains(options,t) { typeError(at,name+" — недопустимый тип "+tagLabel(t)) }
+}
+fn joinTags(a,b,at) {
+    if a==b { return a }
+    if a==0 or b==0 { return 0 }
+    if a==5 { return optionalTag(b) }
+    if b==5 or plainTag(a)==plainTag(b) { return optionalTag(a) }
+    typeError(at,"Несовместимые типы в ветвях "+tagLabel(a)+" и "+tagLabel(b))
+}
+fn strictName(env,id,at) {
+    name=get(symbols,id)
+    key=str(id)
+    if has(env,key) { return env[key] }
+    if has(get(strictScope,1),key) { return get(strictScope,1)[key] }
+    if get(parameters,id)!=false or builtinName(name) { return [6,"",id] }
+    typeError(at,"Неизвестная переменная "+name)
+}
+fn refined(v,facts) {
+    if has(facts,v[1]) { return [facts[v[1]],v[1],v[2]] }
+    return v
+}
+fn strictField(obj,k,facts,at,writing) {
+    t=obj[0]
+    if t==0 { return typed(0) }
+    if t!=plainTag(t) or t==5 { typeError(at,"Сначала проверьте "+tagLabel(t)+" на null") }
+    if t==3 or t==4 {
+        requireTag(1,k[0],at,"Индекс")
+        if t==3 {
+            if writing { typeError(at,"Строка неизменяема") }
+            return typed(3)
+        }
+        if obj[2]==-1 or writing { return typed(0) }
+        return typed(obj[2])
+    }
+    if t==8 { requireTag(3,k[0],at,"Ключ словаря"); return typed(0) }
+    if t<32 or get(recordFields,(t-32)/2)==false { typeError(at,"Тип "+tagLabel(t)+" не поддерживает доступ по ключу") }
+    requireTag(3,k[0],at,"Имя поля")
+    key=k[2]
+    if key==-1 { return typed(0) }
+    schema=get(recordFields,(t-32)/2)
+    pos=find(schema[0],key)
+    if pos<0 { typeError(at,"Неизвестное поле "+tagLabel(t)+"."+key) }
+    path=""
+    if obj[1]!="" { path=obj[1]+"."+key }
+    field=[schema[1][pos][0],path,-1]
+    if writing { return field }
+    return refined(field,facts)
+}
+fn strictBinary(op,a,b,at) {
+    x=a[0]
+    y=b[0]
+    if op==20 or op==21 {
+        v=a
+        if x==5 { v=b }
+        if (x==5 or y==5) and v[1]!="" and v[0]!=plainTag(v[0]) {
+            // A positive test is true on the non-null edge.
+            path=v[1]
+            if op==20 { path="!"+path }
+            return [2,path,plainTag(v[0])]
+        }
+        return typed(2)
+    }
+    if op==16 {
+        requireOne([1,3,4],x,at,"Оператор +")
+        requireOne([1,3,4],y,at,"Оператор +")
+        requireTag(x,y,at,"Оператор +")
+        if x==0 { return typed(y) }
+        return typed(x)
+    }
+    requireTag(1,x,at,"Оператор")
+    requireTag(1,y,at,"Оператор")
+    if op>=22 and op<=25 { return typed(2) }
+    return typed(1)
+}
+fn strictBuiltin(name,args,at) {
+    argc=len(args)
+    if name=="__io" or contains(name,".") { return typed(0) }
+    low=1
+    high=1
+    if name=="input" { low=0 }
+    if contains(["append","has","remove","slice","find","contains","split","concat"],name) { low=2; high=2 }
+    if name=="getOr" or name=="replace" { low=3; high=3 }
+    if name=="slice" { high=3 }
+    if name=="join" { high=2 }
+    if argc<low or argc>high { typeError(at,"Неверное число аргументов "+name) }
+    if name=="input" or name=="type" or name=="str" { return typed(3) }
+    t=args[0][0]
+    if name=="num" { requireOne([1,2,3],t,at,name); return typed(1) }
+    if name=="len" { requireOne([3,4,8],t,at,name); return typed(1) }
+    if name=="byteLen" { requireTag(3,t,at,name); return typed(1) }
+    if name=="keys" { requireTag(8,t,at,name); return [4,"",3] }
+    if name=="append" { requireTag(4,t,at,name); return typed(4) }
+    if name=="join" {
+        requireTag(4,t,at,name)
+        if argc>1 { requireTag(3,args[1][0],at,name) }
+        return typed(3)
+    }
+    second=args[1][0]
+    if name=="has" or name=="getOr" {
+        requireTag(8,t,at,name)
+        requireTag(3,second,at,name)
+        if name=="has" { return typed(2) }
+        return typed(0)
+    }
+    if name=="remove" {
+        requireOne([3,4,8],t,at,name)
+        if t==8 { requireTag(3,second,at,name) }
+        if t==3 or t==4 { requireTag(1,second,at,name) }
+        return typed(t)
+    }
+    requireOne([3,4],t,at,name)
+    if name=="slice" {
+        requireTag(1,second,at,name)
+        if argc==3 { requireTag(1,args[2][0],at,name) }
+    } else {
+        if name=="concat" { requireTag(t,second,at,name) }
+        if t==3 {
+            requireTag(3,second,at,name)
+            if name=="replace" { requireTag(3,args[2][0],at,name) }
+        }
+    }
+    if name=="contains" { return typed(2) }
+    if name=="find" { return typed(1) }
+    if name=="split" { return typed(4) }
+    return typed(t)
+}
+fn strictCall(callee,args,at) {
+    requireTag(6,callee[0],at,"Вызов")
+    id=callee[2]
+    if id==-1 { return typed(0) }
+    name=get(symbols,id)
+    sig=get(signatures,id)
+    if sig==false { return strictBuiltin(name,args,at) }
+    if len(args)<get(requiredArgs,id) or len(args)>len(sig[0]) { typeError(at,"Неверное число аргументов "+name) }
+    i=0
+    for arg in args {
+        requireTag(specTag(sig[0][i]),arg[0],at,"Аргумент "+str(i+1)+" функции "+name)
+        i+=1
+    }
+    return typed(specTag(sig[1]))
+}
+
+// Only facts common to every incoming edge survive a join. Worklist
+// iteration widens loop-carried values until the header stops changing.
+fn joinValue(a,b,at) {
+    t=joinTags(a[0],b[0],at)
+    path=a[1]
+    detail=a[2]
+    if path!=b[1] { path="" }
+    if detail!=b[2] or a[0]!=b[0] { detail=-1 }
+    if t==a[0] and path==a[1] and detail==a[2] { return a }
+    return [t,path,detail]
+}
+fn queueFlow(flow,pc,env,facts,stack) {
+    frames=flow[0]
+    old=get(frames,pc)
+    if old!=false {
+        at=get(ir,pc-1)[3]
+        merged=old[0]
+        common=old[1]
+        valuesIn=old[2]
+        changed=false
+        for key in keys(merged) {
+            if not has(env,key) {
+                merged=remove(merged,key)
+                changed=true
+            } else {
+                v=joinValue(merged[key],env[key],at)
+                if v!=merged[key] { merged[key]=v; changed=true }
+            }
+        }
+        for key in keys(common) {
+            if getOr(facts,key,-1)!=common[key] { common=remove(common,key); changed=true }
+        }
+        if len(stack)!=len(valuesIn) { typeError(at,"Несогласованная глубина стека") }
+        i=0
+        for value in stack {
+            v=joinValue(valuesIn[i],value,at)
+            if v!=valuesIn[i] { valuesIn[i]=v; changed=true }
+            i+=1
+        }
+        if not changed { return }
+        env=merged
+        facts=common
+        stack=valuesIn
+    }
+    set(frames,pc,[env,facts,stack])
+    put(flow[1],pc)
+}
+fn testFacts(facts,test,positive) {
+    if test[2]==-1 or test[1]=="" { return facts }
+    path=test[1]
+    if byte(path,0)==33 { path=cut(path,1,size(path)); positive=not positive }
+    if positive { facts[path]=test[2] } else { facts[path]=5 }
+    return facts
+}
+fn forgetFacts(facts,path) {
+    for key in keys(facts) {
+        if key==path or __io("locate",key,path+".",0)==0 { facts=remove(facts,key) }
+    }
+    return facts
+}
+fn strictStore(env,facts,id,args,at) {
+    key=str(id)
+    last=len(args)-1
+    value=args[last]
+    t=value[0]
+    if last>0 {
+        if not has(env,key) { env[key]=strictName(env,id,at) }
+        obj=refined(env[key],facts)
+        i=0
+        repeat last {
+            obj=strictField(obj,args[i],facts,at,i==last-1)
+            i+=1
+        }
+        requireTag(obj[0],t,at,"Присваивание "+get(symbols,id))
+        if obj[1]!="" {
+            facts=forgetFacts(facts,obj[1])
+            if obj[0]!=plainTag(obj[0]) and t!=0 and t==plainTag(t) { facts[obj[1]]=t }
+        } else {
+            facts=forgetFacts(facts,key)
+            if env[key][0]==4 { env[key]=[4,key,-1] }
+        }
+        return [env,facts]
+    }
+    facts=forgetFacts(facts,key)
+    if has(env,key) {
+        previous=env[key][0]
+        if previous==5 { previous=optionalTag(t) }
+        requireTag(previous,t,at,"Присваивание "+get(symbols,id))
+        if previous!=plainTag(previous) and t!=0 and t==plainTag(t) { facts[key]=t }
+        t=previous
+    }
+    detail=-1
+    if t==6 or t==4 or t==3 { detail=value[2] }
+    env[key]=[t,key,detail]
+    return [env,facts]
+}
+fn strictItems(items,op,nextOp,at) {
+    if op==31 {
+        for i in range(0,len(items),2) { requireTag(3,items[i][0],at,"Ключ словаря") }
+        return typed(8)
+    }
+    // Constructors materialize a temporary array of schema metadata and
+    // payload values. Recover field annotations in source evaluation order.
+    if nextOp==34 or nextOp==35 {
+        tag=items[0][2]
+        if nextOp==34 {
+            for i in range(2,len(items),5) {
+                requireTag(items[i+1][2],items[i+4][0],items[i+3][2],"Поле "+tagLabel(tag)+"."+items[i][2])
+            }
+        }
+        return typed(tag)
+    }
+    element=-1
+    for item in items {
+        t=item[0]
+        if element==-1 { element=t }
+        else if element!=t {
+            if element==5 or t==5 or plainTag(element)==plainTag(t) { element=joinTags(element,t,at) }
+            else { element=0 }
+        }
+    }
+    return [4,"",element]
+}
+fn strictBody(frames,start,end,env) {
+    flow=[frames,vec()]
+    queueFlow(flow,start,env,{},[])
+    cursor=0
+    while cursor<size(flow[1]) {
+        pc=get(flow[1],cursor)
+        cursor+=1
+        if pc>=end { continue }
+        frame=get(frames,pc)
+        env=frame[0]
+        facts=frame[1]
+        stack=frame[2]
+        sp=len(stack)
+        row=get(ir,pc)
+        op=row[0]
+        n=row[1]
+        id=row[2]
+        at=row[3]
+        pc+=1
+        if op=="jump" {
+            queueFlow(flow,n,env,facts,stack)
+            continue
+        }
+        if op==7 { continue }
+        if op==0 {
+            v=get(values,n)
+            kind=__io("type",v)
+            detail=-1
+            if kind==1 or kind==3 { detail=v }
+            stack=append(stack,[kind,"",detail])
+        } else if op==1 or op==2 {
+            stack=append(stack,refined(strictName(env,n,at),facts))
+        } else if op==3 {
+            pair=strictStore(env,facts,id,slice(stack,sp-n-1),at)
+            env=pair[0]
+            facts=pair[1]
+            stack=slice(stack,0,sp-n-1)
+        } else if op==4 or op==31 {
+            nextOp=-1
+            if pc<end { nextOp=get(ir,pc)[0] }
+            items=slice(stack,sp-n)
+            if nextOp==27 and get(ir,pc)[1]==1 {
+                for bound in items { requireTag(1,bound[0],at,"range") }
+            }
+            stack=append(slice(stack,0,sp-n),strictItems(items,op,nextOp,at))
+        } else if op==5 or op==30 {
+            k=stack[sp-1]
+            selected=strictField(stack[sp-2],k,facts,at,false)
+            stack=slice(stack,0,sp-2)
+            if op==30 { stack=append(stack,k) }
+            stack=append(stack,selected)
+        } else if op==6 {
+            callee=stack[sp-n-1]
+            result=strictCall(callee,slice(stack,sp-n),at)
+            // An indirect call can run a closure which writes a captured cell.
+            if callee[2]==-1 or get(signatures,callee[2])!=false {
+                for cell in get(strictScope,2) {
+                    key=str(cell)
+                    facts=forgetFacts(facts,key)
+                    if has(env,key) { env[key]=[env[key][0],key,-1] }
+                }
+            }
+            stack=append(slice(stack,0,sp-n-1),result)
+        } else if op==8 { stack=slice(stack,0,sp-1) }
+        else if op==11 { stack=slice(stack,0,sp-n) }
+        else if op=="and" or op=="or" or op==12 or op==9 or op==10 {
+            flag=stack[sp-1]
+            requireTag(2,flag[0],at,"Условие")
+            stack=slice(stack,0,sp-1)
+            if op==12 {
+                if id!=1 { queueFlow(flow,n,env,testFacts(facts,flag,false),stack) }
+                facts=testFacts(facts,flag,true)
+            } else if op==9 or op==10 {
+                if op==10 and flag[2]!=-1 {
+                    path=flag[1]
+                    if byte(path,0)==33 { path=cut(path,1,size(path)) } else { path="!"+path }
+                    flag=[2,path,flag[2]]
+                }
+                stack=append(stack,flag)
+            } else {
+                skip=testFacts(facts,flag,op=="or")
+                // Propagate a known short-circuit result across chains
+                // such as x != null and y != null and x < y.
+                yes=op=="or"
+                target=n
+                while target<end and (get(ir,target)[0]==op or get(ir,target)[0]==9) {
+                    if get(ir,target)[0]==9 { target+=1 }
+                    else { target=get(ir,target)[1] }
+                }
+                if target<end and get(ir,target)[0]==12 {
+                    if yes { target+=1 } else { target=get(ir,target)[1] }
+                    queueFlow(flow,target,env,skip,stack)
+                } else if target<end and (get(ir,target)[0]=="and" or get(ir,target)[0]=="or") {
+                    queueFlow(flow,target+1,env,skip,stack)
+                } else { queueFlow(flow,target,env,skip,append(stack,typed(2))) }
+                facts=testFacts(facts,flag,not yes)
+            }
+        } else if op==13 {
+            requireTag(1,stack[sp-1][0],at,"repeat")
+            stack=slice(stack,0,sp-1)
+            queueFlow(flow,n,env,facts,stack)
+        } else if op==14 { queueFlow(flow,n,env,facts,stack) }
+        else if op==15 {
+            requireTag(1,stack[sp-1][0],at,"Унарный минус")
+            stack[sp-1]=typed(1)
+        } else if (op>=16 and op<=25) or op==29 {
+            stack=append(slice(stack,0,sp-2),strictBinary(op,stack[sp-2],stack[sp-1],at))
+        } else if op==27 {
+            sourceType=stack[sp-1]
+            requireOne([3,4,8],sourceType[0],at,"for")
+            element=0
+            if n==1 { element=1 }
+            else if sourceType[0]==3 or sourceType[0]==8 { element=3 }
+            else if sourceType[2]!=-1 { element=sourceType[2] }
+            stack[sp-1]=typed(element)
+        } else if op==28 {
+            queueFlow(flow,n,env,facts,stack)
+            stack=append(stack,stack[sp-1])
+        } else if op==32 { queueFlow(flow,n,env,facts,stack) }
+        else if op==33 {
+            actual=stack[sp-2][0]
+            if actual!=0 and actual!=n {
+                prefix=stack[sp-1][2]
+                if n==plainTag(n) or (actual!=5 and actual!=plainTag(n)) {
+                    typeError(at,prefix+tagLabel(actual))
+                }
+            }
+            stack=slice(stack,0,sp-1)
+        } else if op==36 {
+            if n==0 {
+                t=stack[sp-1][0]
+                if t!=0 and (t<32 or t!=plainTag(t) or get(variantCases,(t-32)/2)==false) { typeError(at,"Для match требуется вариант, получен "+tagLabel(t)) }
+                stack=append(stack,typed(3))
+            } else { stack=append(stack,typed(id)) }
+        }
+        // 26 is a placeholder for an assignment target. 34 and 35 were
+        // handled at the constructor array above.
+        queueFlow(flow,pc,env,facts,stack)
+    }
+}
+
+// Check every declaration, even when no call site reaches it. Closures
+// inherit declared cell types, never a temporary non-null refinement.
+fn strictFunctions(frames,start,end,moduleLabel) {
+    pc=start
+    while pc<end {
+        row=get(ir,pc)
+        if row[0]!="begin" { pc+=1; continue }
+        id=row[2]
+        env={}
+        name=get(symbols,id)
+        label=moduleLabel
+        if contains(name,".") { label=split(name,".")[0]+".mtq: " }
+        set(strictScope,0,label)
+        set(strictScope,2,concat(get(captures,id),get(boxedLocals,id)))
+        parent=get(frames,pc-1)
+        if parent!=false {
+            for cell in get(captures,id) {
+                key=str(cell)
+                env[key]=getOr(parent[0],key,typed(0))
+            }
+        }
+        specs=get(signatures,id)[0]
+        i=0
+        for arg in get(parameters,id) {
+            key=str(arg)
+            env[key]=[specTag(specs[i]),key,-1]
+            i+=1
+        }
+        strictBody(frames,pc+1,row[1]-1,env)
+        strictFunctions(frames,pc+1,row[1]-1,label)
+        pc=row[1]
+    }
+}
+fn checkTypes(start) {
+    frames=vec()
+    repeat size(ir)+1 { put(frames,false) }
+    strictBody(frames,start,size(ir),{})
+    set(strictScope,1,get(frames,size(ir))[0])
+    strictFunctions(frames,start,size(ir),"")
+}
+
 entries=vec()
 fn interpretFunction(callee,args,depth,at) {
     id=__io("callee",callee,at)
@@ -5783,20 +6287,25 @@ put(kernel,"}\n")
 put(kernel,"fn configure() {\n")
 put(kernel,"    cmd=pathArg(1)\n")
 put(kernel,"    if cmd==0 or pathMatches(cmd,\"--help\") {\n")
-put(kernel,"        say(\"mitq file.mtq | mitq - | mitq build file.mtq [-o output]\\nmitq install webview | mitq install http | mitq install auth | mitq install db | mitq install <file.mtq|HTTPS> | mitq list | mitq remove <name>\\n\")\n")
+put(kernel,"        say(\"mitq [--strict] file.mtq | mitq - | mitq check file.mtq | mitq build [--strict] file.mtq [-o output]\\nmitq install webview | mitq install http | mitq install auth | mitq install db | mitq install <file.mtq|HTTPS> | mitq list | mitq remove <name>\\n\")\n")
 put(kernel,"        quit(0)\n")
 put(kernel,"    }\n")
 put(kernel,"    if pathMatches(cmd,\"list\") or pathMatches(cmd,\"install\") or pathMatches(cmd,\"remove\") { return packageCommand(cmd) }\n")
 put(kernel,"    building=pathMatches(cmd,\"build\")\n")
 put(kernel,"    store(base()+168,building)\n")
+put(kernel,"    checking=pathMatches(cmd,\"check\")\n")
+put(kernel,"    pos=1+building+checking\n")
+put(kernel,"    if pos!=1 { cmd=pathArg(pos) }\n")
+put(kernel,"    strict=pathMatches(cmd,\"--strict\")\n")
+put(kernel,"    if strict { pos=pos+1; cmd=pathArg(pos) }\n")
+put(kernel,"    if cmd==0 { fail(\"Expected a script path\") }\n")
 put(kernel,"    if building {\n")
-put(kernel,"        cmd=pathArg(2)\n")
-put(kernel,"        opt=pathArg(3)\n")
-put(kernel,"        if cmd==0 or (opt!=0 and not pathMatches(opt,\"-o\")) or pathArg(5)!=0 { fail(\"Usage: mitq-native build file.mtq [-o output]\") }\n")
+put(kernel,"        opt=pathArg(pos+1)\n")
+put(kernel,"        if (opt!=0 and not pathMatches(opt,\"-o\")) or pathArg(pos+3)!=0 { fail(\"Usage: mitq build [--strict] file.mtq [-o output]\") }\n")
 put(kernel,"    } else {\n")
-put(kernel,"        if pathArg(2)!=0 { fail(\"Expected a single script path\") }\n")
+put(kernel,"        if pathArg(pos+1)!=0 { fail(\"Expected a single script path\") }\n")
 if os==0 or os==2 {
-put(kernel,"        linuxPrepare() // linux-only\n")
+put(kernel,"        if not checking { linuxPrepare() } // linux-only\n")
 }
 put(kernel,"    }\n")
 put(kernel,"    store(base()+104,cmd)\n")
@@ -5814,7 +6323,7 @@ put(kernel,"                    out=alloc(p-cmd+16)\n")
 put(kernel,"                    copy(out,cmd,p-cmd-4*stride)\n")
 put(kernel,"                    if platform()==1 { appendPath(p-cmd-4*stride+out,\".exe\") }\n")
 put(kernel,"                } else {\n")
-put(kernel,"                    out=pathArg(4)\n")
+put(kernel,"                    out=pathArg(pos+2)\n")
 put(kernel,"                    if out==0 or pathChar(out)==0 { fail(\"Missing output path\") }\n")
 put(kernel,"                    if platform()==1 {\n")
 put(kernel,"                        end=out\n")
@@ -5829,6 +6338,8 @@ put(kernel,"                    }\n")
 put(kernel,"                }\n")
 put(kernel,"                store(base()+120,out)\n")
 put(kernel,"            }\n")
+put(kernel,"            if checking { return integer(2) }\n")
+put(kernel,"            if strict { return integer(3+building) }\n")
 put(kernel,"            return truth(not building)\n")
 put(kernel,"        }\n")
 put(kernel,"        p=p+stride\n")
@@ -7419,6 +7930,7 @@ if not running {
     }
 }
 if tool { set(state,4,2) }
+userStart=size(ir)
 set(state,0,scan(source))
 set(state,1,0)
 if running {
@@ -7427,7 +7939,9 @@ if running {
     if packageName!="" and peek()=="" { error(1,"Пустая библиотека") }
 }
 program(0)
-if running { interpret() } else {
+if runMode==2 or runMode==3 or runMode==4 or strictHeader(source) { checkTypes(userStart) }
+if runMode==2 { __io("write","OK\n") }
+else if running { interpret() } else {
     fnBase=size(ir)+1
     litBase=fnBase+size(symbols)
     objBase=litBase+size(values)

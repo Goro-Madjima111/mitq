@@ -1,0 +1,17 @@
+// @mitq-strict
+record User {
+    name: string,
+    email: string?
+}
+
+fn contact(user: User?): string {
+    if user == null { return "Guest" }
+    if user.email != null and len(user.email) > 0 {
+        return user.email
+    }
+    return user.name
+}
+
+print contact(User { name: "Ani", email: "ani@example.com" })
+print contact(User { name: "Aram", email: null })
+print contact(null)

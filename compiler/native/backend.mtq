@@ -582,6 +582,7 @@ if not running {
     }
 }
 if tool { set(state,4,2) }
+userStart=size(ir)
 set(state,0,scan(source))
 set(state,1,0)
 if running {
@@ -590,7 +591,9 @@ if running {
     if packageName!="" and peek()=="" { error(1,"Пустая библиотека") }
 }
 program(0)
-if running { interpret() } else {
+if runMode==2 or runMode==3 or runMode==4 or strictHeader(source) { checkTypes(userStart) }
+if runMode==2 { __io("write","OK\n") }
+else if running { interpret() } else {
     fnBase=size(ir)+1
     litBase=fnBase+size(symbols)
     objBase=litBase+size(values)

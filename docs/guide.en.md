@@ -400,6 +400,61 @@ This example prints `12`. The pattern `Event.Move(left, _)` binds the first fiel
 
 Run the [example](../examples/variants.mtq) with `mitq examples/variants.mtq` or build it with `mitq build examples/variants.mtq -o Variants`. In VS Code and Cursor, MITQ 0.23.0 suggests cases after `Result.` and parameters after `Result.Ok(`. F12 opens the case declaration. Snippets include `variant`, `match` and `matchexpr`.
 
+### Strict static type checking
+
+Run `mitq check main.mtq` to check a program and its imports without running the program. Success prints `OK` and exits with status 0. On the first error MITQ writes the line number and reason to standard error and exits with status 1. Use `mitq check -` to read source from standard input.
+
+Put `// @mitq-strict` on the first line of the entry file to check it before every run and build. For a single run or build, use `--strict`. Both options apply the same rules across the program. Existing scripts keep their dynamic behavior by default.
+
+```sh
+mitq check examples/strict.mtq
+mitq --strict examples/strict.mtq
+mitq build --strict examples/strict.mtq -o StrictDemo
+```
+
+In this [example](../examples/strict.mtq), both the user and the email address may be missing.
+
+```mitq
+// @mitq-strict
+record User {
+    name: string,
+    email: string?
+}
+
+fn contact(user: User?): string {
+    if user == null { return "Guest" }
+    if user.email != null and len(user.email) > 0 {
+        return user.email
+    }
+    return user.name
+}
+
+print contact(User { name: "Ani", email: "ani@example.com" })
+print contact(User { name: "Aram", email: null })
+print contact(null)
+```
+
+The program prints `ani@example.com`, `Aram` and `Guest` on separate lines. The first branch returns if there is no user. After that branch, `user` has type `User`. The right side of `and` runs only when an email is present, so `len` receives a string.
+
+**Try a diagnostic**
+
+Change `return user.name` to `return user.naem` and run `mitq check` with the file path. MITQ reports the line and `[strict] Неизвестное поле User.naem` (unknown field). Returning `user.email` without checking for `null` would yield `string?` where the function promises `string`. Handle the missing value or make the return type nullable.
+
+**What MITQ checks**
+
+- Record construction, reads and updates, including nested fields and statically known string keys.
+- Arguments, defaults, return values and paths that reach the end of a function without `return`. MITQ checks declared function bodies even if nobody calls them.
+- Variant constructors, payloads bound by `match`, compatible branches, conditions, operators, loops and common built-ins.
+- After `== null` and `!= null` the checker follows branches, early returns and short-circuit `and` and `or`. Assignment can invalidate an earlier check.
+
+**Limits**
+
+Annotations remain optional. MITQ infers types from literals, constructors, assignments and known signatures. Strict mode rejects assigning an incompatible type to a variable of known type. Unannotated function parameters and results, `any`, dynamic keys, calls without known signatures and external library data may remain dynamic. Runtime guards still check values as they enter typed functions and fields. For example, `mitq check` cannot predict whether a user's input will convert to a number.
+
+**VS Code and Cursor**
+
+In MITQ 0.24.0, open a saved `.mtq` file in a trusted workspace and choose **MITQ: Check Types** in the command palette. The first error appears under **Problems**. The `strict` snippet inserts the directive. Set `mitq.checkOnSave` to `strict` (default, files with the directive), `always` or `never`. If the editor cannot find the compiler, set `mitq.executablePath` to the full path to `mitq.exe` or `mitq`.
+
 ## Strings and arrays
 
 String positions count **Unicode code points**. `byteLen` counts UTF-8 bytes. A combined emoji or an accented letter formed with a combining mark can occupy several positions. Searches are case-sensitive and use the exact sequence of code points.

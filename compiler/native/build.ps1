@@ -87,6 +87,7 @@ withForeign=withDb or withAuth
 withHttp=withAuth or (not running and __io("locate",source,"http",0)>=0)
 withWeb=tool or (not running and __io("locate",source,"webview",0)>=0)
 '@
+    $frontend+=[IO.File]::ReadAllText("$PSScriptRoot/strict.mtq").Replace("`r","")+"`n"
     $source=$frontend+"entries=vec()`n"+$vm+"`n"+$tool+"`nos=$Target`nkernel=vec()`n"+($lines -join "`n")+"`n"+$arm+"`n"+$asm
     [IO.File]::WriteAllText("$PWD/$dir/native.mtq",$source)
     $win = $env:OS -eq 'Windows_NT'

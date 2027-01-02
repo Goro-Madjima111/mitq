@@ -104,6 +104,12 @@ print match item { Choice.Some(name) => name, Choice.None => "Guest" }  // Ani
 
 `Choice` has two cases. If you omit `Choice.None`, MITQ reports the missing case before execution. A final `_` arm handles all remaining cases. [Guide](docs/guide.en.md#variants-and-match) · [Example](examples/variants.mtq)
 
+## Strict static type checking
+
+Run `mitq check examples/strict.mtq` to check the program without executing it. Use `mitq --strict main.mtq` or `mitq build --strict main.mtq` to check before running or building. Put `// @mitq-strict` on the first line of the entry file to enable checks every time. [Guide](docs/guide.en.md#strict-static-type-checking) · [Example](examples/strict.mtq)
+
+In VS Code and Cursor, use **MITQ: Check Types** in the command palette.
+
 ## Choose an example
 
 | Goal | Where to start |

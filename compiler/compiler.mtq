@@ -206,6 +206,7 @@ anonymousIds=vec()
 captures=vec()
 boxedLocals=vec()
 parameters=vec()
+signatures=vec()
 requiredArgs=vec()
 imports=vec()
 nominalNames=vec()
@@ -217,7 +218,8 @@ primitiveTypes=["any","number","boolean","string","array","null","function","","
 ir=vec()
 literals=vec()
 values=vec()
-running=__io("run")
+runMode=__io("run")
+running=runMode==true or runMode==2 or runMode==3
 activeLoop=vec()
 put(activeLoop,false)
 activeResult=vec()
@@ -280,6 +282,7 @@ fn intern(t) {
     if id>=0 { return id }
     if t=="input" { set(state,5,true) }
     put(parameters,false)
+    put(signatures,false)
     put(requiredArgs,0)
     put(captures,[])
     put(boxedLocals,[])
@@ -645,7 +648,8 @@ fn checkDefaults(start,args) {
 }
 fn readParams(id) {
     args=[]
-    if take(")") { return args }
+    specs=[]
+    if take(")") { return [args,specs] }
     start=size(ir)
     required=0
     repeat size(get(state,0)) {
@@ -653,6 +657,7 @@ fn readParams(id) {
         name=identifier()
         param=variable(name)
         spec=readAnnotation()
+        specs=append(specs,spec)
         k=0
         repeat len(args) {
             if args[k]==param { error(lineNo(),"Повтор параметра") }
@@ -678,7 +683,7 @@ fn readParams(id) {
             need(")")
             set(requiredArgs,id,required)
             if required<len(args) { checkDefaults(start,args) }
-            return args
+            return [args,specs]
         }
     }
 }
@@ -704,10 +709,11 @@ fn functionBody(id,at) {
     need("(")
     skip=emit("jump",0,0,at)
     start=emit("begin",0,id,at)
-    args=readParams(id)
-    set(parameters,id,args)
+    params=readParams(id)
+    set(parameters,id,params[0])
     parentResult=get(activeResult,0)
     result=readAnnotation()
+    set(signatures,id,[params[1],result])
     if result!=false { result=[result,"Результат функции "+get(symbols,id)] }
     set(activeResult,0,result)
     program(1)
@@ -935,7 +941,8 @@ fn startsMatch() {
     }
     return false
 }
-fn patternBindings(count,at) {
+fn patternBindings(specs,at) {
+    count=len(specs)
     names=[]
     ids=[]
     i=0
@@ -948,7 +955,9 @@ fn patternBindings(count,at) {
                 slot=intern("#match"+str(size(symbols)))
                 names=append(names,key)
                 ids=append(ids,slot)
-                emit(36,i,0,at)
+                tag=0
+                if i<=count and specs[i-1]!=false { tag=specs[i-1][0] }
+                emit(36,i,tag,at)
                 emit(3,0,slot,at)
             }
             if not take(",") { need(")"); break }
@@ -999,7 +1008,7 @@ fn matchBody(depth,at,wantValue) {
             literal(3,key,line)
             emit(20,0,0,line)
             test=emit(12,0,0,line)
-            patternBindings(len(info[1]),line)
+            patternBindings(info[1],line)
         }
         emit(8,0,0,line)
         if wantValue {
@@ -1019,6 +1028,9 @@ fn matchBody(depth,at,wantValue) {
         for key in get(variantCases,family)[0] {
             if not contains(seen,key) { error(at,"В match пропущен случай "+get(nominalNames,family)+"."+key) }
         }
+        // Exhaustiveness makes the last test’s false edge unreachable.
+        row=get(ir,test)
+        set(ir,test,[12,row[1],1,row[3]])
     }
     patchAll(exits)
 }

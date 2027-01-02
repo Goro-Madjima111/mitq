@@ -2,8 +2,8 @@
   "name": "mitq",
   "displayName": "MITQ",
   "publisher": "mitq-local",
-  "version": "0.23.0",
-  "description": "MITQ syntax, variants and pattern matching, typed records, completion, signatures, definition lookup, modules, WebView and backend snippets",
+  "version": "0.24.0",
+  "description": "MITQ strict type checks, syntax, variants and pattern matching, typed records, completion, signatures, definition lookup, modules, WebView and backend snippets",
   "engines": {
     "vscode": "^1.75.0"
   },
@@ -15,6 +15,30 @@
     "Programming Languages"
   ],
   "contributes": {
+    "commands": [
+      {
+        "command": "mitq.check",
+        "title": "MITQ: Check Types",
+        "enablement": "editorLangId == mitq && isWorkspaceTrusted"
+      }
+    ],
+    "configuration": {
+      "title": "MITQ",
+      "properties": {
+        "mitq.checkOnSave": {
+          "type": "string",
+          "enum": ["strict", "always", "never"],
+          "default": "strict",
+          "description": "Run mitq check on save for files starting with // @mitq-strict, for all MITQ files, or never."
+        },
+        "mitq.executablePath": {
+          "type": "string",
+          "scope": "machine",
+          "default": "",
+          "description": "Path to the native MITQ executable. Uses the installed launcher target or PATH when empty."
+        }
+      }
+    },
     "languages": [
       {
         "id": "mitq",

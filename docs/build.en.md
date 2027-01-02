@@ -4,6 +4,8 @@
 
 Run `mitq build main.mtq` to create an executable next to the script. Use `mitq build examples/sequences.mtq -o Sequences` for a custom output path. On Windows run `.\Sequences.exe`. On Unix run `./Sequences`. MITQ protects existing outputs from replacement.
 
+Run `mitq check examples/strict.mtq` to check the program without executing it. Use `mitq --strict main.mtq` or `mitq build --strict main.mtq` to check before running or building. Put `// @mitq-strict` on the first line of the entry file to enable checks every time. If the checker rejects the program, the compiler leaves the output path untouched. [Strict static type checking](guide.en.md#strict-static-type-checking)
+
 The compiler parses the program, resolves imports and emits instructions and executable headers directly. The application contains runtime services for dynamic values, garbage collection, input and output. It can run without MITQ, C or Zig installed. Strings, names and embedded assets can remain readable in a binary. Keep secrets outside the application.
 
 | Target | Format |

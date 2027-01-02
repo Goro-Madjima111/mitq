@@ -50,6 +50,8 @@ chmod +x linux-amd64/mitq
 
 Запустите `mitq examples/variants.mtq` или соберите пример через `mitq build examples/variants.mtq -o Variants`. В обоих режимах MITQ до запуска проверяет, что `match` охватывает все случаи.
 
+Выполните `mitq check examples/strict.mtq` для проверки без запуска. Команды `mitq --strict main.mtq` и `mitq build --strict main.mtq` проверяют типы перед запуском и сборкой. Для постоянной проверки добавьте `// @mitq-strict` в первую строку основного файла.
+
 ## Условия и операторы
 
 Запустите `mitq examples/operators.mtq` или соберите программу командой `mitq build examples/operators.mtq -o Operators`. Она выведет `Grade B` и `Points 20` на отдельных строках.

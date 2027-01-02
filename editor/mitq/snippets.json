@@ -1,4 +1,9 @@
 {
+  "Strict type checking": {
+    "prefix": "strict",
+    "body": ["// @mitq-strict", "$0"],
+    "description": "Enable strict type checking on the first line"
+  },
   "Print": {
     "prefix": "print",
     "body": "print \"$1\"$0"

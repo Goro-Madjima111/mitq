@@ -2,7 +2,7 @@
 
 [Русский](roadmap.md) · [Language guide](guide.en.md)
 
-**Next up is 2.5.4, strict static checks.** Variants and pattern matching are available.
+**Next up is 3.1, diagnostics.** Strict static type checking is available.
 
 **MITQ aims to take a developer from a single file to a desktop app and API with shared data rules.** Use one task application to measure manual edits, errors caught before execution and time to a working build when changing a field. [Blood comparison, baseline and methodology](blood.en.md).
 
@@ -24,11 +24,11 @@ Checked items are available. Open items are proposals. Claims of an advantage re
   - [x] **2.4.1.** Trailing defaults evaluate at call time, left to right, only for missing arguments. Explicit `null` is preserved. [Rules](guide.en.md#default-parameters) · [Example](../examples/defaults.mtq) · [Tests](../tests/test.mjs)
   - [x] **2.4.2.** Pass and return anonymous functions, store them in collections and call them from modules. Errors report the line in the body. [Rules](guide.en.md#anonymous-functions) · [Example](../examples/anonymous.mtq) · [Tests](../tests/freestanding.mjs)
   - [x] **2.4.3.** Lexical closures. Tests cover independent counters, shared state, nested closures and garbage collection after scope exit. [Rules](guide.en.md#lexical-closures) · [Example](../examples/closures.mtq) · [Tests](../tests/freestanding.mjs)
-- [ ] **2.5. Optional types.** Small scripts continue to work without annotations.
+- [x] **2.5. Optional types.** Small scripts continue to work without annotations.
   - [x] **2.5.1.** Parameter and return types. Checks on call and return, `any`, `null`, the `?` suffix, defaults, closures, modules and WebView. [Rules](guide.en.md#optional-function-types) · [Example](../examples/annotations.mtq) · [Tests](../tests/test.mjs)
   - [x] **2.5.2.** Records with named fields, type checks on construction and update, nested values and module support. [Rules](guide.en.md#records) · [Example](../examples/records.mtq) · [Tests](../tests/test.mjs)
   - [x] **2.5.3.** Variants with typed data, exhaustive `match` expressions and statements, arm-local bindings and `_`. [Rules](guide.en.md#variants-and-match) · [Example](../examples/variants.mtq) · [Tests](../tests/test.mjs)
-  - [ ] **2.5.4.** Strict static checks for misspelled fields, incompatible types and unhandled `null`. Keep runtime checks on external data.
+  - [x] **2.5.4.** Strict checks for fields, types and unhandled `null`. Runtime guards remain active. [Rules](guide.en.md#strict-static-type-checking) · [Example](../examples/strict.mtq) · [Tests](../tests/strict.mjs)
 
 ## 3. Errors and standard library
 
@@ -43,7 +43,7 @@ Checked items are available. Open items are proposals. Claims of an advantage re
 
 Work on 4.1 can start after 3.1. Collect baseline data for 4.5 before optimizing. Otherwise follow the order below. Command names are proposals.
 
-- [ ] **4.1. `mitq check` and `mitq fmt`.** Check without running the program and emit text or JSON diagnostics. No application files appear during checking. Formatting twice gives identical output.
+- [ ] **4.1. `mitq check` and `mitq fmt`.** `mitq check` already checks without executing or creating application files and reports the first error as text. Add JSON diagnostics and an idempotent formatter.
 - [ ] **4.2. `mitq test`.** Start with assertions, filters and CI exit codes. Then add substitute files and clocks, generated inputs and replay of saved failures. Compare interpreted and compiled programs.
 - [ ] **4.3. Incremental checking.** Cache by module and dependency. Compare warm and clean results after changing a signature, deleting or renaming a file and fixing a broken edit. Record both timings.
 - [ ] **4.4. Language server.** Reuse the analyzer from 4.1. Preserve completion and definition lookup. Add diagnostics, references, renaming and fixes. A cross-module rename leaves a shadowing local, a comment and a string untouched.

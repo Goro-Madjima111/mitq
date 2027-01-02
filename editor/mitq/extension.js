@@ -327,8 +327,94 @@ function definitionPosition(source, name, cursor) {
   return null;
 }
 
+// Run the compiler directly. Never pass a document path through a shell.
+function checkExecutable(configured) {
+  if (configured) return configured;
+  if (process.platform !== 'win32') return 'mitq';
+  // install.ps1 writes a one-line launcher pointing at the native compiler.
+  try {
+    const launcher = fs.readFileSync(path.join(os.homedir(), '.local', 'bin', 'mitq.cmd'), 'utf8');
+    const match = /^@"([^"\r\n]+\.exe)" %\*\s*$/i.exec(launcher);
+    if (match && path.isAbsolute(match[1])) return match[1];
+  } catch {}
+  return 'mitq.exe';
+}
+
+function checkOnSave(mode, firstLine) {
+  return mode === 'always' || (mode === 'strict' && /^\uFEFF?\/\/ @mitq-strict$/.test(firstLine));
+}
+
+function compilerDiagnostic(text) {
+  const match = /^Строка (\d+)\. (.+)$/mu.exec(text.trim());
+  if (!match) return null;
+  const location = /^\[strict\] ([a-z_][a-z_0-9]*)\.mtq: (.+)$/u.exec(match[2]);
+  return {
+    line: Math.max(0, Number(match[1]) - 1),
+    message: location ? location[2] : match[2].replace(/^\[strict\] /u, ''),
+    module: location?.[1]
+  };
+}
+
+function registerChecks(vscode, context, run = require('node:child_process').execFile) {
+  const {workspace, window} = vscode;
+  const problems = vscode.languages.createDiagnosticCollection('mitq');
+  const pending = new Map();
+  const published = new Map();
+  function clear(doc) {
+    const job = pending.get(doc);
+    pending.delete(doc);
+    job?.child?.kill();
+    const uri = published.get(doc);
+    if (uri) problems.delete(uri);
+    published.delete(doc);
+  }
+  function check(doc, manual) {
+    if (!doc || doc.languageId !== 'mitq' || doc.uri.scheme !== 'file' || doc.isDirty || !workspace.isTrusted) {
+      if (manual) window.showWarningMessage('MITQ: save a .mtq file in a trusted workspace first.');
+      return;
+    }
+    clear(doc);
+    const config = workspace.getConfiguration('mitq', doc.uri);
+    if (!manual && !checkOnSave(config.get('checkOnSave', 'strict'), doc.lineAt(0).text)) return;
+    const job = {};
+    pending.set(doc, job);
+    const exe = checkExecutable(config.get('executablePath'));
+    job.child = run(exe, ['check', doc.uri.fsPath], {timeout: 30000, windowsHide: true, encoding: 'utf8'},
+      (err, stdout, stderr) => {
+        if (pending.get(doc) !== job) return;
+        pending.delete(doc);
+        if (!err) {
+          if (manual) window.showInformationMessage('MITQ: OK');
+          return;
+        }
+        const info = compilerDiagnostic(stderr || stdout);
+        if (!info) {
+          window.showErrorMessage('MITQ: ' + (err.code === 'ENOENT' ?
+            'compiler not found. Set mitq.executablePath.' : stderr.trim() || err.message));
+          return;
+        }
+        const mod = info.module && moduleFile(info.module, path.dirname(doc.uri.fsPath));
+        const uri = mod ? vscode.Uri.file(mod) : doc.uri;
+        const line = mod ? info.line : Math.min(info.line, doc.lineCount - 1);
+        const range = mod ? new vscode.Range(line, 0, line, 10000) : doc.lineAt(line).range;
+        const diagnostic = new vscode.Diagnostic(range, info.message, vscode.DiagnosticSeverity.Error);
+        diagnostic.source = 'MITQ';
+        problems.set(uri, [diagnostic]);
+        published.set(doc, uri);
+        if (manual) window.showErrorMessage('MITQ: ' + (stderr || stdout).trim());
+      });
+  }
+  context.subscriptions.push(problems,
+    vscode.commands.registerCommand('mitq.check', () => check(window.activeTextEditor?.document, true)),
+    workspace.onDidSaveTextDocument(doc => check(doc, false)),
+    workspace.onDidChangeTextDocument(event => clear(event.document)),
+    workspace.onDidCloseTextDocument(clear),
+    { dispose() { for (const doc of pending.keys()) clear(doc); } });
+}
+
 function activate(context) {
   const vscode = require('vscode');
+  registerChecks(vscode, context);
   function declarations(document, name, position) {
     if (!name) return { functions: declarationsAt(document.getText(), document.offsetAt(position)) };
     if (!importedModules(document.getText()).has(name)) return undefined;
@@ -481,6 +567,9 @@ function deactivate() {}
 
 module.exports = {
   activate,
+  registerChecks,
+  checkOnSave,
+  compilerDiagnostic,
   deactivate,
   codeOnly,
   importedModules,

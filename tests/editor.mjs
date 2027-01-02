@@ -140,3 +140,60 @@ const pattern = new RegExp(optional.match,'gu');
 assert.deepEqual([...('fn f(x, count=1, limit = 2)').matchAll(pattern)].map(m=>m[1]), ['count','limit']);
 assert.equal(pattern.test('if (x == 1)'), false);
 console.log('Editor annotations, completions, signatures, definitions, snippets and call positions passed');
+
+const manifest = JSON.parse(read('editor/mitq/package.json'));
+assert.equal(manifest.contributes.commands[0].command,'mitq.check');
+assert.ok(Object.values(snippets).some(s=>s.prefix==='strict' && s.body[0]==='// @mitq-strict'));
+assert.ok(grammar.patterns.some(p=>p.name==='keyword.control.directive.mitq'));
+assert.equal(editor.checkOnSave('strict','\uFEFF// @mitq-strict'),true);
+assert.equal(editor.checkOnSave('strict','// @mitq-strict-other'),false);
+assert.equal(editor.checkOnSave('always','print 42'),true);
+assert.equal(editor.checkOnSave('never','// @mitq-strict'),false);
+assert.deepEqual(editor.compilerDiagnostic('Строка 2. [strict] bad.mtq: Ошибка\n'),
+  {line:1,message:'Ошибка',module:'bad'});
+assert.deepEqual(editor.compilerDiagnostic('Строка 1. [strict] Ожидался тип string, получен number\r\n'),
+  {line:0,message:'Ожидался тип string, получен number',module:undefined});
+assert.equal(editor.compilerDiagnostic('Missing source'),null);
+
+// Exercise the command and lifecycle without launching a VS Code window.
+const jobs = [], issues = new Map(), handlers = {};
+const doc = {
+  languageId:'mitq', isDirty:false, lineCount:2,
+  uri:{scheme:'file', fsPath:'MITQ & test.mtq'},
+  lineAt:i=>({text:i===0?'// @mitq-strict':'print 1 + null',range:{line:i}})
+};
+const api = {
+  workspace:{
+    isTrusted:true,
+    getConfiguration:()=>({get:(key,def)=>key==='executablePath'?'mitq-test':def}),
+    onDidSaveTextDocument:f=>handlers.save=f,
+    onDidChangeTextDocument:f=>handlers.change=f,
+    onDidCloseTextDocument:f=>handlers.close=f
+  },
+  window:{activeTextEditor:{document:doc},showErrorMessage(){},showWarningMessage(){},showInformationMessage(){}},
+  Diagnostic:class {constructor(range,message){Object.assign(this,{range,message});}},
+  DiagnosticSeverity:{Error:0},
+  commands:{registerCommand:(name,f)=>handlers[name]=f},
+  languages:{createDiagnosticCollection:()=>issues}
+};
+editor.registerChecks(api,{subscriptions:[]},(exe,args,options,cb)=>{
+  assert.equal(exe,'mitq-test');
+  assert.deepEqual(args,['check',doc.uri.fsPath]);
+  assert.ok(!options.shell);
+  jobs.push(cb);
+  return {kill(){}};
+});
+handlers.save(doc);
+handlers.change({document:doc});
+jobs[0](new Error(),'','Строка 2. [strict] stale');
+assert.equal(issues.size,0);
+handlers['mitq.check']();
+jobs[1](new Error(),'','Строка 2. [strict] Ошибка');
+assert.equal(issues.get(doc.uri)[0].range.line,1);
+assert.equal(issues.get(doc.uri)[0].message,'Ошибка');
+handlers.close(doc);
+assert.equal(issues.size,0);
+api.workspace.isTrusted=false;
+handlers.save(doc);
+assert.equal(jobs.length,2);
+console.log('Editor strict mode, check command and diagnostic lifecycle passed');

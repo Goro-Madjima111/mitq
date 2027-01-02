@@ -221,6 +221,12 @@ print match item { Choice.Some(name) => name, Choice.None => "Guest" }  // Ani
 
 Тип `Choice` описывает два случая. Если пропустить `Choice.None`, MITQ сообщит об этом до запуска. Ветвь `_` в конце обрабатывает все оставшиеся случаи. [Руководство](docs/guide.md#варианты-и-match) · [Пример](examples/variants.mtq)
 
+### Строгая статическая проверка типов
+
+Выполните `mitq check examples/strict.mtq` для проверки без запуска. Команды `mitq --strict main.mtq` и `mitq build --strict main.mtq` проверяют типы перед запуском и сборкой. Для постоянной проверки добавьте `// @mitq-strict` в первую строку основного файла. [Руководство](docs/guide.md#строгая-статическая-проверка-типов) · [Пример](examples/strict.mtq)
+
+В VS Code и Cursor выберите **MITQ: Check Types** в палитре команд.
+
 ## Интерактивный пример
 
 В PowerShell запустите `mitq examples\scores.mtq`. Введите имя и три оценки по одной на строке. [Программа](examples/scores.mtq) использует ввод с клавиатуры, массивы, логические операторы и функцию вычисления среднего. На Linux и macOS подставьте `examples/scores.mtq` вместо `examples/hello.mtq` в таблице ниже.

@@ -2,6 +2,8 @@
 
 [Русский](selfhost.md) · [Building applications](build.en.md)
 
+The build script includes `compiler/native/strict.mtq` in the compiler. It analyzes the user program’s intermediate instructions before interpretation or code generation. Both paths retain runtime guards. After rebuilding, run `mitq check examples/strict.mtq` in the repository.
+
 A previous MITQ Native executable builds the next generation. The standalone distribution includes `compiler.mtq` next to each platform binary. Keep its `// @mitq-compiler` marker on the first line.
 
 Run these commands inside the extracted platform directory on Windows.
