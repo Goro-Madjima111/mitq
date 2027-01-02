@@ -1,35 +1,37 @@
-# Компиляция MITQ в машинный код
+# Building native applications
 
-Русский · [English](build.en.md)
+[Русский](build.ru.md) · [Language guide](guide.md) · [Self-hosting](selfhost.md)
 
-В каталоге проекта выполните
+In the project directory run
 
 ```sh
 mitq build main.mtq
 ```
 
-Рядом с исходником появится `main.exe` на Windows или `main` на Linux и macOS. Запустите его командой `.\main.exe` в PowerShell или `./main` в терминале Linux и macOS. На другом компьютере достаточно этого файла и системных библиотек для выбранной платформы. Устанавливать MITQ и его пакеты получателю не нужно.
+`main.exe` appears next to the source file on Windows, and `main` on Linux and macOS. Run it with `.\main.exe` in PowerShell or `./main` in a Linux or macOS terminal. On another computer this file and the system libraries for the chosen platform are enough. The recipient does not need to install MITQ or its packages.
 
-Выполните `mitq check examples/strict.mtq` для проверки без запуска. Команды `mitq --strict main.mtq` и `mitq build --strict main.mtq` проверяют типы перед запуском и сборкой. Для постоянной проверки добавьте `// @mitq-strict` в первую строку основного файла. При ошибке проверки компилятор оставляет выходной файл без изменений. [Строгая статическая проверка типов](guide.md#строгая-статическая-проверка-типов)
+Run `mitq build main.mtq` to create an executable next to the script. Use `mitq build examples/sequences.mtq -o Sequences` for a custom output path. On Windows run `.\Sequences.exe`. On Unix run `./Sequences`. MITQ protects existing outputs from replacement.
 
-## Что нужно разработчику
+Run `mitq check examples/strict.mtq` to check the program without executing it. Use `mitq --strict main.mtq` or `mitq build --strict main.mtq` to check before running or building. Put `// @mitq-strict` on the first line of the entry file to enable checks every time. If the checker rejects the program, the compiler leaves the output path untouched. [Strict static type checking](guide.md#strict-static-type-checking)
 
-Возьмите исполняемый файл из `dist` для своей ОС и архитектуры. В него встроены собственный генератор машинного кода MITQ и системные процедуры на MITQ. Для сборки консольной программы достаточно этого файла и исходников программы с её пакетами. Для WebView на Windows сохраните ещё три файла, перечисленные ниже. На macOS компилятор формирует локальную подпись.
+## What a developer needs
 
-Команда `mitq build` работает без Zig, GCC, Clang, заголовков C и доступа к сети. Настройки `MITQ_CC` и `MITQ_SDK` больше не используются. Установите импортируемые пакеты заранее или поместите локальные модули рядом со сценарием.
+Take the executable from `dist` for your OS and architecture. It includes the MITQ machine code generator and the system procedures written in MITQ. To build a console program, this file and the program sources with their packages are enough. For WebView on Windows, keep three more files, listed below. On macOS the compiler creates a local signature.
 
-## Пример с HTML, CSS и JavaScript
+The `mitq build` command works without Zig, GCC, Clang, C headers or network access. The `MITQ_CC` and `MITQ_SDK` settings are no longer used. Install imported packages in advance or place local modules next to the script.
 
-Из корня репозитория соберите [смету проекта](../examples/estimate/main.mtq). На компьютере разработчика пакет достаточно установить один раз.
+## Example with HTML, CSS and JavaScript
+
+From the repository root, build the [project estimate](../examples/estimate/main.mtq). On a developer computer the package only needs to be installed once.
 
 ```sh
 mitq install webview
 mitq build examples/estimate/main.mtq -o Estimate
 ```
 
-Параметр `-o` задаёт имя и путь относительно текущей папки. Windows автоматически добавит расширение `.exe`, если оно отсутствует. Папка назначения должна существовать. Сборщик сохраняет существующий файл без изменений и сообщает об ошибке. Для повторной сборки выберите новое имя или переместите предыдущую версию.
+The `-o` option sets the name and the path relative to the current folder. Windows adds the `.exe` extension automatically when it is missing. The destination folder must exist. The builder leaves an existing file unchanged and reports an error. To build again, choose a new name or move the previous version.
 
-Пример структуры собственного проекта
+Example structure of a custom project
 
 ```text
 my-app/
@@ -40,44 +42,55 @@ my-app/
     app.js
 ```
 
-В MITQ используйте `webview.file("My App", "index.html")`, а в HTML укажите `href="assets/style.css"` и `src="assets/app.js"`. [Вызовы MITQ из JavaScript](bridge.md) работают и после сборки.
+In MITQ use `webview.file("My App", "index.html")`, and in HTML set `href="assets/style.css"` and `src="assets/app.js"`. [Calling MITQ from JavaScript](bridge.md) works after the build as well.
 
-## Состав файла
+## File contents
 
-[Компилятор MITQ](../compiler/native/backend.mtq) проверяет синтаксис, разрешает импорты и передаёт внутреннее представление программы генератору машинного кода. Он записывает инструкции процессора, рассчитывает адреса переходов и выделяет каждой функции собственную точку входа. Вызовы через переменные и из JavaScript используют эти же точки входа. Промежуточные файлы C не создаются. [Самокомпиляция и проверка результата](selfhost.md).
+The [MITQ compiler](../compiler/native/backend.mtq) checks syntax, resolves imports and passes the intermediate representation of the program to the machine code generator. It writes processor instructions, calculates jump addresses and gives each function its own entry point. Calls through variables and from JavaScript use the same entry points. No intermediate C files are created. [Self-hosting and result verification](selfhost.md).
 
-### Динамические программы
+The compiler parses the program, resolves imports and emits instructions and executable headers directly. The application contains runtime services for dynamic values, garbage collection, input and output. It can run without MITQ, C or Zig installed. Strings, names and embedded assets can remain readable in a binary. Keep secrets outside the application.
 
-MITQ формирует PE, ELF или Mach-O с нуля. Ввод пользователя, размер массива, выбор функций и число повторений могут определяться во время исполнения. Для проверки соберите [пример](../examples/dispatch.mtq) и запустите его несколько раз с разными данными. Механизм управления памятью описан в [руководстве Native](native.md).
+### Dynamic programs
 
-Служебный комментарий `// @mitq-standalone` для старого компилятора больше не требуется. Native всегда создаёт самостоятельное приложение. Старый режим предварительного вычисления вывода остался в версии для совместимости. Размеры исполняемых файлов у версий отличаются.
+MITQ builds PE, ELF or Mach-O files from scratch. User input, array size, function choice and iteration count can be determined at run time. To check this, build the [example](../examples/dispatch.mtq) and run it several times with different data. The memory management mechanism is described in the [Native guide](native.md).
 
-В готовом файле нет интерпретатора, массива инструкций MITQ или исходных файлов `.mtq`. Библиотека времени выполнения обслуживает динамические типы, память, ввод и вывод, проверки ошибок и при необходимости WebView. Строковые константы, имена и ресурсы интерфейса могут быть видны при анализе файла. Не храните в них секретные ключи.
+The `// @mitq-standalone` service comment is no longer needed for the old compiler. Native always creates a standalone application. The old output precomputation mode remains in the version kept for compatibility. Executable file sizes differ between versions.
 
-При `import webview` сборщик рекурсивно обходит папку сценария. Он включит **все файлы поддерживаемых типов**, даже если на них нет ссылок. Выделите для приложения отдельную папку.
+The finished file contains no interpreter, no MITQ instruction array and no `.mtq` source files. The runtime library serves dynamic types, memory, input and output, error checks and, when needed, WebView. String constants, names and interface assets can be visible when the file is analyzed. Do not store secret keys in them.
 
-- Страницы и код — HTML, HTM, CSS, JS, MJS, WASM.
-- Изображения — SVG, PNG, JPG, JPEG, WebP, GIF, ICO, AVIF.
-- Шрифты — WOFF, WOFF2, TTF, OTF.
+## Platforms
 
-Сборщик пропускает имена с точкой в начале, символические ссылки и каталог `node_modules`. На Windows он также пропускает скрытые файлы и точки повторной обработки. Внешние адреса не скачиваются. Для автономной работы используйте локальные ресурсы внутри папки проекта. Сборщик не проверяет ссылки в HTML. Проверьте готовую программу отдельно от исходников.
+| Target | Format |
+|---|---|
+| Windows x64 | PE executable with an `.exe` extension |
+| Linux x64 and ARM64 | ELF |
+| macOS Intel and Apple Silicon | Mach-O |
 
-Предел размера архива ресурсов составляет 512 МиБ. Допускается до 16 384 записей, включая каталоги и служебные файлы, и до 32 уровней подкаталогов. При запуске WebView распаковывает ресурсы в отдельную временную папку и удаляет их при штатном завершении. Профиль системного веб-движка может сохраняться. Консольные программы запускаются без распаковки.
+The installed compiler builds for its own target. Produce a separate executable for each OS and architecture. Test the output on each target, including [system WebView requirements](packages.md#runtime-requirements) for desktop apps.
 
-## Платформы
+The command creates an application for the system and architecture of the running MITQ. To release for several platforms, run the build on each of them.
 
-Команда создаёт приложение для системы и архитектуры запущенного MITQ. Для выпуска под несколько платформ запустите сборку на каждой из них.
-
-| Платформа | Результат | Для приложений WebView |
+| Platform | Result | For WebView applications |
 |---|---|---|
 | Windows x64 | PE, `.exe` | Edge WebView2 Runtime |
-| Linux x64 и ARM64 | ELF | Загрузчик glibc, GTK 3 и WebKitGTK 4.1 либо 4.0 |
-| macOS Intel и Apple Silicon | Mach-O | Системные AppKit и WKWebView через Objective-C runtime |
+| Linux x64 and ARM64 | ELF | glibc loader, GTK 3 and WebKitGTK 4.1 or 4.0 |
+| macOS Intel and Apple Silicon | Mach-O | System AppKit and WKWebView through the Objective-C runtime |
 
-В Linux сборщик создаёт статический ELF для консольных программ. Для приложений с `import webview` он добавляет загрузчик ELF и таблицу импорта `dlopen` и `dlsym`. Библиотеки интерфейса загружаются по требованию. Собирать графическое приложение можно без графического сеанса.
+On Linux the builder creates a static ELF for console programs. For applications with `import webview` it adds an ELF loader and an import table for `dlopen` and `dlsym`. Interface libraries are loaded on demand. A graphical application can be built without a graphical session.
 
-На Windows оставьте `WebView2Loader.dll`, `WebView2-LICENSE.txt` и `WebView2-NOTICE.txt` рядом с `mitq.exe` при сборке WebView. Упаковщик добавит их в приложение. Оконные программы без `print` и `input` запускаются без консоли.
+On Windows, keep `WebView2Loader.dll`, `WebView2-LICENSE.txt` and `WebView2-NOTICE.txt` next to `mitq.exe` when building for WebView. The packer adds them to the application. Window programs without `print` and `input` start without a console.
 
-На macOS сборщик завершает сборку локальной подписью ad hoc с помощью собственного расчёта хешей страниц. Подготовка пакета `.app`, подпись Developer ID и нотариальное заверение в команду не входят.
+On macOS the builder finishes the build with a local ad hoc signature using its own page hash calculation. Preparing an `.app` bundle, Developer ID signing and notarization are not part of the command.
 
-[Подробнее о системных зависимостях](packages.md)
+[More about system dependencies](packages.md)
+
+## Bundle a desktop application
+
+```sh
+mitq install webview
+mitq build examples/estimate/main.mtq -o Estimate
+```
+
+With `import webview` the compiler recursively includes supported assets under the script directory, even unreferenced ones. Use an isolated project directory and relative links. The packer skips hidden dot names, symbolic links and `node_modules`. On Windows it also skips hidden files and reparse points. External URLs are not downloaded. Use local assets inside the project folder for offline operation. The packer does not check links in HTML.
+
+Supported assets include HTML, HTM, CSS, JS, MJS, WASM, SVG, PNG, JPG, JPEG, WebP, GIF, ICO, AVIF, WOFF, WOFF2, TTF and OTF. The archive limit is 512 MiB with up to 16,384 entries and 32 directory levels. WebView extracts assets to a temporary directory and cleans them up on normal exit. The browser profile may persist. Console programs start without extraction. Test the program away from its source tree to catch missing assets.

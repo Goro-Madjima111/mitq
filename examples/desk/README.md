@@ -1,45 +1,47 @@
 # MITQ Desk
 
-Мини-рабочий стол в одном окне с пиксельными обоями и видом на Арарат. Все приложения работают локально.
+English · [Русский](README.ru.md)
 
-## Запуск
+A mini desktop in a single window with pixel wallpaper and a view of Ararat. All applications work locally.
 
-Готовый `MITQ-Desk.exe` можно открыть двойным щелчком на Windows x64. Нужен системный Microsoft Edge WebView2 Runtime. Устанавливать MITQ отдельно для запуска EXE не требуется.
+## Running
 
-Чтобы запустить исходники, откройте терминал в корне проекта и выполните
+A ready-made `MITQ-Desk.exe` opens with a double click on Windows x64. It needs the system Microsoft Edge WebView2 Runtime. Installing MITQ separately is not required to run the EXE.
+
+To run the sources, open a terminal in the project root and run
 
 ```sh
 mitq install webview
 mitq examples/desk/main.mtq
 ```
 
-Для сборки одного EXE без консольного окна на Windows используйте PowerShell. Сценарий вызывает MITQ Native, затем устанавливает в заголовке EXE тип приложения Windows GUI. Если файл уже существует, задайте новое имя через `-OutputPath Desk2.exe`.
+To build a single EXE without a console window on Windows, use PowerShell. The script calls MITQ Native, then sets the Windows GUI application type in the EXE header. If the file already exists, specify a new name through `-OutputPath Desk2.exe`.
 
 ```powershell
 .\examples\desk\build.ps1
 .\MITQ-Desk.exe
 ```
 
-На Linux и macOS можно собрать приложение обычной командой MITQ на соответствующей системе. Нужны GTK 3 и WebKitGTK на Linux или WKWebView на macOS. Пример проверен на Windows x64.
+On Linux and macOS you can build the application with the ordinary MITQ command on the corresponding system. It needs GTK 3 and WebKitGTK on Linux or WKWebView on macOS. The example is verified on Windows x64.
 
 ```sh
 mitq build examples/desk/main.mtq -o MITQ-Desk
 ./MITQ-Desk
 ```
 
-## Управление
+## Controls
 
-- Откройте приложение одним щелчком по ярлыку или через меню «Пуск». Перетащите окно за заголовок. Двойной щелчок по заголовку разворачивает окно или возвращает прежний размер.
-- Кнопка приложения на панели задач сворачивает активное окно или выводит его вперёд. Значок монитора справа сворачивает все окна. Повторный щелчок показывает их снова.
-- В «Задачах» нажмите Enter для добавления. Щелчок по тексту отмечает выполнение. При наведении видны кнопки правки и удаления. В списке помещается 80 задач.
-- В «Заметках» можно создать до восьми записей по 3800 символов. Для удаления непустой заметки нажмите корзину дважды.
-- Калькулятор принимает цифры, точку или запятую и операции с клавиатуры. Enter вычисляет результат, Esc очищает ввод. Процент делит текущее число на 100.
-- «Фокус» отсчитывает 25 минут работы, 5 или 15 минут отдыха. Свёрнутый таймер продолжает отсчёт. Закрытие окна таймера сбрасывает его.
-- В «Рисовании» выберите цвет и рисуйте мышью на холсте 32 × 20. Можно отменить до 50 действий, включая очистку холста.
-- Нажмите на часы, чтобы открыть календарь. В «Настройках» меняются оттенок обоев, видимость часов и звук уведомлений.
+- Open an application with one click on its shortcut or through the «Пуск» (Start) menu. Drag the window by its title bar. Double click the title bar to maximize the window or restore its previous size.
+- The application button on the taskbar minimizes the active window or brings it to the front. The monitor icon on the right minimizes all windows. A second click shows them again.
+- In «Задачи» (Tasks), press Enter to add an item. Click the text to mark the task as done. On hover, edit and delete buttons are visible. The list holds 80 tasks.
+- In «Заметки» (Notes) you can create up to eight entries of 3800 characters each. To delete a non-empty note, click the trash bin twice.
+- The calculator accepts digits, a dot or a comma and operations from the keyboard. Enter computes the result, Esc clears the input. Percent divides the current number by 100.
+- «Фокус» (Focus) counts 25 minutes of work, 5 or 15 minutes of rest. A minimized timer keeps counting. Closing the timer window resets it.
+- In «Рисование» (Drawing), choose a color and draw with the mouse on a 32 × 20 canvas. You can undo up to 50 actions, including clearing the canvas.
+- Click the clock to open the calendar. In «Настройки» (Settings) you can change the wallpaper tint, clock visibility and notification sound.
 
-## Данные и код
+## Data and code
 
-Задачи, заметки, последний рисунок и настройки сохраняются в localStorage профиля WebView. При копировании EXE на другой компьютер записи остаются на исходном устройстве. Очистка профиля удалит их. Если хранилище недоступно, внизу появится надпись «Без сохранения».
+Tasks, notes, the last drawing and settings are saved in the localStorage of the WebView profile. When you copy the EXE to another computer, the records stay on the original device. Clearing the profile deletes them. If storage is unavailable, the label «Без сохранения» (No saving) appears at the bottom.
 
-[main.mtq](main.mtq) задаёт список приложений, управляет состоянием окон, обрабатывает задачи, заметки, арифметику, таймер и календарь. [desk.js](desk.js) передаёт действия через `mitq.call`, принимает события `finished`, обрабатывает ввод, рисование и сохранение. Интерфейс описан в [index.html](index.html) и [style.css](style.css), пиксельные значки и часы отрисовывает [icons.js](icons.js).
+[main.mtq](main.mtq) defines the list of applications, manages window state, and handles tasks, notes, arithmetic, the timer and the calendar. [desk.js](desk.js) sends actions through `mitq.call`, receives `finished` events, and handles input, drawing and saving. The interface is described in [index.html](index.html) and [style.css](style.css); pixel icons and the clock are drawn by [icons.js](icons.js).

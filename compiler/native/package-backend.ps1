@@ -32,7 +32,7 @@ try {
     if ($LASTEXITCODE) { throw 'Cannot install auth in the isolated build directory' }
     & $compiler install db
     if ($LASTEXITCODE) { throw 'Cannot install db in the isolated build directory' }
-    foreach ($name in 'main.mtq','README.md','SERVER.md','Caddyfile','Caddyfile.local','api.caddy','mitq-backend.service') {
+    foreach ($name in 'main.mtq','README.md','README.ru.md','SERVER.md','SERVER.ru.md','Caddyfile','Caddyfile.local','api.caddy','mitq-backend.service') {
         [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip,"$root/examples/backend/$name",$name)
     }
     foreach ($target in $targets.Keys) {

@@ -1,92 +1,94 @@
-# Пакеты и настольные приложения MITQ
+# Packages and desktop applications
 
-Русский · [English](packages.en.md)
+[Русский](packages.ru.md) · [English language guide](guide.md)
 
-[Руководство по языку](guide.md) · [Исходники таймера](../examples/desktop)
+[Language guide](guide.md) · [Timer source](../examples/desktop)
 
-## Первое окно
+## First window
 
-Из папки проекта выполните две команды. Установка нужна один раз для пользователя.
+From the project folder run two commands. Installation is needed once per user.
 
 ```sh
 mitq install webview
 mitq examples/desktop/main.mtq
 ```
 
-Программа откроет отдельное окно с таймером. Выберите режим и нажмите «Начать». Пробел ставит таймер на паузу и возобновляет отсчёт. Кнопка «Сбросить» возвращает начальную длительность. После закрытия окна MITQ продолжит выполнение со следующей команды.
+The program opens a separate window with a timer. Choose a mode and press «Начать» (Start). Space pauses and resumes the timer. The «Сбросить» (Reset) button restores the initial duration. After the window closes, MITQ continues with the next command.
 
-Для минимального приложения сохраните этот код в файле `app.mtq` и запустите `mitq app.mtq`.
+For a minimal application save this code in the `app.mtq` file inside a dedicated application folder and run `mitq app.mtq`.
 
 ```mitq
 import webview
 
-title = "Моё приложение"
-page = "<h1>Привет из MITQ!</h1><button onclick='this.textContent=42'>Нажми</button>"
+title = "My application"
+page = "<h1>Hello from MITQ!</h1><button onclick='this.textContent=42'>Press</button>"
 webview.html(title, page, 640, 420)
-print "Окно закрыто"
+print "Window closed"
 ```
 
-В Cursor или VS Code введите `webapp` и выберите шаблон из подсказок. Также есть `wvhtml`, `wvfile`, `wvurl` и `import`.
+In Cursor or VS Code type `webapp` and choose the template from the suggestions. There are also `wvhtml`, `wvfile`, `wvurl` and `import`.
 
-## API webview 1.0.0
+## webview 1.0.0 API
 
-| Функция | Содержимое окна |
+| Function | Window content |
 |---|---|
-| `webview.html("Название", html)` | Строка HTML, которая может содержать стили и JavaScript |
-| `webview.file("Название", "index.html")` | Локальная страница. Относительный путь считается от каталога запускаемого скрипта .mtq |
-| `webview.url("Название", "https://example.org")` | Страница по HTTP или HTTPS |
+| `webview.html("Title", html)` | An HTML string that can contain styles and JavaScript |
+| `webview.file("Title", "index.html")` | A local page. The relative path is resolved from the directory of the running `.mtq` script |
+| `webview.url("Title", "https://example.org")` | A page over HTTP or HTTPS |
 
-В `file`, `url` и `html` можно передать ещё два аргумента — ширину и высоту. Размер по умолчанию 900 × 640. Оба значения должны быть целыми от 200 до 16384. Заголовок и содержимое должны быть строками. При чтении кода из стандартного ввода относительные пути считаются от текущей папки.
+You can pass two more arguments to `file`, `url` and `html`: width and height. The default size is 900 × 640. Both values must be integers from 200 to 16384. The title and content must be strings. When reading code from standard input, relative paths are resolved from the current folder.
 
-В [примере](../examples/desktop/main.mtq) MITQ создаёт окно, а [index.html](../examples/desktop/index.html) содержит вёрстку, стили и обработчики кнопок. Для приложения с несколькими файлами разместите CSS и JS рядом с HTML и подключите их относительными путями. У локальных страниц действуют ограничения браузера для file://. Открывайте только доверенные страницы. Вставляя данные в HTML, учитывайте экранирование.
+In the [example](../examples/desktop/main.mtq) MITQ creates a window, and [index.html](../examples/desktop/index.html) contains the layout, styles and button handlers. For an application with several files, place CSS and JS next to the HTML and link them with relative paths. Browser restrictions for `file://` apply to local pages. Open only trusted pages. When inserting data into HTML, account for escaping.
 
-Открытие окна блокирует основной сценарий до закрытия и возвращает `null`. Пока окно открыто, локальная страница может вызывать функции MITQ через `mitq.call`. Используйте `webview.bind("name", handler)` перед открытием и `webview.emit("event", value)` внутри обработчика. [Руководство по обмену данными](bridge.md).
+Opening a window blocks the main script until the window closes and returns `null`. The built-in bridge is not enabled for `webview.url`. While the window is open, a local page can call MITQ functions through `mitq.call`. Use `webview.bind("name", handler)` before opening and `webview.emit("event", value)` inside a handler. [Data exchange guide](bridge.md).
 
-## Что требуется на компьютере
+## Runtime requirements
 
-[MITQ Native](native.md) управляет окном и мостом через [код на MITQ](../compiler/native/bridge.mtq). Команда `mitq install webview` работает офлайн и регистрирует встроенный пакет в каталоге пользователя. Если webview 1.0.0 уже был включён, повторная установка не требуется. Движок загружается при первом открытии окна. Для консольных скриптов графические библиотеки не нужны.
+[MITQ Native](native.md) controls the window and bridge through [MITQ code](../compiler/native/bridge.mtq). The `mitq install webview` command works offline and registers the built-in package in the user's directory. If webview 1.0.0 was already included, reinstalling is not needed. The engine loads when the first window opens. Graphics libraries are not needed for console scripts.
 
-| Система | Как запустить окно |
+| System | How to open a window |
 |---|---|
-| Windows x64 | Оставьте `WebView2Loader.dll` из dist рядом с `mitq.exe`. Нужен [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/). |
-| macOS Intel и Apple Silicon | MITQ Native напрямую вызывает AppKit и WKWebView через Objective-C runtime. Запускайте из графического сеанса. |
-| Linux x64 и ARM64 | Нужны системный загрузчик glibc, GTK 3, WebKitGTK 4.1 либо 4.0 и графический сеанс X11 или Wayland. |
+| Windows x64 | Leave `WebView2Loader.dll` from dist and both licensing text files next to `mitq.exe`. [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) is required. |
+| macOS Intel and Apple Silicon | MITQ Native calls AppKit and WKWebView directly through the Objective-C runtime. Run from a graphical session. Mac builds are experimental. The ad hoc signature is for local runs and does not replace Developer ID and notarization. |
+| Linux x64 and ARM64 | A glibc system loader, GTK 3, WebKitGTK 4.1 or 4.0 and an X11 or Wayland graphical session are required. |
 
-В Ubuntu 24.04 для системного движка можно выполнить `sudo apt install libwebkit2gtk-4.1-0`. В других дистрибутивах имена пакетов могут отличаться.
+On Ubuntu 24.04 you can run `sudo apt install libwebkit2gtk-4.1-0` for the system engine. Package names may differ on other distributions.
 
-В Linux [обработчики GTK и WebKitGTK](../compiler/native/linux.mtq) выполняются в процессе MITQ. При открытии окна MITQ загружает `libgtk-3.so.0` и ищет `libwebkit2gtk-4.1.so.0`, затем `libwebkit2gtk-4.0.so.37`. Отдельный процесс GJS не запускается. JavaScript самой страницы выполняется в WebKit. Установка `mitq install webview` регистрирует пакет MITQ и не устанавливает библиотеки ОС.
+On Linux MITQ calls GTK and WebKitGTK directly. [The GTK and WebKitGTK handlers](../compiler/native/linux.mtq) run in the MITQ process. When a window opens, MITQ loads `libgtk-3.so.0` and looks for `libwebkit2gtk-4.1.so.0`, then `libwebkit2gtk-4.0.so.37`. No separate GJS process starts. The page's own JavaScript runs in WebKit. GTK and WebKitGTK load when the first window opens. GJS and GObject Introspection bindings are not required. The `mitq install webview` command registers the MITQ package and does not install OS libraries.
 
-Если при запуске появляется сообщение `WebView requires an X11 or Wayland display`, запустите приложение в графическом сеансе. Для тестов без физического дисплея можно использовать `xvfb-run -a mitq examples/desktop/main.mtq`. Приложение останется открытым до закрытия окна.
+If the message `WebView requires an X11 or Wayland display` appears at startup, run the application in a graphical session. For tests without a physical display you can use `xvfb-run -a mitq examples/desktop/main.mtq`. The application stays open until the window closes.
 
-### Перенос на другой компьютер
+Try `mitq examples/desktop/main.mtq` for a timer or `mitq examples/desk/main.mtq` for a small desktop. See [native builds](build.md) to distribute the application.
 
-Выполните `mitq build main.mtq` и передайте получателю [готовое приложение](build.md) для его ОС и архитектуры. Пакеты включены в сборку. Для работы WebView по-прежнему нужен системный движок и графический сеанс.
+### Moving to another computer
 
-Окна используют системные веб-движки с их собственными процессами. На Windows данные профиля WebView2 хранятся в подкаталоге WebView2 каталога MITQ_HOME. Для разных приложений, которым нужны независимые профили, используйте разные каталоги MITQ_HOME.
+Run `mitq build main.mtq` and hand the recipient the [ready application](build.md) for their OS and architecture. Packages are included in the build. WebView still needs the system engine and a graphical session.
 
-## Управление пакетами
+Application windows use system web engines with their own processes. On Windows WebView2 profile data is stored in the WebView2 subdirectory of the `MITQ_HOME` directory. For different applications that need independent profiles, use different `MITQ_HOME` directories.
 
-| Команда | Действие |
+## Package management
+
+| Command | Action |
 |---|---|
-| `mitq install db` | Регистрирует [SQLite и PostgreSQL](../examples/database/README.md). Библиотеки SQLite и libpq загружаются при подключении |
-| `mitq install auth` | Устанавливает [проверку паролей и выпуск JWT](../examples/backend/README.md) без скачивания. На Linux нужны glibc и libcrypto.so.3 |
-| `mitq install http` | Устанавливает [HTTP API с Bearer-авторизацией](../examples/backend/README.md) без скачивания. [Внешний доступ по HTTPS](../examples/backend/SERVER.md) |
-| `mitq install webview` | Регистрирует нативную библиотеку без скачивания |
-| `mitq install examples/packages/geometry.mtq` | Проверяет и копирует однофайловую библиотеку |
-| `mitq install https://example.org/geometry.mtq` | Образец команды загрузки. Укажите реальную прямую HTTPS-ссылку на свой файл. Используется системный curl |
-| `mitq list` | Показывает установленные пакеты |
-| `mitq remove geometry` | Удаляет установленную копию geometry |
-| `mitq remove webview` | Отключает импорт webview. Не удаляет системный движок и данные профиля |
+| `mitq install db` | Registers [SQLite and PostgreSQL](../examples/database/README.md). SQLite and libpq libraries load on connection |
+| `mitq install auth` | Installs [password checking and JWT issuing](../examples/backend/README.md) without downloading. On Linux glibc and libcrypto.so.3 are required |
+| `mitq install http` | Installs [the HTTP API with Bearer authorization](../examples/backend/README.md) without downloading. [External HTTPS access](../examples/backend/SERVER.md) |
+| `mitq install webview` | Registers the native library without downloading |
+| `mitq install examples/packages/geometry.mtq` | Checks and copies a single-file library |
+| `mitq install https://example.org/geometry.mtq` | Sample download command. Specify a real direct HTTPS link to your file. System curl is used |
+| `mitq list` | Shows installed packages |
+| `mitq remove geometry` | Removes the installed copy of geometry |
+| `mitq remove webview` | Disables importing webview. Does not remove the system engine or profile data |
 
-Пакеты доступны из всех проектов текущего пользователя. Стандартный путь — `%USERPROFILE%\.mitq` в Windows и `~/.mitq` на других ОС. Чтобы изолировать проект, задайте `MITQ_HOME` как абсолютный путь к отдельной папке перед установкой и запуском. В PowerShell можно выполнить `$env:MITQ_HOME = "$PWD\.mitq"`.
+Packages are available from all projects of the current user. The default path is `%USERPROFILE%\.mitq` on Windows and `~/.mitq` on other OSes. To isolate a project, set `MITQ_HOME` to an absolute path to a separate folder before installing and running. In PowerShell you can run `$env:MITQ_HOME = "$PWD\.mitq"`.
 
-Для загрузки с частного HTTPS-сервера можно задать MITQ_CA_BUNDLE — путь к доверенному файлу сертификатов CA в PEM. Для обычных адресов оставьте переменную незаданной.
+For downloads from a private HTTPS server you can set `MITQ_CA_BUNDLE` to the path of a trusted CA certificate file in PEM format. For ordinary addresses leave the variable unset. Direct HTTPS links use the system curl: Unix uses `/usr/bin/curl`; Windows uses curl.exe from the system directory. The file limit is 1 MiB.
 
-Публичного реестра и разрешения версий пока нет. По короткому имени доступны webview, http, auth и db. Для установки других библиотек нужен путь или HTTPS-ссылка. Устанавливайте их только из проверенных источников. Проверяется синтаксис, подписи пакетов не проверяются. Повторная установка идентичной копии разрешена. Для замены отличающейся версии сначала удалите старую через `mitq remove имя`.
+There is no public registry or version resolution yet. The short names webview, http, auth and db are available. To install other libraries you need a path or an HTTPS link. Install them only from trusted sources and review third-party code before installing it. Syntax is checked; package signatures are not verified. Reinstalling an identical copy is allowed. To replace a different version, first remove the old one with `mitq remove name`.
 
-## Локальный модуль
+## Local module
 
-Файл `.mtq` рядом с основным скриптом подключается тем же `import`, без установки. Имя файла становится именем модуля, правила имени те же, что у пакета. Локальный файл важнее установленного пакета с тем же именем, а `webview` остаётся только встроенным.
+The `.mtq` file next to the main script is imported with the same `import` without installation. The file name becomes the module name; the name rules are the same as for a package. A local file takes priority over an installed package with the same name, and `webview` remains built-in only.
 
 ```mitq
 // sum.mtq
@@ -102,18 +104,18 @@ import sum
 print sum.sum(1, 2)
 ```
 
-Запустите `mitq examples/check/main.mtq` — выведет 3. Модуль допускает объявления `fn`, `record` и `variant`. Выполняемые команды на верхнем уровне и вложенные импорты не поддерживаются. Файл ищется в папке запускаемого скрипта, а при чтении из стандартного ввода — в текущей папке. Команда `mitq build` включает модули в готовый файл.
+Run `mitq examples/check/main.mtq` — it prints 3. A module allows `fn`, `record` and `variant` declarations. Executable statements at the top level and nested imports are not supported. The file is searched in the folder of the running script, and when reading from standard input, in the current folder. The `mitq build` command includes modules in the ready file.
 
-## Записи в модулях
+## Records in modules
 
-Сохраните в `models.mtq` объявление [записи](guide.md#записи) и функцию.
+Save the [record](guide.md#records) and a function in `models.mtq`.
 
 ```mitq
 record User { name: string }
 fn label(user: User): string { return user.name }
 ```
 
-В соседнем файле `main.mtq` указывайте имя модуля и при создании записи, и в аннотациях.
+In `main.mtq` in the same directory, qualify the record name in literals and type annotations.
 
 ```mitq
 import models
@@ -123,16 +125,16 @@ show(user)        // Ani
 print type(user)  // models.User
 ```
 
-## Варианты в модулях
+## Variants in modules
 
-Объявите тип и функцию в файле `choices.mtq`.
+Define the type and function in `choices.mtq`.
 
 ```mitq
 variant Choice { Some(value: string), None }
 fn sample(): Choice { return Choice.Some("Ani") }
 ```
 
-Создайте рядом файл `main.mtq`. Укажите имя модуля в аннотации типа, при создании значения и в образцах `match`.
+Save `main.mtq` in the same directory. Include the module name in the type annotation, constructor and `match` patterns.
 
 ```mitq
 import choices
@@ -147,13 +149,13 @@ fn show(item: choices.Choice): string {
 print show(choices.sample()), show(choices.Choice.None)
 ```
 
-Команда `mitq main.mtq` выведет `Ani Guest`. [Правила разбора вариантов](guide.md#варианты-и-match)
+Run `mitq main.mtq` to print `Ani Guest`. [Pattern matching rules](guide.md#variants-and-match)
 
-## Своя библиотека
+## Your own library
 
-Имя файла становится именем пакета. Используйте до 64 символов из a–z, цифр и подчёркивания, без цифры в начале. Служебные слова и имя webview зарезервированы. Поддерживается один файл UTF-8 до 1 МиБ, содержащий только объявления функций, записей и вариантов. Вложенные импорты не поддерживаются.
+The file name becomes the package name. Use up to 64 characters from a–z, digits and underscores, with no digit at the start. Reserved words and `webview` are reserved names. One UTF-8 file up to 1 MiB is supported, containing only function, record and variant declarations. Nested imports are not supported.
 
-Пример [geometry.mtq](../examples/packages/geometry.mtq) содержит две функции. После `mitq install examples/packages/geometry.mtq` сохраните такой скрипт в отдельном файле.
+The [geometry.mtq](../examples/packages/geometry.mtq) example contains two functions. After `mitq install examples/packages/geometry.mtq`, save this script in a separate file.
 
 ```mitq
 import geometry
@@ -163,5 +165,4 @@ calculate = geometry.square
 print calculate(6)
 ```
 
-Ожидаемый вывод — 25 и 36. Импорт пишется вне функций и до первого обращения к пакету. Внутри пакета можно вызывать соседние функции по имени. В основном файле указывайте имя пакета перед точкой. При изменении исходника переустановите библиотеку.
-
+The expected output is 25 and 36. The import is written outside functions and before the first reference to the package. Inside a package, neighboring functions can be called by name. In the main file, put the package name before the dot. When you change the source, reinstall the library.

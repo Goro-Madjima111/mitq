@@ -17,10 +17,10 @@ function Add-MITQFile($src,$path,[bool]$executable=$false) {
 }
 try {
     Add-MITQFile 'docs/native.md' 'README.md'
-    Add-MITQFile 'docs/native.en.md' 'README.en.md'
+    Add-MITQFile 'docs/native.ru.md' 'README.ru.md'
     Add-MITQFile 'main.mtq' 'main.mtq'
     foreach ($topic in 'guide','packages','bridge','build','selfhost','native') {
-        foreach ($lang in '', '.en') {
+        foreach ($lang in '', '.ru') {
             $doc="docs/$topic$lang.md"
             Add-MITQFile $doc $doc
         }

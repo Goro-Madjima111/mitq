@@ -1,16 +1,18 @@
-# Внешний доступ к MITQ Tasks по HTTPS
+# External HTTPS access to MITQ Tasks
 
-Клиент подключается к `https://api.example.com`. Caddy принимает TLS-соединение и передаёт запрос на локальный адрес `127.0.0.1:8080`. Для регистрации и входа JWT не требуется. Для остальных маршрутов MITQ проверяет подпись JWT, срок действия и текущие права пользователя. Сервер задач и Caddy запускаются на одной машине. Открывать порт 8080 в интернете не нужно.
+English · [Русский](SERVER.ru.md)
 
-[Клиентские запросы и методы API](README.md) · [Caddyfile](Caddyfile) · [Правила прокси](api.caddy) · [Служба Linux](mitq-backend.service)
+The client connects to `https://api.example.com`. Caddy accepts the TLS connection and forwards the request to the local address `127.0.0.1:8080`. Registration and login do not require a JWT. For other routes MITQ verifies the JWT signature, the expiry and the current user rights. The task server and Caddy run on the same machine. Port 8080 does not need to be opened to the internet.
 
-## 1. Подготовьте сервер
+[Client requests and API methods](README.md) · [Caddyfile](Caddyfile) · [Proxy rules](api.caddy) · [Linux service](mitq-backend.service)
 
-Для примера нужен Linux с systemd, glibc, OpenSSL 3 (`libcrypto.so.3`) и [установленным Caddy со службой](https://caddyserver.com/docs/install). Конфигурация проверена на Caddy 2.11.9. Направьте DNS-запись A домена на сервер. Добавьте AAAA только при рабочем IPv6. Разрешите входящие TCP-соединения на 80 и 443 в сетевом экране сервера и у провайдера. Это нужно для [автоматического HTTPS Caddy](https://caddyserver.com/docs/automatic-https).
+## 1. Prepare the server
 
-Распакуйте `MITQ-Backend.zip` и откройте терминал в его каталоге. Для ARM64 замените `linux-amd64` на `linux-arm64`. В Debian или Ubuntu установите `libsqlite3-0` для SQLite либо `libpq5` для PostgreSQL.
+The example requires Linux with systemd, glibc, OpenSSL 3 (`libcrypto.so.3`) and [Caddy installed with a service](https://caddyserver.com/docs/install). The configuration was tested on Caddy 2.11.9. Point the domain's DNS A record to the server. Add an AAAA record only for working IPv6. Allow incoming TCP connections on 80 and 443 in the server firewall and at the provider. This is required for [Caddy automatic HTTPS](https://caddyserver.com/docs/automatic-https).
 
-**Обновление работающей службы.** Сначала остановите её командой `sudo systemctl stop mitq-backend`. Сохраните резервную копию данных и файла `/etc/mitq/backend.env`. Если в нём уже есть `MITQ_JWT_SECRET`, сохраните этот ключ. Для старой версии с общим `MITQ_API_TOKEN` замените его новым `MITQ_JWT_SECRET`, полученным через `openssl rand -hex 32`. Задайте целевую СУБД до первого запуска. Файл `/var/lib/mitq-backend/mitq-data.json` должен быть доступен службе для [однократного импорта](README.md). Не запускайте старую и новую версии одновременно.
+Unpack `MITQ-Backend.zip` and open a terminal in its directory. For ARM64 replace `linux-amd64` with `linux-arm64`. On Debian or Ubuntu install `libsqlite3-0` for SQLite or `libpq5` for PostgreSQL.
+
+**Updating a running service.** First stop it with `sudo systemctl stop mitq-backend`. Save a backup of the data and the file `/etc/mitq/backend.env`. If it already contains `MITQ_JWT_SECRET`, keep this key. For the old version with a shared `MITQ_API_TOKEN`, replace it with a new `MITQ_JWT_SECRET` obtained via `openssl rand -hex 32`. Set the target DBMS before the first launch. The file `/var/lib/mitq-backend/mitq-data.json` must be accessible to the service for the [one-time import](README.md). Do not run the old and new versions at the same time.
 
 ```sh
 sudo install -m 0755 linux-amd64/MITQ-Backend /usr/local/bin/MITQ-Backend
@@ -18,17 +20,17 @@ sudo install -d -m 0700 /etc/mitq
 sudo install -m 0644 mitq-backend.service /etc/systemd/system/mitq-backend.service
 ```
 
-Только на новой установке создайте файл с ключом. Команда откажется заменить существующий файл.
+On a fresh installation only, create the file with the key. The command refuses to replace an existing file.
 
 ```sh
 sudo sh -c 'set -eC; umask 077; key=$(openssl rand -hex 32); printf "MITQ_JWT_SECRET=%s\n" "$key" > /etc/mitq/backend.env'
 ```
 
-### Выбор хранилища
+### Choosing storage
 
-**SQLite.** Служба работает с `DynamicUser=yes` в каталоге `/var/lib/mitq-backend`. По умолчанию создаётся файл `mitq-data.sqlite3`. Для резервной копии остановите процесс, скопируйте каталог состояния со всеми сопутствующими файлами в защищённое место и снова запустите службу.
+**SQLite.** The service runs with `DynamicUser=yes` in the directory `/var/lib/mitq-backend`. By default the file `mitq-data.sqlite3` is created. For a backup, stop the process, copy the state directory with all accompanying files to a secure place and start the service again.
 
-**PostgreSQL.** Подготовьте базу и роль согласно [руководству](README.md). Через `sudoedit /etc/mitq/backend.env` добавьте строки, подставив свои параметры.
+**PostgreSQL.** Prepare the database and role according to the [guide](README.md). Via `sudoedit /etc/mitq/backend.env` add the lines, substituting your parameters.
 
 ```ini
 MITQ_DATABASE_URL=postgresql:
@@ -39,9 +41,9 @@ PGUSER=tasks_app
 PGCONNECT_TIMEOUT=5
 ```
 
-Для удалённого PostgreSQL укажите DNS-имя сервера, `PGSSLMODE=verify-full` и `PGSSLROOTCERT` с доступным службе файлом доверенного сертификата. TLS в Caddy защищает соединения HTTP-клиентов с API. Подключение к PostgreSQL настраивается отдельно.
+For a remote PostgreSQL specify the server DNS name, `PGSSLMODE=verify-full` and `PGSSLROOTCERT` with a trusted certificate file accessible to the service. TLS in Caddy protects the connections of HTTP clients to the API. The PostgreSQL connection is configured separately.
 
-Если для входа нужен пароль, создайте от имени root файл `/etc/mitq/pgpass` в [формате libpq](https://www.postgresql.org/docs/current/libpq-pgpass.html) с правами `0600`. При поддержке [LoadCredential в systemd](https://www.freedesktop.org/software/systemd/man/latest/systemd.exec.html#LoadCredential=ID:PATH) добавьте через `sudo systemctl edit mitq-backend` следующие строки. Служба получит собственную доступную только ей копию файла.
+If login requires a password, create the file `/etc/mitq/pgpass` as root in the [libpq format](https://www.postgresql.org/docs/current/libpq-pgpass.html) with `0600` permissions. If [LoadCredential in systemd](https://www.freedesktop.org/software/systemd/man/latest/systemd.exec.html#LoadCredential=ID:PATH) is supported, add the following lines via `sudo systemctl edit mitq-backend`. The service receives its own copy of the file accessible only to it.
 
 ```ini
 [Service]
@@ -49,9 +51,9 @@ LoadCredential=pgpass:/etc/mitq/pgpass
 Environment=PGPASSFILE=%d/pgpass
 ```
 
-Для резервного копирования используйте [pg_dump](https://www.postgresql.org/docs/current/backup-dump.html) или штатный механизм вашего сервера PostgreSQL. Включите в резервную копию все три таблицы, в том числе `mitq_meta`.
+For backup use [pg_dump](https://www.postgresql.org/docs/current/backup-dump.html) or the standard mechanism of your PostgreSQL server. Include all three tables in the backup, including `mitq_meta`.
 
-### Запуск
+### Launch
 
 ```sh
 sudo systemctl daemon-reload
@@ -59,19 +61,19 @@ sudo systemctl enable --now mitq-backend
 sudo systemctl status mitq-backend --no-pager
 ```
 
-После обновления проверьте вход и доступ к прежним задачам. Переместите исходный JSON из рабочего каталога в защищённый архив. Переключение между уже заполненными SQL-базами не переносит данные.
+After the update, verify login and access to the previous tasks. Move the original JSON from the working directory to a secure archive. Switching between already populated SQL databases does not migrate data.
 
-Для создания администратора с логином `admin` сгенерируйте пароль командой `openssl rand -hex 24`, добавьте в начало `Admin-` и сохраните пароль в менеджере паролей. Через `sudoedit /etc/mitq/backend.env` добавьте строку `MITQ_ADMIN_PASSWORD=ваш_пароль`, подставив полученное значение. Выполните `sudo systemctl restart mitq-backend`. После успешного запуска удалите строку с паролем и ещё раз перезапустите службу. Переменная учитывается только при создании администратора. Администратору назначаются только задачи старого формата без владельцев.
+To create the administrator with the login `admin`, generate a password with `openssl rand -hex 24`, prepend `Admin-` and store the password in a password manager. Via `sudoedit /etc/mitq/backend.env` add the line `MITQ_ADMIN_PASSWORD=your_password`, substituting the obtained value. Run `sudo systemctl restart mitq-backend`. After a successful launch, remove the password line and restart the service once more. The variable is considered only when creating the administrator. Only old-format tasks without owners are assigned to the administrator.
 
-Проверьте, что доступ без токена закрыт. Ожидается `401` и заголовок `WWW-Authenticate: Bearer`.
+Verify that access without a token is denied. Expect `401` and the header `WWW-Authenticate: Bearer`.
 
 ```sh
 curl -i http://127.0.0.1:8080/health
 ```
 
-## 2. Подключите домен
+## 2. Connect the domain
 
-Замените `api.example.com` своим DNS-именем без протокола, порта и пути. На выделенном сервере команды ниже заменят стандартный Caddyfile после сохранения резервной копии. Если Caddy уже обслуживает другие сайты, добавьте только блок сайта с `import api.caddy` в текущую конфигурацию и сохраните остальные блоки.
+Replace `api.example.com` with your DNS name without protocol, port and path. On a dedicated server the commands below replace the standard Caddyfile after a backup is saved. If Caddy already serves other sites, add only the site block with `import api.caddy` to the current configuration and keep the other blocks.
 
 ```sh
 domain=api.example.com
@@ -80,7 +82,7 @@ sed "s/^.*MITQ_DOMAIN.*{/$domain {/" Caddyfile | sudo tee /etc/caddy/mitq.Caddyf
 sudo caddy validate --config /etc/caddy/mitq.Caddyfile --adapter caddyfile
 ```
 
-После успешной проверки на выделенном сервере выполните
+After a successful check on a dedicated server, run
 
 ```sh
 sudo cp -n /etc/caddy/Caddyfile /etc/caddy/Caddyfile.before-mitq
@@ -89,11 +91,11 @@ sudo systemctl enable --now caddy
 sudo systemctl reload caddy
 ```
 
-В шаблоне можно оставить `{$MITQ_DOMAIN}`, если переменная задана в окружении процесса Caddy. Для ручного запуска из папки конфигурации выполните `MITQ_DOMAIN=api.example.com caddy run --config Caddyfile --adapter caddyfile`. Для другого внутреннего порта задайте одинаковое значение `MITQ_PORT` обеим службам и перезапустите их. Ключ подписи нужен только процессу MITQ.
+In the template you can keep `{$MITQ_DOMAIN}` if the variable is set in the Caddy process environment. For a manual launch from the configuration folder, run `MITQ_DOMAIN=api.example.com caddy run --config Caddyfile --adapter caddyfile`. For a different internal port, set the same `MITQ_PORT` value for both services and restart them. The signing key is needed only by the MITQ process.
 
-## 3. Проверьте доступ с другого компьютера
+## 3. Verify access from another computer
 
-Используйте HTTPS с первого запроса и оставьте проверку сертификата включённой. Для PowerShell 7.2 или новее выполните [пример регистрации и входа](README.md), заменив `$base` на `https://api.example.com`. Для Bash с curl и jq подойдёт такой тест. При повторном запуске пропустите команду регистрации. Пароль и токен передаются через стандартный ввод.
+Use HTTPS from the first request and keep certificate verification enabled. For PowerShell 7.2 or newer run the [registration and login example](README.md), replacing `$base` with `https://api.example.com`. For Bash with curl and jq the following test works. On a repeated run, skip the registration command. The password and token are passed via standard input.
 
 ```bash
 base=https://api.example.com
@@ -110,31 +112,31 @@ printf 'Authorization: Bearer %s\n' "$token" | curl -fsS -H @- "$base/tasks"
 unset token
 ```
 
-Без токена `/health` должен вернуть 401. После входа вы получите `{"status":"ok"}` и список задач. Пароль должен содержать от 15 до 128 печатных ASCII-символов и хотя бы одну английскую букву. JWT действует 15 минут. Не помещайте `MITQ_JWT_SECRET` в JavaScript, HTML или настольное приложение. Регистрация открыта, нагрузка обрабатывается последовательно. Перед открытием сервиса для широкой аудитории ограничьте частоту запросов на входе и оцените лимиты [примера](README.md).
+Without a token `/health` must return 401. After login you receive `{"status":"ok"}` and the task list. The password must contain 15 to 128 printable ASCII characters and at least one English letter. The JWT is valid for 15 minutes. Do not put `MITQ_JWT_SECRET` in JavaScript, HTML or a desktop application. Registration is open, and load is processed sequentially. Before opening the service to a wide audience, rate-limit login requests and review the limits of the [example](README.md).
 
-## 4. Смена ключа и диагностика
+## 4. Key rotation and diagnostics
 
-Для завершения всех сеансов одного пользователя вызовите `POST /auth/logout` с его JWT. Для смены ключа подписи используйте `sudoedit /etc/mitq/backend.env`, замените только значение `MITQ_JWT_SECRET` результатом `openssl rand -hex 32` и выполните `sudo systemctl restart mitq-backend`. Все ранее выданные JWT станут недействительными. Пользователям потребуется войти заново.
+To terminate all sessions of one user, call `POST /auth/logout` with that user's JWT. To rotate the signing key, use `sudoedit /etc/mitq/backend.env`, replace only the `MITQ_JWT_SECRET` value with the result of `openssl rand -hex 32` and run `sudo systemctl restart mitq-backend`. All previously issued JWTs become invalid. Users will need to log in again.
 
-| Симптом | Что проверить |
+| Symptom | What to check |
 |---|---|
-| 401 | Логин и пароль, заголовок Authorization, срок действия JWT, часы сервера, смена роли или ключа |
-| 403 | Права администратора или чужой Origin браузера. Междоменный доступ отключён |
-| 409 | Занятый логин или лимит записей |
-| 413 | Ограничение тела запроса в 64 КиБ |
-| 429 | Подождите до следующего минутного окна входа и регистрации |
-| 502 | Статус службы MITQ, настройки базы, доступность libcrypto.so.3 и библиотеки выбранной СУБД, внутренний порт и журнал `journalctl -u mitq-backend -n 50` |
-| Нет сертификата | DNS, доступность портов и `journalctl -u caddy -n 50` |
+| 401 | Login and password, the Authorization header, JWT expiry, server clock, role or key change |
+| 403 | Administrator rights or a foreign browser Origin. Cross-origin access is disabled |
+| 409 | A taken login or the record limit |
+| 413 | The 64 KiB request body limit |
+| 429 | Wait for the next one-minute login and registration window |
+| 502 | MITQ service status, database settings, availability of libcrypto.so.3 and the library of the chosen DBMS, the internal port and the `journalctl -u mitq-backend -n 50` log |
+| No certificate | DNS, port availability and `journalctl -u caddy -n 50` |
 
-## Локальная проверка TLS без домена
+## Local TLS check without a domain
 
-Запустите сервер по [локальной инструкции](README.md). В другом терминале из каталога с конфигурациями выполните `caddy run --config Caddyfile.local --adapter caddyfile`. Для локального Caddy задайте тот же `MITQ_PORT`, если меняли порт. Адрес `https://localhost:8443` доступен только на этом компьютере. [Локальная конфигурация](Caddyfile.local) отключает установку корневого сертификата в систему. Для curl используйте `--cacert` с файлом `pki/authorities/local/root.crt` из [каталога данных Caddy](https://caddyserver.com/docs/conventions#data-directory).
+Start the server according to the [local guide](README.md). In another terminal, from the directory with the configurations, run `caddy run --config Caddyfile.local --adapter caddyfile`. For the local Caddy, set the same `MITQ_PORT` if you changed the port. The address `https://localhost:8443` is available only on this computer. The [local config](Caddyfile.local) disables installing the root certificate into the system. For curl use `--cacert` with the file `pki/authorities/local/root.crt` from the [Caddy data directory](https://caddyserver.com/docs/conventions#data-directory).
 
-В Linux при стандартном расположении файлов проверьте HTTPS из терминала с действующим JWT в переменной `token`.
+On Linux with the standard file locations, check HTTPS from a terminal with a valid JWT in the `token` variable.
 
 ```sh
 ca="${XDG_DATA_HOME:-$HOME/.local/share}/caddy/pki/authorities/local/root.crt"
 printf 'Authorization: Bearer %s\n' "$token" | curl -fsS -H @- --cacert "$ca" https://localhost:8443/health
 ```
 
-В Windows путь к сертификату обычно начинается с `%APPDATA%\Caddy`. Для публичной службы используйте основной Caddyfile.
+On Windows the certificate path usually starts with `%APPDATA%\Caddy`. For a public service use the main Caddyfile.

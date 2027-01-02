@@ -1,80 +1,80 @@
-# Дорожная карта MITQ
+# MITQ roadmap
 
-Русский · [English](roadmap.en.md)
+[Русский](roadmap.ru.md) · [Language guide](guide.md)
 
-**Следующая задача — 3.1. Диагностика.** Строгая статическая проверка типов доступна.
+**Next up is 3.1, diagnostics.** Strict static type checking is available.
 
-**Цель MITQ** — дать разработчику путь от одного файла до настольного приложения и API с общими правилами данных. Проверим это на одном приложении задач. При изменении поля измерим число ручных правок, ошибки до запуска и время до рабочей сборки. [Сравнение с Blood, исходные данные и методика](blood.md).
+**MITQ aims to take a developer from a single file to a desktop app and API with shared data rules.** Use one task application to measure manual edits, errors caught before execution and time to a working build when changing a field. [Blood comparison, baseline and methodology](blood.md).
 
-Отмеченные пункты уже доступны. Открытые пункты — предложения. Сравнительное преимущество подтверждаем воспроизводимыми измерениями на одной задаче.
+Checked items are available. Open items are proposals. Claims of an advantage require reproducible measurements on the same workload.
 
-## Что уже есть
+## What already exists
 
-- [x] Переменные, числа, строки UTF-8, логические значения, арифметика и сравнения.
-- [x] Условия `if / else if / else`, циклы `repeat`, `while` и `for`, логические операторы с коротким замыканием.
-- [x] Функции, рекурсия, передача функций как значений, массивы, словари и индексы.
-- [x] Консольный ввод и вывод, импорт модулей, установка пакетов.
-- [x] Интерпретатор, прямая компиляция, самосборка компилятора и сборщик мусора.
-- [x] Пакеты `webview`, `http`, `auth` и `db`, примеры настольного приложения и API.
+- [x] Variables, numbers, UTF-8 strings, booleans, arithmetic and comparisons.
+- [x] `if / else if / else` conditions, `repeat`, `while` and `for` loops, logical operators with short-circuit evaluation.
+- [x] Functions, recursion, passing functions as values, arrays, dictionaries and indexes.
+- [x] Console input and output, module import and package installation.
+- [x] Interpreter, direct compilation, compiler self-hosting and garbage collector.
+- [x] `webview`, `http`, `auth` and `db` packages, desktop application and API examples.
 
-Текущее поведение описано в [руководстве](guide.md), [документации MITQ Native](native.md) и [примере сервера](../examples/backend/README.md).
+Current behavior is described in the [guide](guide.md), the [MITQ Native documentation](native.md) and the [server example](../examples/backend/README.md).
 
-## 1. Условия, циклы и операторы
+## 1. Control flow and operators
 
-- [x] **1.1.** Цикл `while` с проверкой логического условия перед каждой итерацией. [Сервер задач](../examples/backend/main.mtq)
-- [x] **1.2.** `break` и `continue` для ближайшего цикла, включая `repeat`. [Пример](../examples/loops.mtq)
-- [x] **1.3.** `for … in` с обходом исходных элементов массива и диапазонами `range` с положительным или отрицательным шагом. [Руководство](guide.md#4-условия-и-циклы)
-- [x] **1.4.** Цепочки `else if`, остаток от деления `%` и сокращённые присваивания `+=`, `-=`, `*=` и `/=` с однократным вычислением каждого индекса. [Пример](../examples/operators.mtq)
+- [x] **1.1.** Add `while` with a boolean condition before each iteration. [Task server](../examples/backend/main.mtq)
+- [x] **1.2.** Add `break` and `continue` for the nearest loop, including `repeat`. [Example](../examples/loops.mtq)
+- [x] **1.3.** Iterate over arrays and integer ranges with `for`, including negative steps. [Example](../examples/loops.mtq) · [Guide](guide.md#conditions-and-loops)
+- [x] **1.4.** Support `else if`, remainder and compound assignments with single evaluation of each index. [Example](../examples/operators.mtq)
 
-Проверки циклов, ветвлений и операторов входят в [тесты интерпретатора и нативных сборок](../tests/test.mjs) и [проверку самосборки и сборщика мусора](../tests/freestanding.mjs).
+The tests for loops, branches and operators are included in the [interpreter and native build tests](../tests/test.mjs) and the [self-hosting and garbage collector check](../tests/freestanding.mjs).
 
-## 2. Типы данных, коллекции и функции
+## 2. Data types, collections and functions
 
-- [x] **2.1.** Словари со строковыми ключами, чтением, записью, удалением и обходом в порядке добавления. Для отсутствующих ключей доступны `has` и `getOr`. [Пример](../examples/dictionaries.mtq) · [Правила](guide.md#словари) · [Тесты](../tests/test.mjs)
-- [x] **2.2.** Значение `null`, проверка типов через `type`, явные преобразования `num` и `str`. [Пример](../examples/types.mtq) · [Правила и отличия от нуля и пустой строки](guide.md#отсутствующее-значение-и-типы) · [Тесты](../tests/test.mjs)
-- [x] **2.3.** Срезы, поиск, замена, разбиение, объединение и удаление для строк и массивов. Длина в кодовых точках Unicode и размер в байтах UTF-8. [Пример](../examples/sequences.mtq) · [Руководство](guide.md#строки-и-массивы) · [English](guide.en.md#strings-and-arrays) · [Тесты](../tests/test.mjs)
-- [x] **2.4. Параметры по умолчанию, анонимные функции и замыкания.** Все три части проверены в интерпретаторе и нативных программах.
-  - [x] **2.4.1.** Значения по умолчанию для последних параметров вычисляются при вызове слева направо только для пропущенных аргументов. Явный `null` сохраняется. [Правила](guide.md#параметры-по-умолчанию) · [Пример](../examples/defaults.mtq) · [Тесты](../tests/test.mjs)
-  - [x] **2.4.2.** Анонимные функции можно передавать, возвращать, хранить в коллекциях и вызывать из модулей. Ошибки в теле содержат номер строки. [Правила](guide.md#анонимные-функции) · [Пример](../examples/anonymous.mtq) · [Тесты](../tests/freestanding.mjs)
-  - [x] **2.4.3.** Лексические замыкания. Проверены независимые счётчики, общее состояние, вложенные функции и сборка мусора после выхода из области видимости. [Правила](guide.md#лексические-замыкания) · [Пример](../examples/closures.mtq) · [Тесты](../tests/freestanding.mjs)
-- [x] **2.5. Необязательные типы.** Простые скрипты продолжают работать без аннотаций.
-  - [x] **2.5.1.** Типы параметров и результата функции. Проверки при вызове и возврате, `any`, `null`, суффикс `?`, значения по умолчанию, замыкания, модули и WebView. [Правила](guide.md#необязательные-типы-функций) · [Пример](../examples/annotations.mtq) · [Тесты](../tests/test.mjs)
-  - [x] **2.5.2.** Записи с именованными полями, проверкой типов при создании и изменении, вложенными значениями и поддержкой модулей. [Правила](guide.md#записи) · [Пример](../examples/records.mtq) · [Тесты](../tests/test.mjs)
-  - [x] **2.5.3.** Варианты с типизированными данными, проверка полноты `match` в выражениях и блоках, локальные имена в ветвях и образец `_`. [Правила](guide.md#варианты-и-match) · [Пример](../examples/variants.mtq) · [Тесты](../tests/test.mjs)
-  - [x] **2.5.4.** Строгая проверка полей, типов и необработанного `null`. Сохранены проверки во время выполнения. [Правила](guide.md#строгая-статическая-проверка-типов) · [Пример](../examples/strict.mtq) · [Тесты](../tests/strict.mjs)
+- [x] **2.1.** Ordered string-key dictionaries with reads, writes, removal, iteration and missing-key handling. For missing keys, `has` and `getOr` are available. [Example](../examples/dictionaries.mtq) · [Rules](guide.md#dictionaries) · [Tests](../tests/test.mjs)
+- [x] **2.2.** `null`, type inspection and explicit number and string conversions. [Example](../examples/types.mtq) · [Rules and differences from zero and the empty string](guide.md#types-and-conversions) · [Tests](../tests/test.mjs)
+- [x] **2.3.** Slice, search, replace, split, join, concatenate and remove. Count Unicode code points separately from UTF-8 bytes. [Reference](guide.md#strings-and-arrays) · [Example](../examples/sequences.mtq) · [Tests](../tests/test.mjs)
+- [x] **2.4. Default parameters, anonymous functions and closures.** All three features have interpreter and native tests.
+  - [x] **2.4.1.** Trailing defaults evaluate at call time, left to right, only for missing arguments. Explicit `null` is preserved. [Rules](guide.md#default-parameters) · [Example](../examples/defaults.mtq) · [Tests](../tests/test.mjs)
+  - [x] **2.4.2.** Pass and return anonymous functions, store them in collections and call them from modules. Errors report the line in the body. [Rules](guide.md#anonymous-functions) · [Example](../examples/anonymous.mtq) · [Tests](../tests/freestanding.mjs)
+  - [x] **2.4.3.** Lexical closures. Tests cover independent counters, shared state, nested closures and garbage collection after scope exit. [Rules](guide.md#lexical-closures) · [Example](../examples/closures.mtq) · [Tests](../tests/freestanding.mjs)
+- [x] **2.5. Optional types.** Small scripts continue to work without annotations.
+  - [x] **2.5.1.** Parameter and return types. Checks on call and return, `any`, `null`, the `?` suffix, defaults, closures, modules and WebView. [Rules](guide.md#optional-function-types) · [Example](../examples/annotations.mtq) · [Tests](../tests/test.mjs)
+  - [x] **2.5.2.** Records with named fields, type checks on construction and update, nested values and module support. [Rules](guide.md#records) · [Example](../examples/records.mtq) · [Tests](../tests/test.mjs)
+  - [x] **2.5.3.** Variants with typed data, exhaustive `match` expressions and statements, arm-local bindings and `_`. [Rules](guide.md#variants-and-match) · [Example](../examples/variants.mtq) · [Tests](../tests/test.mjs)
+  - [x] **2.5.4.** Strict checks for fields, types and unhandled `null`. Runtime guards remain active. [Rules](guide.md#strict-static-type-checking) · [Example](../examples/strict.mtq) · [Tests](../tests/strict.mjs)
 
-## 3. Ошибки и стандартная библиотека
+## 3. Errors and standard library
 
-- [ ] **3.1. Диагностика.** Единый код ошибки, файл, строка, столбец, выделенный фрагмент и стек вызовов. Проверить импортированный модуль с армянскими буквами и эмодзи. Редактор и терминал указывают на одно выражение.
-- [ ] **3.2. Обработка ошибок.** Различать успешный результат, отсутствие значения и ошибку. Дать возможность обработать или передать ошибку дальше. Тест — ошибочная строка ввода не прерывает обработку следующей, открытый ресурс освобождается один раз.
-- [ ] **3.3. Системные операции.** Файлы, каталоги, пути, аргументы, окружение и код завершения. Добавить пример консольного фильтра с UTF-8 и проверить одинаковый вывод на Windows и Unix.
-- [ ] **3.4. Числа и время.** Математика, дата, часы и генератор случайных значений. Тесты подменяют время и фиксируют начальное состояние генератора.
-- [ ] **3.5. Самостоятельный JSON.** Вложенные объекты, массивы, `null` и ошибки с позицией. Повторить проверку чтения и записи без HTTP и сверить поведение с `http.json` на общих данных.
-- [ ] **3.6. Проверка данных по схеме.** Одно описание записи задаёт обязательные поля, допустимые значения и диапазоны. На примере задачи различить отсутствующее поле, `null` и пустой заголовок. Возвращать путь к ошибочному полю, например `tasks[2].title`.
+- [ ] **3.1. Diagnostics.** Share error codes, file, line, column, source highlights and call stacks. Test an imported module with Armenian characters and emoji. Editor and terminal should point to the same expression.
+- [ ] **3.2. Error handling.** Distinguish success, missing values and errors. Let callers recover or propagate a failure. A malformed input line should not stop the next line from being processed. Release an open resource exactly once.
+- [ ] **3.3. System operations.** Files, directories, paths, arguments, environment and exit status. Add a UTF-8 command-line filter and compare output on Windows and Unix.
+- [ ] **3.4. Numbers and time.** Math, dates, clocks and random values. Tests use substitute clocks and reproducible seeds.
+- [ ] **3.5. Standalone JSON.** Support nested objects, arrays, `null` and errors with locations. Round-trip data without HTTP and compare shared fixtures against `http.json`.
+- [ ] **3.6. Schema validation.** Describe required fields, accepted values and ranges once. Distinguish missing fields, `null` and an empty task title. Return the failing path, such as `tasks[2].title`.
 
-## 4. Инструменты и критерии готовности
+## 4. Tools and release criteria
 
-Пункт 4.1 можно начинать после 3.1, а измерения 4.5 — до оптимизации. Остальные пункты сохраняют порядок ниже. Названия команд предварительные.
+Work on 4.1 can start after 3.1. Collect baseline data for 4.5 before optimizing. Otherwise follow the order below. Command names are proposals.
 
-- [ ] **4.1. `mitq check` и `mitq fmt`.** `mitq check` уже проверяет программу без запуска и создания файлов приложения и выводит первую ошибку текстом. Добавить диагностику в JSON и форматирование, которое при повторном запуске не меняет результат.
-- [ ] **4.2. `mitq test`.** Начать с проверок результата, фильтра тестов и кода завершения для CI. Затем добавить подмену файлов и часов, генерацию входов и повтор сбоя по сохранённому примеру. Сверять интерпретатор и исполняемый файл.
-- [ ] **4.3. Инкрементальная проверка.** Кэшировать результаты по модулю и зависимостям. После изменения сигнатуры, удаления или переименования файла и исправления ошибки результат должен совпадать с чистой проверкой. Замерять время обеих проверок.
-- [ ] **4.4. Языковой сервер.** Использовать анализатор из 4.1. Сохранить подсказки и переход к определению, добавить диагностику, поиск ссылок, переименование и исправления. Проверить переименование между модулями без изменения одноимённой локальной переменной, комментария и строки.
-- [ ] **4.5. Производительность.** Зафиксировать исходные измерения по [методике сравнения](blood.md#как-сравнивать-результаты). При 10 000 последовательных добавлениях целевой объём копирования существующих ссылок в массив без других владельцев — менее 1 МиБ вместо 399 960 000 байт в `f9f73be`. Проверить рост от 1 000 до 100 000, старые копии и активные итераторы. Публиковать также время и пиковую память.
-- [ ] **4.6. Воспроизводимые проекты.** Манифест, фиксированные версии компилятора и зависимостей, проверка содержимого, установка из локального кэша. Две чистые сборки на одной платформе дают совпадающие файлы, а изменённая зависимость отклоняется с понятной ошибкой.
-- [ ] **4.7. Проверка выпуска.** Консольная утилита, настольное приложение и API. Запустить на Windows x64, Linux x64/ARM64 и macOS Intel/Apple Silicon. Отдельно отметить проверки структуры без запуска. Проверить самосборку, старые примеры, длительную работу сборщика мусора и совпадение вывода двух режимов.
+- [ ] **4.1. `mitq check` and `mitq fmt`.** `mitq check` already checks without executing or creating application files and reports the first error as text. Add JSON diagnostics and an idempotent formatter.
+- [ ] **4.2. `mitq test`.** Start with assertions, filters and CI exit codes. Then add substitute files and clocks, generated inputs and replay of saved failures. Compare interpreted and compiled programs.
+- [ ] **4.3. Incremental checking.** Cache by module and dependency. Compare warm and clean results after changing a signature, deleting or renaming a file and fixing a broken edit. Record both timings.
+- [ ] **4.4. Language server.** Reuse the analyzer from 4.1. Preserve completion and definition lookup. Add diagnostics, references, renaming and fixes. A cross-module rename leaves a shadowing local, a comment and a string untouched.
+- [ ] **4.5. Performance.** Establish a baseline using the [measurement protocol](blood.md#measuring-progress). For 10,000 appends to an unaliased array, target less than 1 MiB of existing references copied, down from 399,960,000 bytes in `f9f73be`. Check scaling from 1,000 to 100,000, previous copies and active iterators. Publish elapsed time and peak memory as well.
+- [ ] **4.6. Reproducible projects.** Add a manifest, pinned compiler and dependency versions, content verification and offline installation from cache. Two clean builds on the same platform match. Reject altered dependencies with an actionable error.
+- [ ] **4.7. Release checks.** Run a CLI utility, desktop app and API on Windows x64, Linux x64/ARM64 and macOS Intel/Apple Silicon. Report structure-only checks separately. Check self-hosting, existing examples, long-running GC and matching output across execution modes.
 
-## 5. Приложения и экосистема
+## 5. Applications and ecosystem
 
-- [x] **MITQ Database** — SQLite и PostgreSQL, параметры запросов и транзакции. [API заметок](../examples/database/README.md) · [Тесты](../tests/native-db.mjs)
-- [x] **MITQ Tasks** — пользователи, роли, версии сеансов и задачи в SQL, однократный перенос из JSON. [Инструкция](../examples/backend/README.md) · [Тесты](../tests/native-http.mjs)
-- [ ] **5.1. Параллельные задачи.** Группы задач, тайм-ауты, отмена, каналы и ограничение нагрузки. После выхода из блока не остаётся работающих дочерних задач. Медленный запрос не блокирует быстрый. Проверить отмену с управляемыми часами.
-- [ ] **5.2. Веб-приложения.** Маршруты, параметры пути, обработчики, проверка тела и ответы об ошибках. Схема из 3.6 порождает OpenAPI и клиент. Перенести API задач, сохранив проверку ролей и тесты обоих SQL-драйверов.
-- [ ] **5.3. Общая модель для рабочего стола и API.** После 5.2 расширить мост WebView словарями и проверяемыми вызовами. Один экран задач работает с локальным SQLite и через HTTP с сервером PostgreSQL. Тесты сверяют данные, ошибки и поведение старого клиента при изменении схемы. Не дублировать правила проверки в JS. Права доступа контролирует сервер.
-- [ ] **5.4. Интерфейс и разработка.** Компоненты, состояние, события и перезагрузка интерфейса с сохранением формы. Проверить ввод с клавиатуры, смену масштаба и отсутствие повторных подписок.
-- [ ] **5.5. Доставка.** Каталог пакетов с версиями, шаблоны проекта и публикация серверного приложения. Проверить развёртывание из зафиксированных зависимостей и возврат к предыдущей версии на тестовом сервере.
-- [ ] **5.6. Другие платформы.** Сначала WebAssembly с вызовами из JS и одинаковыми тестами чистых функций. Затем прототипы для Android и iOS с отдельной проверкой на устройствах.
+- [x] **MITQ Database** supports SQLite and PostgreSQL, parameters and transactions. [Notes API](../examples/database/README.md) · [Tests](../tests/native-db.mjs)
+- [x] **MITQ Tasks** stores users, roles, session versions and tasks in SQL and migrates legacy JSON data. [Setup](../examples/backend/README.md) · [Tests](../tests/native-http.mjs)
+- [ ] **5.1. Concurrent tasks.** Task groups, timeouts, cancellation, channels and load limits. No child task survives scope exit. A slow request does not stall a fast one. Test cancellation with a controlled clock.
+- [ ] **5.2. Web applications.** Routes, path parameters, handlers, body validation and error responses. Generate OpenAPI and a client from the schema in 3.6. Migrate the task API while retaining role checks and tests for both SQL drivers.
+- [ ] **5.3. Shared desktop and API model.** After 5.2, support dictionaries and validated calls in the WebView bridge. One task screen works with local SQLite or a PostgreSQL server over HTTP. Compare data, errors and old client behavior after schema changes. Avoid duplicating validation rules in JS. Keep authorization on the server.
+- [ ] **5.4. UI development.** Components, state, events and UI reload that preserves form data. Test keyboard interaction, scaling and duplicate subscriptions.
+- [ ] **5.5. Distribution.** A versioned registry, project templates and server deployment. Test deployment from pinned dependencies and rollback on a staging server.
+- [ ] **5.6. Other platforms.** Start with WebAssembly, JS interop and matching pure function tests. Then prototype Android and iOS with separate device tests.
 
-## Как отмечать прогресс
+## Tracking progress
 
-Для каждого изменения нужны пример, тесты успешного и ошибочного сценариев, сопоставление двух режимов и обновления [русского](guide.md) и [английского](guide.en.md) руководств. Для синтаксиса обновляем [расширение](../editor/mitq), для компилятора проверяем [самосборку](selfhost.md). После проверки ставим `[x]` в обеих картах, добавляем ссылку на доказательство и обновляем следующий шаг. Частично выполненный пункт остаётся открытым.
+Each change needs an example, success and failure tests, comparison across execution modes and updates to the [Russian](guide.ru.md) and [English](guide.md) guides. Update the [extension](../editor/mitq) for syntax changes and check [self-hosting](selfhost.md) for compiler changes. After verification, mark `[x]` in both roadmaps, link the evidence and update the next action. Keep partial work open.

@@ -1,74 +1,78 @@
-# Как писать программы на MITQ
+# Programming in MITQ
 
-Русский · [English](guide.en.md)
+[Русский](guide.ru.md) · English · [Getting started](../README.md) · [Examples](../examples)
 
-[Запуск на вашей системе](../README.md) · [Готовые программы](../examples)
+## Your first program
 
-## 1. Первая программа
-
-Откройте [main.mtq](../main.mtq) или создайте такой файл в своей папке. Выберите кодировку UTF-8 и сохраните его.
+Open [main.mtq](../main.mtq) or create a file in your folder. Choose UTF-8 encoding and save it. The following example can be saved as `hello.mtq`.
 
 ```mitq
 name = "Alex"
-print "Привет, " + name + "!"
+print "Hello, " + name + "!"
 ```
 
-В терминале из папки с файлом выполните `mitq main.mtq`. Если команда не установлена, в корне проекта на Windows работает и `.\dist\mitq.exe main.mtq`. Для Linux и macOS возьмите команду из [таблицы запуска](../README.md) и замените путь к примеру на `main.mtq`.
+Run `mitq hello.mtq` in the same directory, or `mitq main.mtq` if you saved the file under that name. If you have not put MITQ on your PATH, use the executable for your platform from the [installation guide](../README.md). On Windows at the project root, `.\dist\mitq.exe main.mtq` also works. For Linux and macOS take the command from the launch table in [README](../README.md) and replace the example path with `main.mtq`.
 
-На экране появится `Привет, Alex!`. Измените значение name, сохраните файл и повторите запуск.
+This prints `Hello, Alex!`. Change the value of `name`, save the file and run again. Run `mitq build hello.mtq -o Hello` to produce a standalone application. On Windows run `.\Hello.exe`. On Linux or macOS run `./Hello`. Choose a fresh output name for each build because MITQ protects existing files.
 
-## 2. Переменные и вывод
+## Variables and output
 
-Первое присваивание создаёт переменную. Следующие меняют её значение. Тип определяется по значению. Регистр важен, поэтому `price` и `Price` — два разных имени. Начинайте имена с буквы или подчёркивания. Дальше можно использовать цифры. Для команд и логических значений зарезервированы `if`, `else`, `print`, `repeat`, `while`, `for`, `in`, `break`, `continue`, `true`, `false`, `null`, `fn`, `return`, `and`, `or`, `not` и `import`. Если в старой программе именами служили `while`, `for`, `in`, `break` или `continue`, переименуйте их.
+Assignment creates a variable or changes its value. The type is determined by the value. Names are case-sensitive, so `price` and `Price` are two different names. Start a name with a letter or underscore and use digits only after the first character. Use `//` for a line comment or `/* ... */` for a block comment. Separate statements with line breaks or semicolons.
+
+The language reserves `if`, `else`, `repeat`, `while`, `for`, `in`, `break`, `continue`, `fn`, `return`, `print`, `import`, `and`, `or`, `not`, `true`, `false` and `null`. Built-in function names are unavailable for user function declarations. If an older program used `while`, `for`, `in`, `break` or `continue` as names, rename them.
 
 ```mitq
 price = 120
 count = 3
 total = price * count
 paid = false
-print "Стоимость", total, "Оплачено", paid
+print "Total", total, "Paid", paid
 ```
 
-Получится `Стоимость 360 Оплачено false`. Команда print ставит пробел между аргументами и завершает строку. Чтобы соединить две строки без пробела, используйте плюс. Для вывода текста вместе с числом используйте запятую.
+`print` inserts spaces between arguments and ends with a newline. The example prints `Total 360 Paid false`. Use `+` to concatenate strings without a space. To output text together with a number, use a comma.
 
-| Тип | Примеры | Особенности |
+| Type | Examples | Notes |
 |---|---|---|
-| Число | `42`, `-2.5`, `1e3` | Двойная точность, дробная часть через точку |
-| Строка | `"Hello"`, `""` | Двойные кавычки, текст UTF-8 |
-| Логическое значение | `true`, `false` | Можно передать в if |
+| Number | `42`, `-2.5`, `1e3` | Double precision, fractional part with a dot |
+| String | `"Hello"`, `""` | Double quotes, UTF-8 text |
+| Boolean | `true`, `false` | Can be passed to `if` |
 
-В строках работают `\n` для переноса строки, `\t` для табуляции, `\"` для кавычки и `\\` для обратной косой черты. Поддерживаются также коды символов, например `\u0410`.
+Strings support `\n` for newline, `\t` for tab, `\"` for a quote and `\\` for a backslash. Escapes include `\u0410` and byte escapes such as `\x00`. Use double quotes for text.
 
-### Отсутствующее значение и типы
+## Types and conversions
 
-Запишите `null`, когда значение пока неизвестно. Ноль, пустая строка и `false` — самостоятельные значения.
+The language determines a value type from the value itself. Use `type` to inspect it and `num` or `str` to convert values.
+
+### Missing value and types
+
+Write `null` when the value is not known yet. Zero, an empty string and `false` are separate values. Assign `null` explicitly when no value is available yet.
 
 ```mitq
 price = null
 if price == null {
-    print "Цена пока неизвестна"
+    print "The price is not known yet"
 }
 price = 0
 print price == null, "" == null, false == null  // false false false
 ```
 
-Условие `if` принимает только логическое значение. Пишите `if price != null`, чтобы включить в расчёт и нулевую цену. Для ещё не объявленной переменной вызов `type(missing)` выдаёт ошибку. Чтобы заранее создать переменную без значения, напишите `price = null`.
+The `if` condition accepts only a boolean value. Write `if price != null` to include a zero price in the calculation. For an undeclared variable, `type(missing)` produces an error. To create a variable without a value in advance, write `price = null`.
 
-`type(value)` возвращает строку с именем типа. Проверяйте её с помощью `==` или `!=`.
+`type(value)` returns a string with the type name. Check it with `==` or `!=`.
 
-| Пример | Результат `type(...)` |
+| Example | Result of `type(...)` |
 |---|---|
 | `null` | `"null"` |
-| `42` или `2.5` | `"number"` |
-| `true` или `false` | `"boolean"` |
-| `"42"` или `""` | `"string"` |
+| `42` or `2.5` | `"number"` |
+| `true` or `false` | `"boolean"` |
+| `"42"` or `""` | `"string"` |
 | `[1, 2]` | `"array"` |
 | `{"id": 1}` | `"dictionary"` |
-| `len` или имя пользовательской функции | `"function"` |
-| Экземпляр [записи](#записи) `User` | `"User"` или полное имя вроде `"models.User"` |
-| `Result.Ok(42)` или `Result.Pending` | Имя [варианта](#варианты-и-match) `"Result"` |
+| `len` or a user function name | `"function"` |
+| An instance of the [record](#records) `User` | `"User"` or a qualified name such as `"models.User"` |
+| `Result.Ok(42)` or `Result.Pending` | The [variant](#variants-and-match) name `"Result"` |
 
-В словаре `null` может быть значением существующего ключа. `getOr` использует запасное значение только при отсутствии ключа.
+In a dictionary, `null` can be the value of an existing key. `getOr` uses the fallback only when the key is absent.
 
 ```mitq
 user = {"city": null}
@@ -76,42 +80,42 @@ print has(user, "city"), getOr(user, "city", "Unknown")  // true null
 print has(user, "age"), getOr(user, "age", 0)             // false 0
 ```
 
-### Преобразование в число и строку
+### Converting to number and string
 
-`num(value)` принимает число, строку с числом или логическое значение. Число сохраняется, `true` становится `1`, `false` становится `0`. В строках допустимы пробелы по краям, знак, десятичная точка и показатель степени. `num("")`, `num("12,5")` и `num("12px")` вызывают ошибку. Для `null`, массивов, словарей, записей и функций преобразование в число не определено.
+`num(value)` accepts a number, a string with a number, or a boolean value. A number is preserved, `true` becomes `1` and `false` becomes `0`. Numeric strings can contain surrounding whitespace, a sign, a decimal point and an exponent. `num("2.5e2")` returns `250`. `num("")`, `num("12,5")` and `num("12px")` cause errors. For `null`, arrays, dictionaries, records and functions, conversion to a number is undefined. Trailing junk also causes an error.
 
 ```mitq
 value = " 12.50 "
 if type(value) == "string" {
     value = num(value)
 }
-print "Цена " + str(value)   // Цена 12.5
+print "Price " + str(value)   // Price 12.5
 print num(true), num(false)  // 1 0
 print num("2.5e2")           // 250
 ```
 
-`str(value)` возвращает текст, который вывел бы `print`, без перевода строки. Сама функция ничего не выводит. Например, `str(null)` возвращает строку `"null"`, а `type(str(null))` возвращает `"string"`. Для массивов и словарей результат предназначен для чтения человеком. Передавайте данные в API через `http.json`.
+`str(value)` returns the text that `print` would produce for a single value, without writing a newline or printing anything. For example, `str(null)` returns the string `"null"`, and `type(str(null))` returns `"string"`. For arrays and dictionaries the result is intended for human reading. Pass data to APIs through `http.json`.
 
-Полный [пример с ценами](../examples/types.mtq) запускается командой `mitq examples/types.mtq`. В Cursor и VS Code расширение MITQ 0.16.0 предлагает шаблоны `null`, `ifnull`, `type`, `iftype`, `num` и `str`. В шаблоне `iftype` нажмите Tab после имени переменной и выберите тип из списка.
+Run the full [price example](../examples/types.mtq) with `mitq examples/types.mtq`. In Cursor and VS Code, version 0.16.0 of the MITQ extension offers the templates `null`, `ifnull`, `type`, `iftype`, `num` and `str`. In the `iftype` template, press Tab after the variable name and choose a type from the list.
 
-**Совместимость.** В старых программах вывод пустого результата функции изменился с `nil` на `null`. Если вы использовали `null` как имя переменной или объявляли собственные функции `type` и `str`, переименуйте их. Вызов `db.null()` по-прежнему работает и возвращает `null`.
+**Compatibility.** In older programs, the printed result of an empty function changed from `nil` to `null`. If you used `null` as a variable name or declared your own `type` and `str` functions, rename them. The call `db.null()` still works and returns `null`.
 
-## 3. Вычисления и сравнение
+## Expressions
 
-Операции перечислены от более высокого приоритета к более низкому.
+Operators are listed from higher priority to lower. Operators in the same row associate left to right for binary expressions. Parentheses override precedence.
 
-| Операция | Значение |
+| Operators | Meaning |
 |---|---|
-| `f(x)`, `a[i]` | Вызов функции и индексирование |
-| `-x`, `not x`, `!x` | Смена знака и логическое отрицание |
-| `*`, `/`, `%` | Умножение, деление и остаток от деления |
-| `+`, `-` | Сложение и вычитание чисел, объединение строк и массивов через плюс |
-| `<`, `>`, `<=`, `>=` | Сравнение чисел |
-| `==`, `!=` | Равенство и неравенство |
-| `and`, `&&` | Логическое И |
-| `or`, `\|\|` | Логическое ИЛИ |
+| `f(x)`, `a[i]` | Call or index |
+| `-x`, `not x`, `!x` | Negate a number or invert a boolean |
+| `*`, `/`, `%` | Multiply, divide, take a remainder |
+| `+`, `-` | Add or subtract numbers, concatenate strings or arrays with `+` |
+| `<`, `<=`, `>`, `>=` | Compare numbers |
+| `==`, `!=` | Test equality or inequality |
+| `and`, `&&` | Short-circuit AND |
+| `or`, `\|\|` | Short-circuit OR |
 
-Скобки меняют порядок вычислений. Операции одного приоритета выполняются слева направо. Значения разных типов при проверке на равенство считаются разными.
+Parentheses change the order of evaluation. Operators of the same precedence run left to right. Values of different types are considered different in equality checks.
 
 ```mitq
 print 2 + 3 * 4, (2 + 3) * 4
@@ -119,7 +123,7 @@ print 5 / 2
 print "5" == 5, 5 != 2
 ```
 
-Результат
+Result
 
 ```text
 14 20
@@ -127,11 +131,11 @@ print "5" == 5, 5 != 2
 false true
 ```
 
-Дроби могут округляться. Например, сумма 0.1 и 0.2 выводится как 0.30000000000000004. Для точного учёта небольших денежных сумм удобно хранить целые копейки.
+Numbers use double precision. Fractions can round. `0.1 + 0.2` prints `0.30000000000000004`. For exact accounting of small money amounts, store whole kopecks.
 
-### Остаток от деления
+### Remainder of division
 
-Оператор `%` работает с целыми и дробными числами. При вычислении остатка MITQ отбрасывает дробную часть частного. Ненулевой остаток имеет знак делимого. Нулевой делитель вызывает ошибку, как и при `/`.
+The `%` operator works with integers and fractional numbers. When computing the remainder, MITQ discards the fractional part of the quotient. A nonzero remainder has the sign of the dividend. A zero divisor causes an error, as with `/`.
 
 ```mitq
 print 17 % 5, -7 % 3, 7 % -3   // 2 -1 1
@@ -140,9 +144,9 @@ print 2 + 7 % 4 * 3             // 11
 print 12 % 2 == 0               // true
 ```
 
-### Сокращённые присваивания
+### Compound assignment
 
-Сначала задайте начальное значение через `=`. Команды `+=`, `-=`, `*=` и `/=` меняют уже существующую переменную, элемент массива или значение словаря. Правая часть вычисляется целиком. Для двух строк или двух массивов `+=` присоединяет второе значение к первому.
+First set an initial value with `=`. The commands `+=`, `-=`, `*=` and `/=` change an existing variable, array element or dictionary value. The right side is evaluated in full. For two strings or two arrays, `+=` appends the second value to the first. These assignments also work with existing dictionary entries.
 
 ```mitq
 total = 10
@@ -155,36 +159,59 @@ title += " Native"
 print title, total
 ```
 
-В `items[index()] += bonus()` MITQ один раз вызывает `index()`, читает выбранный элемент, затем вызывает `bonus()` и записывает сумму по тому же индексу. Для вложенных массивов каждый индекс вычисляется один раз слева направо. Если индекс выходит за границы массива, выполнение остановится до вызова `bonus()`.
-
-## 4. Условия и циклы
-
-В [order.mtq](../examples/order.mtq) программа складывает цены трёх товаров и применяет скидку 10 процентов, если сумма достигла 300.
+In `items[index()] += bonus()`, MITQ calls `index()` once, reads the selected element, then calls `bonus()` and writes the sum to the same index. For nested arrays, each index is evaluated once from left to right before evaluating the right-hand side. If the index is outside the array bounds, execution stops before `bonus()` is called.
 
 ```mitq
-// Сколько стоит заказ?
+items = [10, 20]
+items[0] += 2 * 4
+items += [30]
+print items  // [18, 20, 30]
+```
+
+## Conditions and loops
+
+In [order.mtq](../examples/order.mtq), the program adds the prices of three items and applies a 10 percent discount when the total reaches 300.
+
+```mitq
+// What does the order cost?
 price = 120
 total = 0
 repeat 3 {
     total = total + price
 }
 if total >= 300 {
-    print "Итого со скидкой", total * 0.9
+    print "Total with discount", total * 0.9
 } else {
-    print "Итого", total
+    print "Total", total
 }
 ```
 
-Вывод — `Итого со скидкой 324`. Замените 3 на 2, чтобы увидеть другую ветку и результат `Итого 240`.
+The output is `Total with discount 324`. Replace `3` with `2` to see the other branch and the result `Total 240`.
 
-- repeat вычисляет число повторений один раз перед циклом. Ноль пропускает тело. Отрицательное или дробное число вызывает ошибку.
-- `if` и `else if` принимают только `true` или `false`. Ветку `else` можно опустить.
-- Фигурные скобки обязательны для блоков. Внутри можно писать другие условия и циклы.
-- Блоки условий и циклов используют переменные окружающего кода. Переменная, созданная только внутри пропущенного блока, останется неопределённой.
+- `repeat` evaluates the repetition count once before the loop. Zero skips the body. A negative or fractional number causes an error.
+- `if` and `else if` accept only `true` or `false`. The `else` branch may be omitted.
+- Braces are required for blocks. Inside you can write other conditions and loops.
+- Condition and loop blocks use variables from the surrounding code. A variable created only inside a skipped block remains undefined.
 
-### Несколько условий
+Conditions require booleans. MITQ checks each `else if` in order and skips the remaining conditions after the first match. The final `else` is optional. Braces are required. Boolean operators stop once the result is known, so `len(items) > 0 and items[0] > 0` works for empty arrays. `repeat n` evaluates a nonnegative integer count once. `while` checks its condition before every iteration. `break` exits the nearest loop and `continue` skips to its next iteration.
 
-Записывайте `else if` двумя словами. MITQ проверяет условия сверху вниз. После первого истинного условия он выполняет его блок и пропускает все следующие проверки. Если ни одно условие не подошло, выполняется блок `else`, когда он есть.
+```mitq
+n = 0
+repeat 3 { n += 1 }
+while n > 0 {
+    print n
+    n -= 1
+}
+for i in range(0, 10, 2) {
+    if i == 2 { continue }
+    if i >= 8 { break }
+    print i
+}
+```
+
+### Several conditions
+
+Write `else if` as two words. MITQ checks conditions from top to bottom. After the first true condition it executes its block and skips all following checks. If no condition matches, the `else` block runs when present.
 
 ```mitq
 score = 85
@@ -199,14 +226,15 @@ if score >= 90 {
 }
 ```
 
-Здесь программа выведет только `B`. В [operators.mtq](../examples/operators.mtq) оценка зависит от среднего балла. Попробуйте изменить значения в массиве `scores` и снова запустить `mitq examples/operators.mtq`.
+Here the program prints only `B`. In [operators.mtq](../examples/operators.mtq) the grade depends on the average score. Try changing the values in the `scores` array and run `mitq examples/operators.mtq` again.
 
-В Cursor и VS Code с расширением MITQ шаблон `ifelif` вставляет всю цепочку, `elif` добавляет ветку, а `mod` вставляет выражение с `%`. Для `+=`, `-=`, `*=` и `/=` используйте соответственно `addset`, `subset`, `mulset` и `divset`. Переключайтесь между полями клавишей Tab.
-- Отступы служат для удобства чтения. Точка с запятой между командами необязательна. Комментарии пишутся после `//` или между `/*` и `*/`.
+In Cursor and VS Code with the MITQ extension, the `ifelif` template inserts the whole chain, `elif` adds a branch, and `mod` inserts an expression with `%`. For `+=`, `-=`, `*=` and `/=` use `addset`, `subset`, `mulset` and `divset` respectively. Switch between fields with Tab.
 
-### Цикл while
+- Indentation is for readability. A semicolon between commands is optional. Comments are written after `//` or between `/*` and `*/`.
 
-`while` проверяет условие перед каждой итерацией. Если оно сразу ложно, тело не выполнится ни разу. Как и в `if`, условие должно давать `true` или `false`.
+### The while loop
+
+`while` checks its condition before every iteration. If it is immediately false, the body never runs. As in `if`, the condition must give `true` or `false`.
 
 ```mitq
 count = 3
@@ -216,9 +244,9 @@ while count > 0 {
 }
 ```
 
-Этот цикл выведет 3, 2 и 1. Для обработки запросов сервера подходит `while true { ... }`. Убедитесь, что цикл должен работать постоянно или что из него можно выйти.
+This loop prints 3, 2 and 1. `while true { ... }` suits handling server requests. Make sure that the loop should run continuously or that it can be exited.
 
-### Обход массива и управление циклом
+### Iterating an array and loop control
 
 ```mitq
 scores = [80, 105, 90, -1, 100]
@@ -229,14 +257,16 @@ for score in scores {
 }
 ```
 
-Вывод — 80 и 90. Значение 105 пропускается. При встрече с −1 цикл завершается, поэтому 100 программа уже не читает.
+The output is 80 and 90. The value 105 is skipped. When -1 is reached the loop ends, so the program does not read 100.
 
-- `for` вычисляет выражение после `in` один раз перед обходом. Элементы идут в исходном порядке. Если изменить массив или присвоить ему новое значение внутри цикла, текущий обход продолжится по исходным элементам.
-- Каждая итерация присваивает очередной элемент переменной цикла. После выхода сохраняется её последнее значение, включая присваивания из тела цикла. Если массив пуст, прежнее значение переменной не меняется, а новое имя остаётся неопределённым.
-- `break` завершает ближайший цикл. `continue` пропускает остаток его тела. В `while` снова проверяется условие, в `for` выбирается следующий элемент, в `repeat` учитывается уже начатое повторение.
-- Вложенный цикл обрабатывает свои `break` и `continue` независимо от внешнего. Вне цикла обе команды вызывают ошибку до запуска программы. Команда `return` завершает всю функцию.
+- `for` evaluates the expression after `in` once before traversal. Elements follow the original order. If you change the array or assign it a new value inside the loop, the current traversal continues over the original elements.
+- Each iteration assigns the next element to the loop variable. After exit its last value is kept, including assignments from the loop body. If the array is empty, the previous value of the variable does not change, and a new name remains undefined.
+- `break` ends the nearest loop. `continue` skips the rest of its body. In `while` the condition is checked again, in `for` the next element is selected, and in `repeat` the repetition already started counts.
+- A nested loop handles its own `break` and `continue` independently of the outer loop. Outside a loop both commands cause an error before the program starts. The `return` command ends the entire function.
 
-### Целочисленные диапазоны
+`for value in source` evaluates the source once. It visits array elements, dictionary keys or Unicode code points in order. Reassigning the source variable does not change the ongoing traversal. After the loop the variable retains its last assigned value. An empty source leaves a previous value untouched.
+
+### Integer ranges
 
 ```mitq
 for i in range(3, 0, -1) {
@@ -244,23 +274,25 @@ for i in range(3, 0, -1) {
 }
 ```
 
-| Запись после `in` | Значения |
+| Form after `in` | Values |
 |---|---|
 | `range(4)` | 0, 1, 2, 3 |
 | `range(2, 5)` | 2, 3, 4 |
 | `range(2, 8, 2)` | 2, 4, 6 |
 | `range(3, 0, -1)` | 3, 2, 1 |
-| `range(5, 5)` или `range(3, 0)` | Пустой диапазон |
+| `range(5, 5)` or `range(3, 0)` | Empty range |
 
-Начало по умолчанию равно 0, шаг равен 1. Конечная граница исключается. Если шаг направлен от конечной границы, тело пропускается. Аргументы вычисляются один раз слева направо и должны быть целыми числами от −9007199254740991 до 9007199254740991. Нулевой шаг вызывает ошибку.
+The start defaults to 0 and the step to 1. The end bound is exclusive. If the step points away from the end bound, the body is skipped. Arguments are evaluated once from left to right and must be integers from -9007199254740991 to 9007199254740991. A zero step causes an error.
 
-Запись `range(...)` сразу после `in` задаёт правило обхода без создания массива. В обычных выражениях `range` остаётся доступным именем. Для обхода массива, который возвращает ваша собственная функция `range`, используйте `for item in (range(3)) { print item }`.
+The form `range(...)` directly after `in` defines the traversal rule without creating an array. In ordinary expressions `range` remains an accessible name. To traverse an array returned by your own function `range`, use `for item in (range(3)) { print item }`.
 
-В [примере loops.mtq](../examples/loops.mtq) можно попробовать все эти команды. Расширение MITQ для Cursor и VS Code предлагает шаблоны `while`, `for`, `forrange`, `break` и `continue`.
+`range(stop)` starts at zero. `range(start, stop)` defaults to step one. The stop is always exclusive. For a countdown use `for i in range(3, 0, -1)`. Bounds and steps must be safe integers, and the step must be nonzero. The range form directly after `in` generates positions as needed.
 
-## 5. Функции
+In [loops.mtq](../examples/loops.mtq) you can try all these commands. The MITQ extension for Cursor and VS Code offers the templates `while`, `for`, `forrange`, `break` and `continue`.
 
-Объявите функцию через `fn`, перечислите параметры в круглых скобках и верните результат через `return`.
+## Functions
+
+Declare a function with `fn`, list the parameters in parentheses and return the result with `return`.
 
 ```mitq
 fn discount(price, percent) {
@@ -270,15 +302,23 @@ fn discount(price, percent) {
 print discount(200, 15)
 ```
 
-Результат — 170. Именованные функции объявляются на верхнем уровне файла. Можно вызвать функцию до её объявления, из другой функции или рекурсивно. В интерпретаторе глубина вызовов ограничена 128 уровнями. Параметры без значения по умолчанию обязательны.
+The result is 170. Named functions are declared at the top level of the file. You can call a function before its declaration, from another function or recursively. In the interpreter the call depth is limited to 128 levels. Parameters without a default value are required.
 
-Параметры локальны для вызова. Присваивание создаёт локальную переменную, если во внешней функции нет переменной с таким именем. Вложенная функция может читать и менять [захваченные переменные](#лексические-замыкания). Глобальную переменную можно читать, пока одноимённая локальная не получила значение.
+Declare named functions at the top level. Parameters are local to each call. Assignment creates a local unless an enclosing function already binds the name. Nested functions can read and update [captured variables](#lexical-closures). A function can read a global until it assigns a local variable with the same name. `return` exits immediately, including from nested loops. An empty return or reaching the end produces `null`. If the result is not needed, call the function as a separate command. For an early exit without a value write `return;`.
 
-`return` сразу завершает вызов, в том числе из цикла. Если результат не нужен, вызовите функцию отдельной командой. При завершении без результата функция возвращает `null`. Для досрочного выхода без значения пишите `return;`.
+```mitq
+fn square(x) { return x * x }
+fn apply(operation, value) { return operation(value) }
+print apply(square, 5), apply(len, ["a", "b"])  // 25 2
+```
 
-### Параметры по умолчанию
+Pass a function by name. Parentheses call it. A function can return another function, call itself recursively, or be stored in an array or dictionary. Parameters without defaults are required.
 
-После имени параметра можно написать `=` и выражение. В функции ниже `price` обязателен. Если не передать количество, оно равно единице. Если не передать итоговую сумму, функция вычислит её по цене и количеству.
+`return` ends the call immediately, including from a loop. When a function finishes without a result it returns `null`.
+
+### Default parameters
+
+Write `=` followed by an expression after a parameter name. In this example `price` is required. Omitting `count` selects one item. Omitting `total` calculates it from the price and count.
 
 ```mitq
 fn receipt(price, count = 1, total = price * count) {
@@ -290,9 +330,9 @@ print receipt(250, 3)       // 750
 print receipt(250, 3, 700)  // 700
 ```
 
-Аргументы передаются по позиции. Пропустить можно только последние параметры со значениями по умолчанию. Вызовы `receipt()`, `receipt(250, , 700)` и `receipt(250, 3, 700, 1)` ошибочны. Все обязательные параметры должны идти до первого необязательного.
+Arguments are positional. Only trailing parameters with defaults may be omitted. Calls such as `receipt()`, `receipt(250, , 700)` and `receipt(250, 3, 700, 1)` are errors. Put all required parameters before the first optional one.
 
-MITQ вычисляет пропущенные значения при каждом вызове слева направо. Можно ссылаться на предыдущие параметры и доступные глобальные переменные, вызывать функции и создавать коллекции. Ссылка на сам параметр или на параметр справа вызывает ошибку при разборе программы. Новый литерал массива или словаря создаётся заново при каждом вычислении.
+MITQ evaluates missing defaults at call time from left to right. Expressions can read earlier parameters and available globals, call functions or create collections. Referencing the current parameter or a later parameter in a default is a parse error. Array and dictionary literals create fresh values on each evaluation.
 
 ```mitq
 fn fallback() {
@@ -304,16 +344,16 @@ fn label(name = fallback()) { return name }
 show = label
 print show("Ani")  // Ani
 print show(null)   // null
-print show()       // Choosing a default, затем Guest на новой строке
+print show()       // Choosing a default, then Guest on a new line
 ```
 
-Если аргумент передан, его значение сохраняется, даже когда это `null`, `false`, `0` или `""`. Выражение по умолчанию в этом случае не выполняется. Те же правила действуют при вызове через переменную, импортированный модуль и [из JavaScript](bridge.md).
+Supplying any value, including `null`, `false`, `0` or `""`, skips evaluation of the default. The same rules apply to calls through variables, imported modules and [JavaScript](bridge.md).
 
-Запустите `mitq examples/defaults.mtq` или соберите [пример](../examples/defaults.mtq) командой `mitq build examples/defaults.mtq -o Defaults`. В VS Code и Cursor с расширением MITQ 0.22.0 шаблон `fndef` создаёт функцию с необязательным параметром. Подсказка после `(` или запятой показывает полную сигнатуру. Автодополнение функции модуля вставляет только обязательные аргументы.
+Run `mitq examples/defaults.mtq` or build the [example](../examples/defaults.mtq) with `mitq build examples/defaults.mtq -o Defaults`. In VS Code and Cursor, version 0.22.0 of the MITQ extension provides the `fndef` snippet. Type `(` or a comma to see the full signature. Module completions insert only required arguments.
 
-### Как передать функцию другой функции
+### Passing a function to another function
 
-Имя без скобок обозначает саму функцию. Скобки запускают её с указанными аргументами.
+A name without parentheses denotes the function itself. Parentheses run it with the given arguments.
 
 ```mitq
 fn square(x) {
@@ -329,15 +369,15 @@ print calculate(4)
 print apply(square, 5)
 ```
 
-Программа выведет 16 и 25 на отдельных строках. Вызов `apply(square, 5)` передаёт функцию square в параметр operation. Если написать `apply(square(5), 5)`, в operation попадёт число 25, и попытка вызвать его завершится ошибкой.
+The program prints 16 and 25 on separate lines. The call `apply(square, 5)` passes the function `square` into the parameter `operation`. If you write `apply(square(5), 5)`, `operation` receives the number 25, and trying to call it ends with an error.
 
-Можно передавать и встроенные функции, например `apply(len, [1, 2])` вернёт 2. Функцию можно вернуть через `return square` и вызвать результат через `choose(true)(8)`. В массиве `operations = [square, len]` вызов `operations[0](3)` вернёт 9. Локальная переменная или параметр с тем же именем имеет приоритет над объявленной функцией.
+You can also pass built-in functions; for example, `apply(len, [1, 2])` returns 2. A function can be returned through `return square`, and the result called through `choose(true)(8)`. In the array `operations = [square, len]`, the call `operations[0](3)` returns 9. A local variable or parameter with the same name takes priority over the declared function.
 
-Полный пример — [functions.mtq](../examples/functions.mtq). Запустите `mitq examples/functions.mtq` из корня проекта.
+The full example is [functions.mtq](../examples/functions.mtq). Run `mitq examples/functions.mtq` from the project root.
 
-### Анонимные функции
+### Anonymous functions
 
-Выражение `fn(x) { return x * 2 }` создаёт функцию без имени. Её можно сохранить в переменной, передать как аргумент или вернуть из другой функции. Тело выполняется только при вызове.
+The expression `fn(x) { return x * 2 }` creates a function without a name. Assign it to a variable, pass it as an argument or return it from another function. The body runs only when called.
 
 ```mitq
 fn apply(value, transform) {
@@ -353,30 +393,30 @@ print steps[1](steps[0](5))             // 13
 print steps[1](10, 4)                   // 14
 ```
 
-Вызов `steps[0](5)` даёт 10. Затем `steps[1]` прибавляет 3 по умолчанию. Для немедленного вызова можно писать `print fn(x) { return x * 2 }(6)`. Без `return` результат равен `null`.
+Here `steps[0](5)` produces 10. Then `steps[1]` adds the default value of 3. You can also call a function immediately with `print fn(x) { return x * 2 }(6)`. Omitting `return` produces `null`.
 
-Анонимная функция может читать глобальные переменные и захватывать локальные переменные внешней функции. При ошибке внутри функции MITQ указывает строку в её теле.
+Anonymous functions can read globals and capture variables from enclosing functions. Errors inside a function report the line in its body.
 
-#### Вызов из модуля
+#### Calling a function from a module
 
-Сохраните в `transforms.mtq` именованную функцию, которая вызывает переданную операцию.
+Save this named function in `transforms.mtq`. It calls the operation supplied by the caller.
 
 ```mitq
 fn apply(value, transform) { return transform(value) }
 ```
 
-В соседнем `main.mtq` передайте операцию при вызове. Команда `mitq main.mtq` выведет 42.
+Pass the operation from `main.mtq` in the same directory. Running `mitq main.mtq` prints 42.
 
 ```mitq
 import transforms
 print transforms.apply(21, fn(x) { return x * 2 })
 ```
 
-Запустите [готовый пример](../examples/anonymous.mtq) командой `mitq examples/anonymous.mtq` или соберите его через `mitq build examples/anonymous.mtq -o Anonymous`. В VS Code и Cursor расширение MITQ 0.22.0 добавляет шаблон `fnanon`. Для `double = fn(x) { … }` редактор показывает параметры при вводе `double(` и поддерживает переход к присваиванию по F12.
+Run the [example](../examples/anonymous.mtq) with `mitq examples/anonymous.mtq` or compile it with `mitq build examples/anonymous.mtq -o Anonymous`. In VS Code and Cursor, MITQ 0.22.0 adds the `fnanon` snippet. After `double = fn(x) { … }`, type `double(` for signature help or press F12 on a call to jump to the assignment.
 
-### Лексические замыкания
+### Lexical closures
 
-Замыкание — функция, которая сохраняет доступ к переменным из места своего создания. Например, `counter` завершается сразу после `return`, а возвращённая функция продолжает читать и менять `count`.
+A closure is a function that retains access to variables where it was created. For example, after `counter` returns, the returned function can still read and update `count`.
 
 ```mitq
 fn counter(start = 0) {
@@ -392,9 +432,9 @@ second = counter(10)
 print first(), first(), second(), first(3)  // 1 2 11 5
 ```
 
-Каждый вызов `counter` создаёт отдельную переменную `count`. Если присвоить `alias = first`, обе переменные будут вызывать один и тот же счётчик. В конце примера `alias()` вернёт 6.
+Each call to `counter` creates a separate `count`. Assigning `alias = first` gives you another reference to the same counter. At the end of this example, `alias()` would return 6.
 
-Две функции из одного вызова могут работать с общей переменной. Здесь `add` меняет параметр `balance`, а `read` видит новый баланс.
+Two functions from one call can share a variable. Here `add` updates the parameter `balance` and `read` sees the new balance.
 
 ```mitq
 fn wallet(balance) {
@@ -409,18 +449,18 @@ account["add"](25)
 print account["read"]()  // 125
 ```
 
-**Правила области видимости**
+**Scope rules**
 
-- MITQ ищет переменную в ближайшей внешней функции по месту объявления. Место вызова на выбор переменной не влияет. Одноимённый параметр внутренней функции скрывает внешнюю переменную.
-- Область видимости охватывает всю функцию. После создания замыкания можно изменить захваченную переменную, и при следующем вызове замыкание прочитает её текущее значение. Обычное присваивание и `+=` меняют ту же переменную.
-- Внутри функции цикл `for` использует одну переменную на все итерации. Чтобы сохранить разные значения, на каждой итерации вызывайте функцию, которая принимает значение параметром и возвращает замыкание.
-- Сборщик мусора освобождает недоступные замыкания и захваченные данные, в том числе при циклических ссылках.
+- MITQ resolves names in the nearest enclosing function at the point of definition. The caller variables have no effect. A parameter with the same name shadows the outer binding.
+- Scope covers the entire function. A closure sees changes made after its creation. Both assignment and `+=` update the same captured variable.
+- Inside a function, a `for` loop shares one loop variable across iterations. For independent values, call a function on each iteration that takes the value as a parameter and returns a closure.
+- The garbage collector reclaims unreachable closures and captured data, including cycles.
 
-Запустите [оба примера](../examples/closures.mtq) через `mitq examples/closures.mtq` или соберите их командой `mitq build examples/closures.mtq -o Closures`. В VS Code и Cursor расширение MITQ 0.22.0 добавляет шаблон `fnclosure`. F12 на `count` внутри замыкания ведёт к присваиванию во внешней функции. Для `first(` редактор подсказывает `step = 1`.
+Run [both examples](../examples/closures.mtq) with `mitq examples/closures.mtq` or compile them with `mitq build examples/closures.mtq -o Closures`. MITQ 0.22.0 for VS Code and Cursor adds the `fnclosure` snippet. Press F12 on `count` inside the closure to find the outer assignment. Type `first(` to see `step = 1`.
 
-### Необязательные типы функций
+### Optional function types
 
-После имени параметра можно указать его тип. Тип результата пишется после закрывающей скобки. Любую из этих аннотаций можно пропустить. Существующий код без аннотаций продолжает работать.
+Write a parameter type after its name and the return type after the closing parenthesis. You can omit any of the annotations. Existing unannotated code keeps its behavior.
 
 ```mitq
 fn total(price: number, count: number = 1): number {
@@ -436,21 +476,21 @@ print total(250), total(250, 3)  // 250 750
 print label(), label("Ani")      // Guest Ani
 ```
 
-Тип и обязательность аргумента задаются отдельно. Параметр `name: string?` принимает строку или `null`. Чтобы его можно было **пропустить**, нужно значение по умолчанию, например `name: string? = null`. Параметр `count: number = 1` можно пропустить, но явный `null` вызовет ошибку.
+Nullability and argument omission are separate. A parameter declared as `name: string?` accepts a string or `null`. To **omit** the argument, supply a default such as `name: string? = null`. You can omit `count: number = 1`, but passing `null` explicitly causes an error.
 
-| Аннотация | Какие значения подходят |
+| Annotation | Accepted values |
 | --- | --- |
-| `number`, `string`, `boolean` | Число, строка или логическое значение соответственно |
-| `array`, `dictionary` | Массив или словарь. Элементы и поля проверяйте отдельно |
-| `User`, `models.User` | Экземпляр указанного типа [записи](#записи) |
-| `Result`, `choices.Choice` | Любой случай указанного [варианта](#варианты-и-match) |
-| `function` | Любая вызываемая функция, в том числе встроенная или замыкание. Сигнатура самой функции не проверяется |
-| `null` | Только `null`. Подходит для функций без результата |
-| `any` или отсутствие аннотации | Любое значение, включая `null` |
+| `number`, `string`, `boolean` | A number, string or boolean respectively |
+| `array`, `dictionary` | An array or dictionary. Check individual items and fields separately |
+| `User`, `models.User` | An instance of the specified [record](#records) type |
+| `Result`, `choices.Choice` | Any case of the specified [variant](#variants-and-match) |
+| `function` | Any callable, including built-ins and closures. The signature of the callable is unchecked |
+| `null` | Only `null`. Useful for functions that return no value |
+| `any` or no annotation | Any value, including `null` |
 
-Суффикс `?` разрешает дополнительно передать или вернуть `null`. Для `any` и `null` он избыточен и считается ошибкой. Имена типов пишутся строчными буквами.
+The suffix `?` allows `null` as an additional argument or result value. It is redundant and rejected on `any` and `null`. Type names are lowercase.
 
-Аннотации работают в модулях, [обработчиках WebView](bridge.md#правила-обмена), анонимных функциях и замыканиях. Здесь `value` остаётся динамическим, а `transform` должен быть функцией.
+Annotations work in modules, [WebView handlers](bridge.md#calls-events-and-limits), anonymous functions and closures. Here `value` stays dynamic and `transform` must be callable.
 
 ```mitq
 fn apply(value, transform: function) {
@@ -460,19 +500,19 @@ fn apply(value, transform: function) {
 print apply(5, fn(x: number): number { return x * x })  // 25
 ```
 
-**Когда проверяются типы**
+**When checks run**
 
-1. При разборе исходного файла MITQ проверяет имена типов. Например, `integer` вызовет ошибку даже в функции, которую никто не вызывает.
-2. При вызове MITQ обрабатывает параметры слева направо. Для каждого параметра сначала вычисляется пропущенное значение по умолчанию, затем проверяется тип. При несовпадении тело не выполняется.
-3. Перед выходом из функции MITQ проверяет возвращаемое значение. Пустой `return;` и достижение конца функции дают `null`. Для результата `number` оба случая вызовут ошибку.
+1. MITQ validates type names while parsing. For example, `integer` causes an error even in an unused function.
+2. At call time, MITQ processes parameters from left to right. For each parameter it evaluates a missing default first, then checks the value. A mismatch stops the call before the body runs.
+3. MITQ checks the result as the function exits. A bare `return;` or reaching the end produces `null`. Both fail if the declared result is `number`.
 
-Проверки значений выполняются во время работы программы и в интерпретаторе, и после `mitq build`. Аннотации не ограничивают последующие присваивания локальным переменным. Вызов `total("250")` укажет строку параметра `price` и сообщит, что ожидался `number`, а получен `string`. Для явного преобразования используйте `total(num("250"))`. При ошибке результата MITQ указывает строку `return` или закрывающей скобки.
+Value checks run at runtime in the interpreter and in programs compiled with `mitq build`. Annotations leave subsequent local assignments unrestricted. Calling `total("250")` reports the line declaring `price`, the expected type `number` and the actual type `string`. Convert explicitly with `total(num("250"))`. A result mismatch points to the `return` statement or closing brace.
 
-Запустите [пример](../examples/annotations.mtq) командой `mitq examples/annotations.mtq` или соберите его через `mitq build examples/annotations.mtq -o Annotations`. В VS Code и Cursor расширение MITQ 0.22.0 предлагает типы после `:`, показывает тип результата в подсказке вызова и добавляет шаблон `fntyped`.
+Run the [example](../examples/annotations.mtq) with `mitq examples/annotations.mtq` or compile it with `mitq build examples/annotations.mtq -o Annotations`. In VS Code and Cursor, MITQ 0.22.0 suggests types after `:`, shows the result type in signature help and adds the `fntyped` snippet.
 
-### Записи
+### Records
 
-Запись объединяет фиксированный набор полей. Объявите тип через `record` на верхнем уровне файла до первого использования. Для каждого поля укажите тип, затем создайте значение, перечислив поля по именам.
+A record groups a fixed set of fields. Declare a type with `record` at the top level before its first use. Give each field a type, then create a value by listing the fields by name.
 
 ```mitq
 record User {
@@ -492,9 +532,9 @@ print type(older), older.name  // User Ani
 print ani.age, older.age       // 24 25
 ```
 
-При создании перечислите все поля ровно один раз в любом порядке. Выражения вычисляются в порядке записи. Поле `email: string?` допускает `null` и остаётся обязательным. Для поля без ограничения типа укажите `any`. В качестве типа можно использовать ранее объявленную запись или саму запись, например `record Node { value: number, next: Node? }`.
+Supply every field exactly once in any order. Expressions run in the order written. The field `email: string?` accepts `null` and is still required. Use `any` to allow any value. A field can reference an earlier record or its enclosing record, for example `record Node { value: number, next: Node? }`.
 
-Для чтения и изменения используйте `older.age` или `older["age"]`. Оба способа проверяют имя поля. Как и у массивов, изменение копии сохраняет исходное значение. Это работает и для вложенных полей.
+Read or update a field with `older.age` or `older["age"]`. Both forms check the field name. As with arrays, updating a copy preserves the original value, including nested fields.
 
 ```mitq
 record City { name: string }
@@ -506,19 +546,19 @@ office.city.name = "Gyumri"
 print home.city.name, office.city.name  // Yerevan Gyumri
 ```
 
-**Когда возникает ошибка**
+**When checks run**
 
-- При разборе MITQ отклонит неизвестный тип поля, повтор имени в объявлении, лишнее, пропущенное или повторное поле в литерале.
-- При выполнении MITQ проверяет значения при создании и каждом изменении. Например, `older.age = "25"` вызовет ошибку с именем `User.age`, ожидаемым типом `number` и фактическим типом `string`. Преобразуйте строку явно через `num`.
-- Тип записи определяется её объявлением. Параметр `user: User` принимает только `User`. Словарь и запись `Customer` с теми же полями вызовут ошибку. Для допуска `null` укажите `User?`.
+- The parser rejects unknown field types, duplicate declarations, and extra, missing or repeated fields in a literal.
+- At runtime MITQ checks field values on construction and every update. For example, `older.age = "25"` reports the field `User.age`, the expected type `number` and the actual type `string`. Convert strings explicitly with `num`.
+- A record declaration determines its type. A parameter declared as `user: User` accepts only `User`. A dictionary or a `Customer` with identical fields causes an error. Use `User?` to allow `null`.
 
-В [модуле](packages.md#записи-в-модулях) `models.mtq` используйте `User`, а после `import models` в основном файле — `models.User`. Функция `http.json` сериализует записи и вложенные записи как JSON-объекты. Имя типа в JSON не передаётся. Из внешних данных создавайте запись явно, передавая проверенные значения полей.
+In a [module](packages.md#records-in-modules) named `models.mtq` use `User`. After `import models` in the main file use `models.User`. The function `http.json` serializes records and nested records as JSON objects. JSON omits the type name. Construct records explicitly from validated input fields when reading external data.
 
-Запустите [пример](../examples/records.mtq) командой `mitq examples/records.mtq` или соберите его через `mitq build examples/records.mtq -o Records`. Расширение MITQ 0.22.0 для VS Code и Cursor добавляет шаблон `record`. В примере после `team.owner.` редактор предлагает `name`, `age` и `email`. F12 на имени поля открывает его объявление.
+Run the [example](../examples/records.mtq) with `mitq examples/records.mtq` or compile it with `mitq build examples/records.mtq -o Records`. MITQ 0.22.0 for VS Code and Cursor adds the `record` snippet. In the example, typing `team.owner.` suggests `name`, `age` and `email`. Press F12 on a field to open its declaration.
 
-### Варианты и match
+### Variants and match
 
-Вариант объединяет несколько возможных случаев в один тип. У каждого значения активен ровно один случай. Например, результат деления может содержать число, сообщение об ошибке или признак ожидания.
+A variant groups several possible cases into one type. Each value has exactly one active case. For example, division can produce a number, an error message, or a pending state.
 
 ```mitq
 variant Result {
@@ -545,9 +585,9 @@ print describe(divide(12, 0))  // Error: Division by zero
 print describe(Result.Pending) // Waiting
 ```
 
-Объявите `variant` на верхнем уровне до первого использования. Случаи разделяются запятыми. Данные передаются по позиции. Можно написать `Ok(number)` или дать полю имя `Ok(value: number)` для подсказок и сообщений об ошибках. Случай без данных создаётся как `Result.Pending` или `Result.Pending()`.
+Declare `variant` at the top level before first use. Separate cases with commas. Arguments are positional. Write `Ok(number)` or name the field with `Ok(value: number)` for editor hints and error messages. A case without data accepts either `Result.Pending` or `Result.Pending()`.
 
-В выражении `match` справа от `=>` стоит значение выбранной ветви. Для нескольких команд используйте `match` с блоками. Входное выражение вычисляется один раз, затем выполняется только подходящая ветвь.
+A `match` expression yields the value after `=>` in the selected arm. For several statements, use `match` with blocks. MITQ evaluates the input once and runs only the selected arm.
 
 ```mitq
 variant Event { Move(x: number, y: number), Click, Close }
@@ -561,22 +601,22 @@ for event in [Event.Move(12, 5), Event.Close] {
 }
 ```
 
-Этот пример выведет `12`. Образец `Event.Move(left, _)` связывает первое поле с именем `left` и пропускает второе. Имена доступны только внутри своей ветви и могут отличаться от имён в объявлении. Отдельная ветвь `_` обрабатывает все оставшиеся случаи и всегда ставится последней.
+This example prints `12`. The pattern `Event.Move(left, _)` binds the first field to `left` and ignores the second. Names belong to their arm and may differ from the declared field names. A standalone `_` arm handles all remaining cases and must come last.
 
-**Проверки и ограничения**
+**Checks and limits**
 
-- MITQ проверяет полноту разбора до запуска. Без `_` перечислите все случаи одного типа. Повтор случая, неизвестный случай и неверное число полей в образце вызывают ошибку. При добавлении нового случая MITQ укажет, где его не хватает.
-- При создании проверяются типы данных. Например, `Result.Ok("42")` вызовет ошибку. При выполнении `match` проверяется тип разбираемого значения. Для `Result?` сначала обработайте `null` через `if`.
-- Для вложенных данных используйте ещё один `match` внутри ветви. Случаи без данных сравниваются по типу и имени. Для случаев с данными `==` проверяет, ссылаются ли переменные на одно значение.
-- В [модуле](packages.md#варианты-в-модулях) имя типа дополняется именем модуля. Для JSON или WebView сначала разберите вариант и верните данные в поддерживаемом формате.
+- MITQ checks exhaustiveness before execution. Without `_`, list every case of one type. Duplicate cases, unknown cases and incorrect field counts are errors. Adding a new case reveals which matches need updating.
+- MITQ checks payload types on construction. For example, `Result.Ok("42")` is an error. At runtime `match` checks the subject type. For `Result?` handle `null` with `if` first.
+- For nested data, use another `match` in the selected arm. Cases without data compare by type and case name. For cases with data, `==` checks whether both references point to the same value.
+- A [module](packages.md#variants-in-modules) qualifies the type name. For JSON or WebView, match the value first and return data in a supported format.
 
-Запустите [пример](../examples/variants.mtq) командой `mitq examples/variants.mtq` или соберите его через `mitq build examples/variants.mtq -o Variants`. В VS Code и Cursor расширение MITQ 0.23.0 предлагает случаи после `Result.` и параметры после `Result.Ok(`. F12 открывает объявление случая. Доступны шаблоны `variant`, `match` и `matchexpr`.
+Run the [example](../examples/variants.mtq) with `mitq examples/variants.mtq` or build it with `mitq build examples/variants.mtq -o Variants`. In VS Code and Cursor, MITQ 0.23.0 suggests cases after `Result.` and parameters after `Result.Ok(`. F12 opens the case declaration. Snippets include `variant`, `match` and `matchexpr`.
 
-### Строгая статическая проверка типов
+### Strict static type checking
 
-Выполните `mitq check main.mtq`, чтобы проверить программу и её импорты без запуска. MITQ выводит `OK` и завершает работу с кодом 0. При первой ошибке выводит причину и номер строки в стандартный поток ошибок и возвращает код 1. Можно передать исходный текст через стандартный ввод командой `mitq check -`.
+Run `mitq check main.mtq` to check a program and its imports without running the program. Success prints `OK` and exits with status 0. On the first error MITQ writes the line number and reason to standard error and exits with status 1. Use `mitq check -` to read source from standard input.
 
-Чтобы проверять файл при каждом запуске и сборке, поместите `// @mitq-strict` на первую строку основного файла. Для разовой проверки перед запуском или сборкой используйте флаг `--strict`. Оба способа включают одни и те же правила для всей программы. По умолчанию скрипты остаются динамическими.
+Put `// @mitq-strict` on the first line of the entry file to check it before every run and build. For a single run or build, use `--strict`. Both options apply the same rules across the program. Existing scripts keep their dynamic behavior by default.
 
 ```sh
 mitq check examples/strict.mtq
@@ -584,7 +624,7 @@ mitq --strict examples/strict.mtq
 mitq build --strict examples/strict.mtq -o StrictDemo
 ```
 
-В [примере](../examples/strict.mtq) у функции `contact` может отсутствовать и пользователь, и адрес почты.
+In this [example](../examples/strict.mtq), both the user and the email address may be missing.
 
 ```mitq
 // @mitq-strict
@@ -606,28 +646,28 @@ print contact(User { name: "Aram", email: null })
 print contact(null)
 ```
 
-Программа выведет `ani@example.com`, `Aram` и `Guest` на отдельных строках. Первая ветвь завершает функцию, если пользователя нет. Дальше `user` имеет тип `User`. При проверке `and` правая часть выполняется только при наличии адреса, поэтому в `len` попадает строка.
+The program prints `ani@example.com`, `Aram` and `Guest` on separate lines. The first branch returns if there is no user. After that branch, `user` has type `User`. The right side of `and` runs only when an email is present, so `len` receives a string.
 
-**Как проверить ошибку**
+**Try a diagnostic**
 
-Замените `return user.name` на `return user.naem` и запустите `mitq check` с путём к файлу. MITQ укажет строку и сообщит `[strict] Неизвестное поле User.naem`. Если вернуть `user.email` без проверки, тип `string?` окажется несовместим с результатом `string`. Для исправления обработайте `null` или явно разрешите его в типе результата.
+Change `return user.name` to `return user.naem` and run `mitq check` with the file path. MITQ reports the line and `[strict] Неизвестное поле User.naem` (unknown field). Returning `user.email` without checking for `null` would yield `string?` where the function promises `string`. Handle the missing value or make the return type nullable.
 
-**Что проверяется**
+**What MITQ checks**
 
-- Поля записей при создании, чтении и обновлении, в том числе вложенные поля и строковые ключи, известные до запуска.
-- Аргументы, значения по умолчанию, результаты функций и выход из функции без `return`. MITQ проверяет тела объявленных функций даже без вызова.
-- Конструкторы вариантов, значения из образцов `match`, совместимость ветвей, условия, операторы, циклы и основные встроенные функции.
-- После `== null` и `!= null` анализатор учитывает ветвление, ранний `return` и сокращённое вычисление `and` и `or`. Присваивание может отменить результат предыдущей проверки.
+- Record construction, reads and updates, including nested fields and statically known string keys.
+- Arguments, defaults, return values and paths that reach the end of a function without `return`. MITQ checks declared function bodies even if nobody calls them.
+- Variant constructors, payloads bound by `match`, compatible branches, conditions, operators, loops and common built-ins.
+- After `== null` and `!= null` the checker follows branches, early returns and short-circuit `and` and `or`. Assignment can invalidate an earlier check.
 
-**Границы проверки**
+**Limits**
 
-Аннотации необязательны. MITQ выводит типы из литералов, конструкторов, присваиваний и известных сигнатур. В строгом режиме переменной с известным типом нельзя присвоить значение несовместимого типа. Неаннотированные параметры и результаты функций, `any`, динамические ключи, вызовы без известной сигнатуры и данные внешних библиотек могут остаться динамическими. При передаче таких значений в типизированную функцию или поле остаются проверки времени выполнения. Например, `mitq check` не определит заранее, можно ли преобразовать введённый текст в число.
+Annotations remain optional. MITQ infers types from literals, constructors, assignments and known signatures. Strict mode rejects assigning an incompatible type to a variable of known type. Unannotated function parameters and results, `any`, dynamic keys, calls without known signatures and external library data may remain dynamic. Runtime guards still check values as they enter typed functions and fields. For example, `mitq check` cannot predict whether the user input will convert to a number.
 
-**VS Code и Cursor**
+**VS Code and Cursor**
 
-В расширении MITQ 0.24.0 откройте сохранённый файл `.mtq` в доверенном рабочем пространстве и выберите **MITQ: Check Types** в палитре команд. Первая ошибка появится в панели **Проблемы**. Шаблон `strict` вставляет директиву. Параметр `mitq.checkOnSave` принимает `strict` (по умолчанию, только файлы с директивой), `always` или `never`. Если редактор не находит компилятор, задайте в `mitq.executablePath` полный путь к `mitq.exe` или `mitq`.
+In MITQ 0.24.0, open a saved `.mtq` file in a trusted workspace and choose **MITQ: Check Types** in the command palette. The first error appears under **Problems**. The `strict` snippet inserts the directive. Set `mitq.checkOnSave` to `strict` (default, files with the directive), `always` or `never`. If the editor cannot find the compiler, set `mitq.executablePath` to the full path to `mitq.exe` or `mitq`.
 
-## 6. Массивы
+## Arrays
 
 ```mitq
 scores = [80, 90]
@@ -637,9 +677,9 @@ print scores, len(scores)
 print scores[len(scores) - 1]
 ```
 
-Первая строка вывода — `[85, 90, 100] 3`, вторая — `100`. Индексы начинаются с нуля. Допустимы только целые числа от 0 до длины минус один. У пустого массива `[]` длина 0. Функция `append` возвращает новый массив, поэтому сохраните результат.
+The first line of output is `[85, 90, 100] 3`, the second is `100`. Indexes start at zero. Only integers from 0 to length minus one are allowed. The empty array `[]` has length 0. The function `append` returns a new array, so save the result.
 
-Массивы могут содержать значения разных типов и другие массивы. При изменении копии исходный массив сохраняется, в том числе когда копия передана в функцию.
+Arrays can contain values of different types and other arrays. When a copy is modified, the original array is preserved, including when the copy is passed to a function.
 
 ```mitq
 grid = [[1, 2], [3, 4]]
@@ -648,35 +688,40 @@ copy[0][1] = 9
 print grid[0], copy[0]
 ```
 
-Получится `[1, 2] [1, 9]`. Операция `==` для массивов проверяет, ссылаются ли значения на один массив. Два отдельно созданных массива с одинаковыми элементами считаются разными.
+The result is `[1, 2] [1, 9]`. The `==` operation for arrays checks whether values refer to one array. Two separately created arrays with the same elements are considered different.
 
-## Строки и массивы
+## Strings and arrays
 
-В строке `len` считает кодовые точки Unicode, а `byteLen` — байты UTF-8. Одна видимая буква с отдельным знаком ударения или составной эмодзи может занимать несколько позиций. Сравнение учитывает регистр и точную последовательность символов.
+String positions count **Unicode code points**. `len` counts code points, array elements or dictionary keys. `byteLen` counts UTF-8 bytes. One visible letter with a separate stress mark or a combined emoji can occupy several positions. Comparisons and searches are case-sensitive and use the exact sequence of code points.
 
 ```mitq
 text = "Աя🙂a"
-print len(text), byteLen(text)  // 4 9
-print text[2], slice(text, 1, -1)  // 🙂 я🙂
+print len(text), byteLen(text), text[2]  // 4 9 🙂
+print slice(text, 1, -1), find(text, "a")  // я🙂 3
 for ch in text { print ch }
 ```
 
-Индексы начинаются с нуля. Для чтения `text[i]` и удаления `remove(text, i)` нужен существующий неотрицательный индекс. Запись `text[i] = "x"` запрещена. Строку можно собрать заново из срезов. При последовательной обработке длинного текста лучше использовать `for ch in text`, чтобы проходить по UTF-8 один раз.
+Positions start at zero. To read `text[i]` and to remove `remove(text, i)` you need an existing nonnegative integer index. Writing `text[i] = "x"` is forbidden. Strings are immutable; rebuild a string from slices if needed. When processing a long string sequentially, use `for ch in text` to traverse UTF-8 once. Text operations that interpret characters require valid UTF-8. `byteLen` can measure arbitrary bytes.
 
-### Срезы, поиск и замена
+### Slices, search and replace
 
-| Вызов | Правило |
+| Call | Behavior |
 |---|---|
-| `slice(seq, start, end)` | Берёт элементы от `start` включительно до `end` исключительно. Без `end` берёт остаток |
-| `find(seq, value)` | Возвращает индекс первого совпадения или `-1` |
-| `contains(seq, value)` | Возвращает `true`, если найдено хотя бы одно совпадение |
-| `replace(seq, old, new)` | Заменяет все непересекающиеся совпадения слева направо |
-| `remove(seq, i)` | Возвращает новую строку или массив без элемента на позиции `i` |
-| `concat(a, b)` или `a + b` | Соединяет две строки или два массива. Для массивов сохраняется вложенность элементов |
+| `len(seq)` | Count code points, array elements or dictionary keys |
+| `byteLen(text)` | Count the UTF-8 bytes of a string |
+| `slice(seq, start, end)` | Take the interval from start inclusive to end exclusive. Omit end to keep the rest |
+| `find(seq, value)` | Return the first index or `-1` |
+| `contains(seq, value)` | Test whether at least one match exists |
+| `replace(seq, old, new)` | Replace all non-overlapping matches from left to right |
+| `remove(seq, i)` | Return a new string or array without the item at position i |
+| `concat(a, b)` or `a + b` | Combine two arrays or two strings. For arrays, element nesting is preserved |
+| `split(seq, delimiter)` | Return an array of parts, preserving empty parts |
+| `join(parts, sep)` | Join an array of strings. The default separator is empty |
+| `append(items, value)` | Append one element to an array and return the result |
 
-В `slice` отрицательные границы отсчитываются от конца. Слишком большие границы ограничиваются длиной, слишком маленькие — нулём. Если конец не больше начала, результат пуст. Дробные индексы вызывают ошибку. Например, `slice([1, 2, 3], -2)` даёт `[2, 3]`.
+In `slice`, negative bounds count from the end. Too large bounds are limited by the length, too small ones by zero. If the end is not greater than the start, the result is empty. Fractional indices cause an error. For example, `slice([1, 2, 3], -2)` gives `[2, 3]`.
 
-В строке поиск идёт по подстроке. `find(text, "")` возвращает `0`, но для `replace` строка поиска должна быть непустой. В массиве сравниваются отдельные элементы по правилам `==`. Для вложенных массивов и словарей важно, ссылаются ли значения на один объект.
+In a string, search goes by substring. `find(text, "")` returns `0`, but for `replace` the search string must be nonempty. In an array, individual elements are compared by the rules of `==`. For nested arrays and dictionaries it matters whether values refer to the same object.
 
 ```mitq
 tags = ["web", "old", "api"]
@@ -687,9 +732,9 @@ print tags     // [web, old, api]
 print updated  // [web, native]
 ```
 
-Всегда проверяйте результат `find` перед удалением. Присвоение `updated = remove(updated, pos)` сохраняет результат. Исходные значения при этих операциях не меняются.
+Always check the result of `find` before removing. The assignment `updated = remove(updated, pos)` saves the result. The original values are not changed by these operations. Check `find` before using its result as an index. `replace` requires a nonempty search string.
 
-### Разбиение и объединение
+### Splitting and joining
 
 ```mitq
 parts = split("a::b::::c", "::")
@@ -699,13 +744,22 @@ print split([1, 0, 2, 0], 0)      // [[1], [2], []]
 print concat([1, 2], [3])         // [1, 2, 3]
 ```
 
-`split` сохраняет пустые части по краям и между соседними разделителями. При пустом разделителе строка разбивается по кодовым точкам, а пустая строка даёт `[]`. В массиве разделителем служит одно значение. `join(parts, sep)` принимает массив строк. Если `sep` пропущен, разделитель пуст. Для чисел сначала используйте `str`. Разбиение по запятой не учитывает кавычки и экранирование CSV.
+`split` preserves empty parts at the edges and between adjacent delimiters. With an empty delimiter, a string is split into code points, and an empty string gives `[]`. In an array, a single value serves as the delimiter. `join(parts, sep)` accepts an array of strings. If `sep` is omitted, the separator is empty. For numbers use `str` first. Splitting by comma does not handle CSV quotes and escaping.
 
-Операции с символами требуют корректного UTF-8. Для подсчёта байтов произвольной строки доступна `byteLen`. В редакторе MITQ 0.17.0 используйте шаблоны `byteLen`, `slice`, `find`, `contains`, `replace`, `split`, `join`, `concat`, `removeitem` и `fortext`. Если в программе уже объявлена одноимённая функция, переименуйте её. [Запускаемый пример](../examples/sequences.mtq).
+```mitq
+print split([1, 0, 2, 0], 0)    // [[1], [2], []]
+print join(["A", "", "B"], "/")  // A//B
+print replace("aaaaa", "aa", "x")  // xxa
+print concat([1], [2, 3])        // [1, 2, 3]
+```
 
-## Словари
+Array search, splitting and replacement compare single elements using `==`. Two arrays or dictionaries compare equal only if they refer to the same object. Changes to a copy leave the previous value intact, including for nested updates. Assign the returned result whenever you want to keep a change. Convert numbers with `str` before joining. [Run the sequence example](../examples/sequences.mtq).
 
-Словарь связывает строковые ключи со значениями. Пустой словарь создаётся через `{}`. Внутри фигурных скобок разделяйте ключ и значение двоеточием, а пары — запятыми. Ключом может быть любое выражение, которое возвращает строку. Регистр важен, поэтому `"id"` и `"ID"` — разные ключи.
+Character operations require valid UTF-8. `byteLen` is available for counting bytes of an arbitrary string. In the MITQ 0.17.0 editor use the templates `byteLen`, `slice`, `find`, `contains`, `replace`, `split`, `join`, `concat`, `removeitem` and `fortext`. MITQ 0.17.0 for VS Code and Cursor adds snippets for `byteLen`, `slice`, `find`, `contains`, `replace`, `split`, `join`, `concat`, `removeitem` and `fortext`. Use Tab to move between fields. Rename older user-defined functions if their names now match a built-in.
+
+## Dictionaries
+
+A dictionary links string keys to values. An empty dictionary is created with `{}`. Inside braces separate a key and a value with a colon and pairs with commas. A key can be any expression that returns a string. Case matters, so `"id"` and `"ID"` are different keys. Values can have any type. Reading a missing key stops execution. `has` tests for a key and `getOr` supplies a fallback. A present key with value `null` is still present. Function arguments are evaluated before the call, including the fallback.
 
 ```mitq
 user = {"name": "Ani", "score": 10}
@@ -716,19 +770,31 @@ print len(user)                     // 3
 print keys(user)                    // [name, score, city]
 ```
 
-| Запись | Результат |
+| Form | Result |
 |---|---|
-| `user["name"]` | Прочитать значение. Если ключа нет, выполнение прервётся с ошибкой |
-| `user["name"] = "Aram"` | Добавить ключ или заменить значение |
-| `has(user, "city")` | Вернуть `true`, если ключ существует, даже если его значение равно `false`, `0` или `""` |
-| `getOr(user, "age", 0)` | Вернуть возраст или `0`, если ключа нет. Словарь останется прежним |
-| `len(user)` | Получить число разных ключей |
-| `keys(user)` | Получить массив ключей в порядке добавления |
-| `user = remove(user, "city")` | Сохранить словарь без ключа `"city"`. Если его не было, вернётся исходный словарь |
+| `user["name"]` | Read the value. If the key is absent, execution stops with an error |
+| `user["name"] = "Aram"` | Add a key or replace the value |
+| `has(user, "city")` | Return `true` if the key exists, even if its value is `false`, `0` or `""` |
+| `getOr(user, "age", 0)` | Return the age or `0` if the key is absent. The dictionary remains unchanged |
+| `len(user)` | Get the number of distinct keys |
+| `keys(user)` | Get an array of keys in insertion order |
+| `user = remove(user, "city")` | Save the dictionary without the key `"city"`. If it was absent, the original dictionary is returned |
 
-Аргументы `getOr` вычисляются до вызова функции. Если запасное значение требует дорогого вычисления, используйте `if has(...)`. Операторы `+=`, `-=`, `*=` и `/=` требуют существующего ключа. Для подсчёта с нуля удобно написать `counts[name] = getOr(counts, name, 0) + 1`.
+The arguments of `getOr` are evaluated before the function call. If the fallback requires an expensive computation, use `if has(...)`. Operators `+=`, `-=`, `*=` and `/=` require an existing key. For counting from zero it is convenient to write `counts[name] = getOr(counts, name, 0) + 1`.
 
-### Обход и порядок ключей
+```mitq
+user = {"name": "Ani", "score": 10, "city": null}
+user["score"] += 5
+user["active"] = true
+print has(user, "city"), getOr(user, "city", "Unknown")  // true null
+print getOr(user, "age", 0)  // 0
+user = remove(user, "city")
+for key in user { print key, user[key] }
+```
+
+`keys(user)` returns an array in insertion order. Updating an existing key keeps its position. Repeated keys in a literal keep the last value in the original position. Removing a missing key returns the original dictionary. Removing and reinserting a key moves it to the end. Nested assignment requires every intermediate key to exist.
+
+### Iteration and key order
 
 ```mitq
 scores = {"Ani": 90, "Aram": 80}
@@ -737,11 +803,11 @@ for name in scores {
 }
 ```
 
-Программа выведет `Ani 90`, затем `Aram 80`. Цикл `for` запоминает исходные ключи. Если в теле цикла удалить ещё не посещённый ключ, цикл всё равно дойдёт до него, а чтение из обновлённого словаря потребует проверки `has`. Новые ключи в текущий обход не попадут.
+The program prints `Ani 90`, then `Aram 80`. The `for` loop remembers the original keys. If the loop body deletes a key that has not been visited yet, the loop still reaches it, and reading from the updated dictionary requires a `has` check. New keys do not enter the current traversal.
 
-Повторная запись по ключу сохраняет его позицию. В `{"a": 1, "b": 2, "a": 3}` останутся два ключа в порядке `a`, `b`, а значением `a` станет `3`. Если удалить ключ и добавить снова, он переместится в конец.
+Rewriting a key keeps its position. In `{"a": 1, "b": 2, "a": 3}` two keys remain in the order `a`, `b`, and the value of `a` becomes `3`. If you delete a key and add it again, it moves to the end.
 
-### Вложенные значения и копии
+### Nested values and copies
 
 ```mitq
 team = {"users": [{"name": "Ani", "score": 10}]}
@@ -750,45 +816,47 @@ team["users"][0]["score"] += 5
 print before["users"][0]["score"], team["users"][0]["score"]  // 10 15
 ```
 
-Можно хранить числа, строки, логические значения, массивы, функции и другие словари. При вложенном присваивании все промежуточные ключи должны существовать. Изменение сохраняет предыдущую версию для других переменных и вызывающего кода. Чтобы передать изменение из функции, верните обновлённый словарь и сохраните результат вызова. Как и у массивов, `==` проверяет, указывают ли переменные на один и тот же объект.
+You can store numbers, strings, booleans, arrays, functions and other dictionaries. In nested assignment every intermediate key must exist. A change preserves the previous version for other variables and calling code. To pass a change out of a function, return the updated dictionary and save the result of the call. As with arrays, `==` checks whether variables point to the same object.
 
-В [примере подсчёта голосов](../examples/dictionaries.mtq) словарь создаётся во время обхода массива. Запустите `mitq examples/dictionaries.mtq`. В Cursor и VS Code расширение MITQ подсвечивает ключи и предлагает шаблоны `dict`, `dictset`, `fordict`, `has`, `getOr`, `keys` и `remove`. Если в старом коде вы объявляли функции с именами новых встроенных функций, переименуйте их.
+In the [vote counting example](../examples/dictionaries.mtq) a dictionary is created while traversing an array. Run `mitq examples/dictionaries.mtq`. In Cursor and VS Code the MITQ extension highlights keys and offers the templates `dict`, `dictset`, `fordict`, `has`, `getOr`, `keys` and `remove`. If in old code you declared functions with the names of new built-in functions, rename them.
 
-Для вывода JSON используйте [`http.json(user)`](../examples/backend/README.md). Обычный `print user` выводит данные для чтения человеком.
+For JSON output use [`http.json(user)`](../examples/backend/README.md). Ordinary `print user` outputs data for human reading.
 
-## 7. Логические операторы
+## Logical operators
 
-Используйте `not` для отрицания, `and` для одновременного выполнения условий, `or` для выбора хотя бы одного. Можно писать `!`, `&&`, `||`. Каждый проверяемый операнд должен быть логическим значением.
+Use `not` for negation, `and` for simultaneous conditions and `or` for choosing at least one. You can write `!`, `&&` and `||`. Each checked operand must be a boolean value.
 
 ```mitq
 items = []
 if len(items) > 0 and items[0] > 0 {
-    print "Первый элемент положительный"
+    print "The first item is positive"
 }
 print not (2 == 3), true or false
 ```
 
-Результат — `true true`. При ложной левой части `and` пропускает правую, поэтому обращения к отсутствующему элементу нет. При истинной левой части `or` тоже пропускает правую. Для отрицания сравнения ставьте скобки.
+The result is `true true`. When the left side is false, `and` skips the right side, so there is no access to the missing element. When the left side is true, `or` also skips the right side. Put parentheses around a comparison when negating it.
 
-## 8. Ввод с клавиатуры
+## Input, scripts and errors
 
-Сохраните программу в файле и запустите её в терминале. Нажимайте Enter после каждого ответа.
+### Keyboard input
+
+Save the program in a file and run it in a terminal. Press Enter after each answer.
 
 ```mitq
-name = input("Имя: ")
-age = num(input("Возраст: "))
-print name, "через год вам будет", age + 1
+name = input("Name: ")
+age = num(input("Age: "))
+print name, "next year you will be", age + 1
 ```
 
-При ответах `Alex` и `20` итоговая строка — `Alex через год вам будет 21`. Вызов `input()` без аргумента читает строку без приглашения. Перевод строки отбрасывается. Пустая строка и конец ввода дают `""`. Функция `num` преобразует числовой текст в число. Используйте точку для дробной части. Пустой или некорректный ввод вызывает ошибку.
+With answers `Alex` and `20`, the final line is `Alex next year you will be 21`. `input("Name: ")` prints an optional prompt, reads one line and removes the newline. The call `input()` without an argument reads a line without a prompt. An empty line and end of input both yield `""`. The function `num` converts numeric text to a number. Use a dot for the fractional part. Empty or invalid input causes an error. Test the string before passing it to `num`. Run `mitq examples/scores.mtq` for an interactive example.
 
-**Практика.** Запустите [scores.mtq](../examples/scores.mtq) командой `mitq examples\scores.mtq` в PowerShell. Введите имя и три оценки, например 90, 60 и 75, каждую с новой строки. Программа отфильтрует числа вне диапазона 0–100, соберёт массив и вычислит средний балл. Для этих оценок получится 75.
+**Practice.** Run [scores.mtq](../examples/scores.mtq) with `mitq examples\scores.mtq` in PowerShell. Enter a name and three grades, for example 90, 60 and 75, each on a new line. The program filters numbers outside the range 0–100, builds an array and calculates the average. For these grades the result is 75.
 
-В Cursor и VS Code с расширением MITQ начните набирать `fn`, `array`, `append`, `input` или `num` и выберите шаблон из подсказок. Клавиша Tab перемещает курсор между полями шаблона.
+In Cursor and VS Code with the MITQ extension, start typing `fn`, `array`, `append`, `input` or `num` and choose a template from the hints. The Tab key moves the cursor between template fields.
 
-## 9. Запуск без файла
+### Running without a file
 
-Дефис вместо имени файла означает, что интерпретатор читает код до конца стандартного ввода.
+A hyphen instead of a filename means the interpreter reads code until the end of standard input.
 
 ```powershell
 'print 6 * 7' | .\dist\mitq.exe -
@@ -798,42 +866,48 @@ print name, "через год вам будет", age + 1
 echo 'print 6 * 7' | ./dist/mitq-linux-amd64 -
 ```
 
-Обе команды выводят 42. При запуске через дефис весь поток ввода занят исходным кодом. Для работы с input запускайте файл .mtq.
+Both commands print 42. When running through the hyphen, the entire input stream is occupied by source code. To work with `input`, run a `.mtq` file. Use `mitq -` to read a program from standard input. For example, in a POSIX shell run `printf 'print 6 * 7\n' | mitq -`. Save a file when your program needs interactive input.
 
-## 10. Как найти ошибку
+### How to find an error
 
-Если программа сообщает `Строка 2. Деление на ноль`, проверьте знаменатель во второй строке. Чтобы избежать ошибки, проверяйте его до деления.
+If the program reports `Строка 2. Деление на ноль`, check the denominator on the second line. To avoid the error, check it before division.
 
 ```mitq
 count = 0
 if count != 0 {
     print 100 / count
 } else {
-    print "Нет данных"
+    print "No data"
 }
 ```
 
-| Сообщение | Что проверить |
+| Diagnostic | What to check |
 |---|---|
-| Индекс вне границ массива | Проверьте индекс и длину через len |
-| Ключ не найден в словаре | Проверьте ключ через `has` или задайте запасное значение через `getOr` |
-| Ключ словаря должен быть строкой | Проверьте тип выражения в скобках. Для строкового ключа используйте `d["1"]` |
-| Неверное число аргументов | Сверьте вызов с параметрами функции |
-| Некорректное число | Проверьте ввод перед `num` |
-| Неизвестная переменная | Проверьте написание имени и присвойте значение до чтения |
-| Ожидалось число | Для арифметики используйте числа без кавычек |
-| Условие должно давать true или false | Замените `if count` на `if count != 0` |
-| Ожидалось "}" | Закройте блок условия, цикла или функции |
-| break вне цикла, continue вне цикла | Переместите команду внутрь while, for или repeat |
-| Шаг range не может быть нулевым | Выберите положительный или отрицательный шаг |
-| Слишком глубокая вложенность | Упростите выражение или блок. Вложенность ограничена 256 уровнями |
+| `Индекс вне границ массива` | Check the index and length with `len` |
+| `Индекс вне массива` | Check that the index is between zero and `len(items) - 1` |
+| `Ключ не найден в словаре` | Use `has` or provide a fallback with `getOr` |
+| `Ключ словаря должен быть строкой` | Check the type of the expression in brackets. For a string key use `d["1"]` |
+| `Неверное число аргументов` | Check the function signature and compare the call with the parameters |
+| `Некорректное число` | Check the input before `num` and pass a complete numeric string with a decimal point |
+| `Некорректный UTF-8` | Check the text encoding or use `byteLen` for raw byte counts |
+| `Неизвестная переменная` | Check the spelling of the name and assign a value before reading |
+| `Ожидалось число` | For arithmetic use numbers without quotes |
+| `Условие должно давать true или false` | Write a boolean comparison. Replace `if count` with `if count != 0` |
+| `Ожидалось "}"` | Close the block of the condition, loop or function |
+| `break вне цикла, continue вне цикла` | Move the command inside `while`, `for` or `repeat` |
+| `Шаг range не может быть нулевым` | Choose a positive or negative step |
+| `Слишком глубокая вложенность` | Simplify the expression or block. Nesting is limited to 256 levels |
 
-Синтаксис проверяется до выполнения всей программы. При ошибке во время выполнения уже напечатанный текст сохраняется. Сообщения об ошибках идут в стандартный поток ошибок, код завершения при ошибке равен 1.
+MITQ parses the program before it executes. Syntax is checked before the whole program runs. Errors go to standard error and normally return exit code 1. Runtime failures leave earlier output visible. Current diagnostic messages are mostly in Russian.
 
-## 11. Пакеты и окна
+## Packages and editor support
 
-Установите библиотеку командой `mitq install webview` и подключите её через `import webview`. Файл `.mtq` рядом со скриптом подключается так же, без установки: `import sum` и вызов `sum.sum(1, 2)`. [Подробное руководство с примерами](packages.md).
+Run `mitq install examples/packages/geometry.mtq` and then use `import geometry` followed by `print geometry.distanceSquared(3, 4)`. A module beside the script takes precedence over an installed module. See [packages and desktop apps](packages.md), [the JavaScript bridge](bridge.md) and [native builds](build.md).
 
-Запустите `mitq examples/estimate/main.mtq` из корня проекта. В примере HTML-форма вызывает функцию MITQ, а событие обновляет историю расчётов. [Как связать JavaScript и MITQ](bridge.md).
+### Packages and windows
 
-Чтобы передать приложение пользователю без установки MITQ, выполните `mitq build examples/estimate/main.mtq -o Estimate`. [Сборка в один файл](build.md).
+Install the library with `mitq install webview` and connect it through `import webview`. A `.mtq` file beside the script is connected in the same way without installation: `import sum` and the call `sum.sum(1, 2)`. See the [detailed guide with examples](packages.md).
+
+Run `mitq examples/estimate/main.mtq` from the project root. In the example an HTML form calls a MITQ function, and an event updates the calculation history. [How to link JavaScript and MITQ](bridge.md).
+
+To give the application to a user without installing MITQ, run `mitq build examples/estimate/main.mtq -o Estimate`. [Single-file build](build.md).

@@ -1,10 +1,12 @@
-# SQLite и PostgreSQL в MITQ Native
+# SQLite and PostgreSQL in MITQ Native
 
-[Сервер заметок](main.mtq) использует `http` и `db`. Одна и та же программа сохраняет заметки в файле SQLite или на сервере PostgreSQL. Она сама создаёт таблицу `mitq_notes` в выбранной базе. Переключение не переносит записи между базами. У примера один общий Bearer-токен, все его владельцы видят одни и те же заметки. Отдельный пример MITQ Tasks с учётными записями и JWT также поддерживает SQLite и PostgreSQL, используя отдельные таблицы.
+English · [Русский](README.ru.md)
 
-## Быстрый старт с SQLite
+The [notes server](main.mtq) uses `http` and `db`. The same program stores notes in a SQLite file or on a PostgreSQL server. It creates the `mitq_notes` table in the selected database itself. Switching does not move records between databases. The example has one shared Bearer token, and all its holders see the same notes. The separate MITQ Tasks example with accounts and JWT also supports SQLite and PostgreSQL and uses its own tables.
 
-Из корня проекта или распакованного MITQ Native выполните команды в PowerShell 7.2 или новее. Сохраните терминал открытым для запросов.
+## Quick start with SQLite
+
+Run the commands in PowerShell 7.2 or newer from the project root or from the unpacked MITQ Native. Keep the terminal open for requests.
 
 ```powershell
 mitq install db
@@ -14,19 +16,19 @@ $env:MITQ_API_TOKEN = [Convert]::ToHexString([Security.Cryptography.RandomNumber
 $server = Start-Process .\dist\mitq.exe -ArgumentList 'examples/database/main.mtq' -PassThru -NoNewWindow
 ```
 
-В распакованном MITQ Native вместо `.\dist\mitq.exe` укажите `.\windows-amd64\mitq.exe`. Если запускаете программу в текущем терминале, используйте `mitq examples/database/main.mtq` и Ctrl+C для остановки. Для самостоятельного исполняемого файла выполните `mitq build examples/database/main.mtq -o Notes`. При запуске ему нужны те же переменные среды и клиентская библиотека выбранной СУБД.
+In the unpacked MITQ Native, use `.\windows-amd64\mitq.exe` instead of `.\dist\mitq.exe`. If you start the program in the current terminal, use `mitq examples/database/main.mtq` and Ctrl+C to stop it. For a standalone executable, run `mitq build examples/database/main.mtq -o Notes`. At startup it needs the same environment variables and the client library of the selected DBMS.
 
-После сообщения `MITQ Notes` отправьте два запроса. Порт по умолчанию 8080 можно изменить через `MITQ_PORT` до запуска.
+After the `MITQ Notes` message, send two requests. The default port is 8080 and can be changed through `MITQ_PORT` before startup.
 
 ```powershell
 $url = 'http://127.0.0.1:8080/notes'
 $headers = @{Authorization="Bearer $env:MITQ_API_TOKEN"}
-Invoke-RestMethod $url -Method Post -Headers $headers -ContentType 'application/json; charset=utf-8' -Body '{"title":"Первая заметка"}'
+Invoke-RestMethod $url -Method Post -Headers $headers -ContentType 'application/json; charset=utf-8' -Body '{"title":"First note"}'
 Invoke-RestMethod $url -Headers $headers
 Stop-Process -Id $server.Id
 ```
 
-На Linux и macOS при доступной команде `mitq` используйте Bash.
+On Linux and macOS, when the `mitq` command is available, use Bash.
 
 ```bash
 mitq install db
@@ -37,32 +39,32 @@ mitq examples/database/main.mtq &
 server=$!
 ```
 
-Дождитесь запуска и выполните в том же терминале
+Wait for the server to start and run the following in the same terminal
 
 ```bash
 url=http://127.0.0.1:8080/notes
-printf 'Authorization: Bearer %s\n' "$MITQ_API_TOKEN" | curl -fsS -H @- -H 'Content-Type: application/json' --data '{"title":"Первая заметка"}' "$url"
+printf 'Authorization: Bearer %s\n' "$MITQ_API_TOKEN" | curl -fsS -H @- -H 'Content-Type: application/json' --data '{"title":"First note"}' "$url"
 printf 'Authorization: Bearer %s\n' "$MITQ_API_TOKEN" | curl -fsS -H @- "$url"
 kill "$server"
 ```
 
-`POST /notes` принимает от 1 до 512 байт UTF-8 в поле `title` и возвращает 201. `GET /notes` возвращает массив из не более 100 названий, сначала новые. Файл `notes.sqlite3` остаётся в рабочем каталоге после перезапуска. Для постоянного сервиса укажите абсолютный путь к файлу и ограничьте права на каталог. Адрес сервера локальный. Для удалённых запросов используйте HTTPS.
+`POST /notes` accepts 1 to 512 bytes of UTF-8 in the `title` field and returns 201. `GET /notes` returns an array of at most 100 titles, newest first. The `notes.sqlite3` file stays in the working directory after a restart. For a permanent service, specify an absolute path to the file and restrict permissions on the directory. The server address is local. Use HTTPS for remote requests.
 
-## Системные библиотеки
+## System libraries
 
-`mitq install db` регистрирует встроенный пакет без загрузки драйверов. Библиотека конкретной СУБД загружается при первом подключении. Для SQLite сервер не требуется. Для PostgreSQL нужны доступный сервер, созданная база и клиентская библиотека libpq той же архитектуры, что и программа.
+`mitq install db` registers the built-in package without loading drivers. The library of a specific DBMS is loaded on the first connection. SQLite needs no server. PostgreSQL needs an accessible server, a created database and a libpq client library of the same architecture as the program.
 
-| Система | SQLite | PostgreSQL |
+| System | SQLite | PostgreSQL |
 |---|---|---|
-| Windows x64 | Системная `winsqlite3.dll` | Задайте `MITQ_LIBPQ` с полным путём к `libpq.dll` из клиентских программ PostgreSQL. Сохраните соседние DLL зависимостей. Без переменной поиск идёт рядом с исполняемым файлом и в System32 |
-| Linux x64/ARM64 с glibc | `libsqlite3.so.0` | `libpq.so.5`. В Debian и Ubuntu обе библиотеки ставятся через `sudo apt install libsqlite3-0 libpq5` |
-| macOS Intel/Apple Silicon | Системная `libsqlite3.dylib` | `libpq.5.dylib`. Для Homebrew после `brew install libpq` выполните `export MITQ_LIBPQ="$(brew --prefix libpq)/lib/libpq.5.dylib"` |
+| Windows x64 | System `winsqlite3.dll` | Set `MITQ_LIBPQ` to the full path of `libpq.dll` from the PostgreSQL client programs. Keep the neighboring dependency DLLs. Without the variable, the search goes next to the executable and in System32 |
+| Linux x64/ARM64 with glibc | `libsqlite3.so.0` | `libpq.so.5`. On Debian and Ubuntu both libraries are installed through `sudo apt install libsqlite3-0 libpq5` |
+| macOS Intel/Apple Silicon | System `libsqlite3.dylib` | `libpq.5.dylib`. For Homebrew, after `brew install libpq` run `export MITQ_LIBPQ="$(brew --prefix libpq)/lib/libpq.5.dylib"` |
 
-`MITQ_LIBPQ` задаёт абсолютный путь к доверенной библиотеке на любой из платформ. Программа не вызывает утилиты `psql` и `sqlite3`.
+`MITQ_LIBPQ` sets an absolute path to a trusted library on any platform. The program does not call the `psql` and `sqlite3` utilities.
 
-## Переключение на PostgreSQL
+## Switching to PostgreSQL
 
-Создайте отдельную базу и роль приложения с доступом к базе и своей схеме. Для первого запуска дайте право создать таблицу в этой схеме или заранее создайте её по SQL из [примера](main.mtq) и выдайте права на чтение и вставку. Остановите предыдущий процесс. В PowerShell замените значения своими и снова запустите сервер в том же терминале с заданным `MITQ_API_TOKEN`.
+Create a separate database and an application role with access to the database and its own schema. For the first run, grant the right to create a table in this schema, or create the table in advance using the SQL from the [example](main.mtq) and grant read and insert rights. Stop the previous process. In PowerShell, replace the values with your own and start the server again in the same terminal with `MITQ_API_TOKEN` already set.
 
 ```powershell
 $env:MITQ_LIBPQ = 'C:\Program Files\PostgreSQL\17\bin\libpq.dll'
@@ -75,16 +77,16 @@ $env:PGCONNECT_TIMEOUT = '5'
 mitq examples/database/main.mtq
 ```
 
-В Bash можно передать адрес целиком. Пароль оставьте в [файле паролей libpq](https://www.postgresql.org/docs/current/libpq-pgpass.html). Для нестандартного расположения укажите `PGPASSFILE`. В Unix установите права `0600` на этот файл.
+In Bash you can pass the address as a whole. Keep the password in the [libpq password file](https://www.postgresql.org/docs/current/libpq-pgpass.html). For a non-default location, set `PGPASSFILE`. On Unix, set `0600` permissions on this file.
 
 ```bash
 export MITQ_DATABASE_URL='postgresql://notes_app@127.0.0.1:5432/notes?connect_timeout=5'
 mitq examples/database/main.mtq
 ```
 
-Для удалённого PostgreSQL с TLS задайте `PGSSLMODE=verify-full`, укажите имя сервера из сертификата и путь к доверенному центру сертификации в `PGSSLROOTCERT`. [Параметры подключения PostgreSQL](https://www.postgresql.org/docs/current/libpq-connect.html) · [Переменные libpq](https://www.postgresql.org/docs/current/libpq-envars.html). Ключи и пароли храните на сервере. Не принимайте адрес базы или путь к библиотеке из HTTP-запроса.
+For a remote PostgreSQL with TLS, set `PGSSLMODE=verify-full`, specify the server name from the certificate and the path to the trusted certificate authority in `PGSSLROOTCERT`. [PostgreSQL connection parameters](https://www.postgresql.org/docs/current/libpq-connect.html) · [libpq environment variables](https://www.postgresql.org/docs/current/libpq-envars.html). Keep keys and passwords on the server. Do not accept the database address or the library path from an HTTP request.
 
-## Пакет db в своём проекте
+## The db package in your own project
 
 ```mitq
 import db
@@ -114,26 +116,26 @@ if conn == false {
 }
 ```
 
-| Функция | Результат |
+| Function | Result |
 |---|---|
-| `db.connect()`, `db.connect(defaultUrl)` | Читает `MITQ_DATABASE_URL`. Принимает `sqlite:путь`, `sqlite::memory:`, `postgresql:` для параметров PG*, `postgresql://…` или `postgres://…`. При отсутствии настройки использует переданный адрес по умолчанию или возвращает `false`. Неверная непустая настройка всегда даёт ошибку |
-| `db.sqlite(path)` | Открывает или создаёт файл. `":memory:"` создаёт временную базу внутри одного соединения. Включены внешние ключи, ожидание блокировки до 3 секунд |
-| `db.postgres()`, `db.postgres(connection)` | Использует настройки libpq или заданную строку подключения, например `"dbname=notes connect_timeout=5"` |
-| `db.exec(conn, sql, params)` | Выполняет одну команду, возвращает `true` либо `false`. Не возвращает число изменённых строк |
-| `db.query(conn, sql, params)` | Возвращает массив строк в порядке столбцов SELECT, `[]` для пустого результата или `false` при ошибке |
-| `null` или `db.null()` | Оба варианта передают SQL NULL. Для проверки ячейки используйте `rows[0][0] == null`. Вызов `type(null)` вернёт строку `"null"` |
-| `db.begin(conn)`, `db.commit(conn)`, `db.rollback(conn)` | Начинают, фиксируют или отменяют транзакцию. Возвращают логический результат |
-| `db.error()` | Последняя ошибка пакета, включая код SQLite или SQLSTATE от PostgreSQL, если доступен. Считайте её до следующей операции, в том числе до отката |
-| `db.close(conn)` | Закрывает соединение. Повторное закрытие возвращает `false` |
+| `db.connect()`, `db.connect(defaultUrl)` | Reads `MITQ_DATABASE_URL`. Accepts `sqlite:path`, `sqlite::memory:`, `postgresql:` for PG* parameters, `postgresql://…` or `postgres://…`. When the setting is absent, uses the passed default address or returns `false`. An invalid non-empty setting always gives an error |
+| `db.sqlite(path)` | Opens or creates a file. `":memory:"` creates a temporary database inside one connection. Foreign keys are enabled, lock wait up to 3 seconds |
+| `db.postgres()`, `db.postgres(connection)` | Uses the libpq settings or the given connection string, for example `"dbname=notes connect_timeout=5"` |
+| `db.exec(conn, sql, params)` | Executes one statement, returns `true` or `false`. Does not return the number of changed rows |
+| `db.query(conn, sql, params)` | Returns an array of rows in SELECT column order, `[]` for an empty result or `false` on error |
+| `null` or `db.null()` | Both forms pass SQL NULL. To check a cell, use `rows[0][0] == null`. The call `type(null)` returns the string `"null"` |
+| `db.begin(conn)`, `db.commit(conn)`, `db.rollback(conn)` | Start, commit or cancel a transaction. Return a boolean result |
+| `db.error()` | The last package error, including the SQLite code or the SQLSTATE from PostgreSQL, if available. Read it before the next operation, including before rollback |
+| `db.close(conn)` | Closes the connection. Closing again returns `false` |
 
-**Подключение.** При успехе функции подключения возвращают положительный номер соединения. Проверяйте `conn == false`, поскольку условие в MITQ должно быть логическим. Закрывайте соединение после работы. Пакет допускает до 32 одновременных соединений на процесс.
+**Connection.** On success, the connection functions return a positive connection number. Check `conn == false`, because a condition in MITQ must be boolean. Close the connection after use. The package allows up to 32 simultaneous connections per process.
 
-**Параметры.** Массив `params` можно пропустить при отсутствии параметров. Передавайте значения отдельно от SQL. Оба драйвера поддерживают `$1`, `$2` и далее без пропусков. SQLite также принимает `?`. Используйте один стиль в запросе. Допустимы строки UTF-8 без нулевого байта, конечные числа, логические значения и `null`. Для совместимости поддерживается `db.null()`. Для имён таблиц и столбцов выбирайте заранее заданные варианты SQL. [Привязка SQLite](https://www.sqlite.org/c3ref/bind_blob.html) · [PQexecParams в PostgreSQL](https://www.postgresql.org/docs/current/libpq-exec.html).
+**Parameters.** The `params` array can be omitted when there are no parameters. Pass values separately from SQL. Both drivers support `$1`, `$2` and so on without gaps. SQLite also accepts `?`. Use one style in a query. Allowed values are UTF-8 strings without a zero byte, finite numbers, booleans and `null`. For compatibility, `db.null()` is supported. For table and column names, choose predefined SQL variants. [SQLite binding](https://www.sqlite.org/c3ref/bind_blob.html) · [PQexecParams in PostgreSQL](https://www.postgresql.org/docs/current/libpq-exec.html).
 
-**Чтение.** Все значения кроме NULL возвращаются строками. Это сохраняет точность больших целых и десятичных чисел при передаче в JSON. Для арифметики можно вызвать `num(rows[0][0])` с учётом точности числа MITQ. Перед обращением по индексу проверьте результат на `false` и длину массива. Для двоичных данных используйте `hex(column)` в SQLite или `encode(column, 'hex')` в PostgreSQL.
+**Reading.** All values except NULL are returned as strings. This keeps the precision of large integers and decimal numbers when passing them to JSON. For arithmetic you can call `num(rows[0][0])`, taking the precision of a MITQ number into account. Before indexing, check the result for `false` and check the array length. For binary data use `hex(column)` in SQLite or `encode(column, 'hex')` in PostgreSQL.
 
-**Ограничения.** Запросы синхронные. Пула соединений, автоматического повтора и потоковой выдачи нет. SQL и отдельное текстовое поле ограничены 1 МиБ, параметров до 256. Максимум 10 000 строк, 256 столбцов, 100 000 ячеек и 8 МиБ данных на результат. libpq получает результат целиком до проверки лимитов, поэтому ограничивайте выборку в SQL. Используйте явные транзакции для нескольких связанных изменений. При ошибке PostgreSQL внутри транзакции вызовите `db.rollback`. Команды COPY с потоком данных закрывают соединение.
+**Limits.** Queries are synchronous. There is no connection pool, automatic retry or streaming. SQL and a separate text field are limited to 1 MiB, parameters up to 256. A result is limited to 10,000 rows, 256 columns, 100,000 cells and 8 MiB of data. libpq receives the whole result before limit checks, so limit the selection in SQL. Use explicit transactions for several related changes. On a PostgreSQL error inside a transaction, call `db.rollback`. COPY commands with a data stream close the connection.
 
-## Проверка из репозитория
+## Checking from the repository
 
-`node tests/native-db.mjs dist/mitq.exe` проверяет SQLite в интерпретаторе, собранном приложении и через HTTP. Для PostgreSQL задайте `MITQ_TEST_POSTGRES=1` и параметры PG* для **отдельной тестовой базы**. Тест создаёт таблицу `mitq_notes` и оставляет в ней тестовую запись. На Linux или macOS передайте путь к своему компилятору вместо `dist/mitq.exe`.
+`node tests/native-db.mjs dist/mitq.exe` checks SQLite in the interpreter, in the built application and through HTTP. For PostgreSQL, set `MITQ_TEST_POSTGRES=1` and the PG* parameters for a **separate test database**. The test creates the `mitq_notes` table and leaves a test record in it. On Linux or macOS, pass the path to your compiler instead of `dist/mitq.exe`.

@@ -1,36 +1,36 @@
 # MITQ
 
-Русский · [English](README.en.md)
+[Русский](README.ru.md) · English
 
 ![MITQ](brand/mitq.svg)
 
-Название происходит от армянского слова «միտք» — «мысль». Запуск первой программы из корня проекта — `mitq main.mtq`.
+MITQ takes its name from the Armenian word «միտք», meaning “thought”. Use it for command-line tools, desktop applications and HTTP APIs. You can run a script directly or build a standalone native executable. The default compiler, package manager and garbage collector are written in MITQ.
 
-MITQ — язык для консольных и оконных приложений. Команда `mitq main.mtq` запускает программу в интерпретаторе. Команда `mitq build main.mtq` напрямую генерирует машинный код x86-64 или ARM64. Пакет webview использует системный веб-движок.
+MITQ is a language for console and windowed applications. `mitq main.mtq` runs a program in the interpreter. `mitq build main.mtq` generates x86-64 or ARM64 machine code directly. The webview package uses the system web engine. Run the first program from the project root with `mitq main.mtq`.
 
-**[Руководство по языку](docs/guide.md)** · [Дорожная карта](docs/roadmap.md) · [Примеры](examples) · [Расширение для Cursor и VS Code](editor/mitq.vsix)
+[Language guide](docs/guide.md) · [Native distribution](docs/native.md) · [Roadmap](docs/roadmap.md) · [Examples](examples) · [VS Code and Cursor extension](editor/mitq.vsix)
 
 ## MITQ Native
 
-[MITQ Native](docs/native.md) используется по умолчанию на Windows x64, Linux x64 и ARM64, macOS Intel и Apple Silicon. Компилятор, менеджер пакетов и сборщик мусора написаны на MITQ. Сборка приложений и самосборка обходятся без C и Zig. [Скачать архив](MITQ-native.zip) с готовыми программами, исходниками для самосборки и примерами.
+[MITQ Native](docs/native.md) is the default on Windows x64, Linux x64 and ARM64, macOS Intel and Apple Silicon. The compiler, package manager and garbage collector are written in MITQ. Building applications and self-building need no C or Zig. [Download the archive](MITQ-native.zip) with ready-made programs, sources for self-building and examples.
 
-Для окон нужен системный веб-движок. На Linux MITQ Native напрямую вызывает GTK 3 и WebKitGTK 4.1 или 4.0. В Ubuntu 24.04 установите `sudo apt install libwebkit2gtk-4.1-0`. Версии macOS экспериментальные. [Требования и команды установки](docs/packages.md).
+Windows need a system web engine. On Linux MITQ Native calls GTK 3 and WebKitGTK 4.1 or 4.0 directly. On Ubuntu 24.04 install `sudo apt install libwebkit2gtk-4.1-0`. macOS builds are experimental. [Requirements and install commands](docs/packages.md).
 
-## Запуск по имени
+## Run by name
 
-В папке с файлом [main.mtq](main.mtq) выполните `mitq main.mtq`. Из другой папки можно передать путь, например `mitq "C:\My Scripts\main.mtq"`.
+In the folder with [main.mtq](main.mtq), run `mitq main.mtq`. From another folder, pass the path, for example `mitq "C:\My Scripts\main.mtq"`.
 
-На Windows команда устанавливается один раз через `.\install.ps1` из корня проекта, если папка `%USERPROFILE%\.local\bin` уже есть в PATH. Команда использует текущий файл `dist\mitq.exe`, поэтому после пересборки повторная установка не требуется. Если перенесёте проект, обновите путь в `%USERPROFILE%\.local\bin\mitq.cmd`.
+On Windows, install the command once with `.\install.ps1` from the project root, provided the `%USERPROFILE%\.local\bin` folder is already in PATH. The command uses the current `dist\mitq.exe` file, so no second install is needed after a rebuild. If you move the project, update the path in `%USERPROFILE%\.local\bin\mitq.cmd`.
 
-На Linux и macOS поместите подходящий исполняемый файл в каталог из PATH под именем `mitq`. Например, для Linux x64 при наличии ~/.local/bin в PATH выполните `install -m 755 dist/mitq-linux-amd64 ~/.local/bin/mitq`.
+On Linux and macOS, place the matching executable in a directory from PATH under the name `mitq`. For example, for Linux x64 with ~/.local/bin in PATH, run `install -m 755 dist/mitq-linux-amd64 ~/.local/bin/mitq`.
 
-## Сборка в один файл
+## Build into a single file
 
-Команда `mitq build main.mtq` создаёт рядом с программой `main.exe` на Windows или `main` на Linux и macOS. MITQ создаёт исполняемый файл напрямую. Zig, GCC и заголовки C для сборки программ MITQ не нужны. После установки webview выполните `mitq build examples/estimate/main.mtq -o Estimate`, чтобы собрать пример вместе с HTML, CSS и JavaScript. [Сборка и системные требования](docs/build.md).
+`mitq build main.mtq` creates `main.exe` next to the program on Windows or `main` on Linux and macOS. MITQ writes the executable file directly. Building MITQ programs needs no Zig, GCC or C headers. After installing webview, run `mitq build examples/estimate/main.mtq -o Estimate` to build the example together with HTML, CSS and JavaScript. [Building and system requirements](docs/build.md).
 
-## Самокомпиляция
+## Self-hosting
 
-[Компилятор написан на MITQ](compiler/native). Готовый `mitqc` может собрать следующую версию из одного файла исходников. На Windows из корня проекта выполните
+[The compiler is written in MITQ](compiler/native). A ready `mitqc` can build the next version from a single source file. On Windows, from the project root run
 
 ```powershell
 .\dist\mitqc.exe build dist\mitq-native.exe.mtq -o mitqc-next
@@ -38,21 +38,21 @@ MITQ — язык для консольных и оконных приложен
 .\Functions.exe
 ```
 
-[Как проверить самосборку и изменить компилятор](docs/selfhost.md).
+[How to verify self-building and change the compiler](docs/selfhost.md).
 
-## HTTP API и HTTPS
+## HTTP API and HTTPS
 
-Пакеты `http` и `auth` позволяют писать на MITQ серверы для сайтов и настольных приложений. [Сервер задач](examples/backend/main.mtq) показывает регистрацию, вход по паролю, JWT на 15 минут, роли `user` и `admin` и разделение данных между пользователями.
+The `http` and `auth` packages let you write servers for websites and desktop applications in MITQ. The [task server](examples/backend/main.mtq) shows registration, password sign-in, a 15-minute JWT, the `user` and `admin` roles and separation of data between users.
 
-Установите пакеты командами `mitq install http`, `mitq install auth` и `mitq install db`. Для новой базы задайте `MITQ_JWT_SECRET` из 64 случайных шестнадцатеричных символов. При переносе существующих пользователей сохраните их прежний ключ подписи. По умолчанию сервер использует SQLite (`mitq-data.sqlite3`). Для PostgreSQL задайте `MITQ_DATABASE_URL` до первого запуска. Запустите `mitq examples/backend/main.mtq`. Локальный адрес по умолчанию — `127.0.0.1:8080`. При обновлении с общего токена сделайте резервную копию данных и создайте новый секрет. Ключ подписи остаётся на сервере.
+Install the packages with `mitq install http`, `mitq install auth` and `mitq install db`. For a new database, set `MITQ_JWT_SECRET` to 64 random hexadecimal characters. When you migrate existing users, keep their previous signing key. By default the server uses SQLite (`mitq-data.sqlite3`). For PostgreSQL, set `MITQ_DATABASE_URL` before the first run. Run `mitq examples/backend/main.mtq`. The default local address is `127.0.0.1:8080`. When upgrading from a shared token, make a backup of the data and create a new secret. The signing key stays on the server.
 
-[Локальный запуск и запросы](examples/backend/README.md) · [HTTPS через Caddy и запуск в systemd](examples/backend/SERVER.md) · [Готовые сборки для пяти платформ](MITQ-Backend.zip)
+[Local run and requests](examples/backend/README.md) · [HTTPS through Caddy and systemd startup](examples/backend/SERVER.md) · [Ready builds for five platforms](MITQ-Backend.zip)
 
-Для обновления архива сервера из исходников выполните `.\build.ps1 -All`, затем `.\compiler\native\package-backend.ps1`. Для проверки HTTPS нужен Caddy, например `node tests/native-backend-tls.mjs dist/mitq.exe C:\Tools\caddy.exe`.
+To update the server archive from source, run `.\build.ps1 -All`, then `.\compiler\native\package-backend.ps1`. Verifying HTTPS needs Caddy, for example `node tests/native-backend-tls.mjs dist/mitq.exe C:\Tools\caddy.exe`.
 
-## SQLite и PostgreSQL
+## SQLite and PostgreSQL
 
-Выполните `mitq install db` для работы с SQL. Для [API заметок](examples/database/README.md) также нужен `mitq install http`. Выберите базу через `MITQ_DATABASE_URL` и задайте `MITQ_API_TOKEN` для доступа к этому примеру. Один исполняемый файл работает с обеими СУБД.
+Run `mitq install db` to work with SQL. The [notes API](examples/database/README.md) also needs `mitq install http`. Choose the database with `MITQ_DATABASE_URL` and set `MITQ_API_TOKEN` for access to this example. One executable works with both database servers.
 
 ```mitq
 import db
@@ -66,9 +66,9 @@ if conn == false {
 }
 ```
 
-[Подключение, параметры запросов и транзакции](examples/database/README.md) · [Код сервера](examples/database/main.mtq)
+[Connecting, query parameters and transactions](examples/database/README.md) · [Server code](examples/database/main.mtq)
 
-## Менеджер пакетов и WebView
+## Package manager and WebView
 
 ```sh
 mitq install webview
@@ -78,14 +78,44 @@ mitq examples/desktop/main.mtq
 mitq examples/desk/main.mtq
 ```
 
-[MITQ Desk](examples/desk/README.md) — [мини-рабочий стол](docs/desk.png) с окнами, меню «Пуск», задачами, заметками, калькулятором, таймером и пиксельным редактором. Для сборки в один EXE без консольного окна запустите `.\examples\desk\build.ps1` из корня проекта на Windows.
+[MITQ Desk](examples/desk/README.md) is a [small desktop](docs/desk.png) with windows, a Start menu, tasks, notes, a calculator, a timer and a pixel editor. To build a single EXE without a console window, run `.\examples\desk\build.ps1` from the project root on Windows.
 
-[Таймер MITQ Focus](examples/desktop/main.mtq) открывается в отдельном окне. На Windows оставьте WebView2Loader.dll рядом с mitq.exe. Нужен Edge WebView2 Runtime. На macOS используется WKWebView, на Linux — GTK 3 и WebKitGTK. [Установка, API, системные требования и собственные пакеты](docs/packages.md).
+The [MITQ Focus timer](examples/desktop/main.mtq) opens in a separate window. On Windows, keep WebView2Loader.dll next to mitq.exe. The Edge WebView2 Runtime is required. On macOS WKWebView is used, on Linux GTK 3 and WebKitGTK. [Installation, API, system requirements and custom packages](docs/packages.md).
 
-[Смета проекта](examples/estimate/main.mtq) показывает, как [вызывать MITQ из JavaScript и получать события](docs/bridge.md). Изменения клиента `src/webview/client.js` подхватываются при пересборке Native.
+The [project estimate](examples/estimate/main.mtq) shows how to [call MITQ from JavaScript and receive events](docs/bridge.md). Changes to the `src/webview/client.js` client are picked up when Native is rebuilt.
 
+## Start from the repository
 
-## Типы и преобразования
+Open a terminal in the project root. If you downloaded the smaller [MITQ Native archive](MITQ-native.zip), use [its layout](docs/native.md) instead.
+
+| System | Run the example |
+|---|---|
+| Windows x64, PowerShell | `.\dist\mitq.exe examples\sequences.mtq` |
+| Linux x64 | `./dist/mitq-linux-amd64 examples/sequences.mtq` |
+| Linux ARM64 | `./dist/mitq-linux-arm64 examples/sequences.mtq` |
+| macOS Intel | `./dist/mitq-darwin-amd64 examples/sequences.mtq` |
+| macOS Apple Silicon | `./dist/mitq-darwin-arm64 examples/sequences.mtq` |
+
+On Unix, check `uname -m` and grant execute permission, for example `chmod +x dist/mitq-linux-amd64`. macOS builds are experimental.
+
+To run `mitq` by name on Windows, run `.\install.ps1` once and ensure `%USERPROFILE%\.local\bin` is on PATH. The launcher points at this checkout. Rerun the installer if you move it. On Linux or macOS install the matching binary in a PATH directory, for example `install -m 755 dist/mitq-linux-amd64 ~/.local/bin/mitq`.
+
+## Write a script
+
+Save as `tags.mtq` and run `mitq tags.mtq`.
+
+```mitq
+tags = split("web,old,api", ",")
+tags = replace(tags, "old", "native")
+print join(tags, " / ")
+print len("Աя🙂a"), byteLen("Աя🙂a")
+```
+
+The output is `web / native / api` followed by `4 9`. See [strings and arrays](docs/guide.md#strings-and-arrays) for Unicode indexing, slicing and search.
+
+Build with `mitq build tags.mtq -o Tags`. Run `.\Tags.exe` on Windows or `./Tags` on Unix. A console program built this way runs without an installed compiler. Packages may require platform libraries.
+
+## Types and conversions
 
 ```mitq
 price = "12.50"
@@ -97,27 +127,27 @@ if price != null {
 }
 ```
 
-`type` возвращает название типа, `num` преобразует значение в число, `str` — в строку. Значение `null` обозначает отсутствие данных. Запустите `mitq examples/types.mtq`, чтобы увидеть, как [пример](examples/types.mtq) различает нулевую цену и неизвестную. [Таблица типов и правила преобразования](docs/guide.md#отсутствующее-значение-и-типы).
+`type` returns the type name, `num` converts a value to a number and `str` converts it to a string. The value `null` means missing data. Run `mitq examples/types.mtq` to see how the [example](examples/types.mtq) tells a zero price from an unknown one. [Type table and conversion rules](docs/guide.md#types-and-conversions).
 
-## Условия и операторы
+## Conditions and operators
 
 ```mitq
 points = 7
 points += 3
 if points == 0 {
-    print "Нет очков"
+    print "No points"
 } else if points % 2 == 0 {
-    print "Чётное число очков", points
+    print "Even number of points", points
 } else {
-    print "Нечётное число очков", points
+    print "Odd number of points", points
 }
 ```
 
-Запустите `mitq examples/operators.mtq`, чтобы попробовать [пример с оценками](examples/operators.mtq). В [руководстве](docs/guide.md#3-вычисления-и-сравнение) разобраны приоритет `%`, работа `+=` со строками и обновление элементов массива через `+=`, `-=`, `*=` и `/=`.
+Run `mitq examples/operators.mtq` to try the [example with scores](examples/operators.mtq). The [guide](docs/guide.md#expressions) covers the precedence of `%`, how `+=` works with strings and updating array elements with `+=`, `-=`, `*=` and `/=`.
 
-## Циклы
+## Loops
 
-В MITQ Native есть `repeat` для заданного числа повторений, `while` для проверки условия и `for … in` для обхода массивов, ключей словарей и целочисленных диапазонов. Команды `break` и `continue` работают во всех трёх циклах.
+MITQ Native has `repeat` for a fixed number of repetitions, `while` for checking a condition and `for … in` for arrays, dictionary keys and integer ranges. The `break` and `continue` commands work in all three loops.
 
 ```mitq
 for score in [80, 105, 90, -1, 100] {
@@ -127,9 +157,9 @@ for score in [80, 105, 90, -1, 100] {
 }
 ```
 
-Программа выведет 80 и 90. Запустите `mitq examples/loops.mtq`, чтобы посмотреть [полный пример](examples/loops.mtq) с подсчётом среднего, обратным отсчётом и циклом `while`. [Синтаксис и правила обхода](docs/guide.md#4-условия-и-циклы).
+The program prints 80 and 90. Run `mitq examples/loops.mtq` to see the [full example](examples/loops.mtq) with an average, a countdown and a `while` loop. [Syntax and traversal rules](docs/guide.md#conditions-and-loops).
 
-## Строки и массивы
+## Strings and arrays
 
 ```mitq
 name = "Աя🙂a"
@@ -138,9 +168,9 @@ tags = split("web,old,api", ",")
 print join(replace(tags, "old", "native"), " / ")
 ```
 
-Запустите `mitq examples/sequences.mtq`. [Пример](examples/sequences.mtq) показывает поиск, замену и удаление элементов. [Руководство на русском](docs/guide.md#строки-и-массивы) · [English reference](docs/guide.en.md#strings-and-arrays).
+Run `mitq examples/sequences.mtq`. The [example](examples/sequences.mtq) shows search, replacement and removal of elements. [English reference](docs/guide.md#strings-and-arrays) · [Russian guide](docs/guide.ru.md#строки-и-массивы).
 
-## Словари
+## Dictionaries
 
 ```mitq
 counts = {}
@@ -152,9 +182,9 @@ for name in counts {
 }
 ```
 
-Программа выведет `Ani 2` и `Aram 1`. Ключи словаря — строки, порядок обхода совпадает с порядком добавления. Запустите `mitq examples/dictionaries.mtq` для [полного примера](examples/dictionaries.mtq). В [руководстве](docs/guide.md#словари) описаны `has`, `getOr`, `keys`, `len`, `remove` и изменение вложенных значений.
+The program prints `Ani 2` and `Aram 1`. Dictionary keys are strings, and traversal order matches insertion order. Run `mitq examples/dictionaries.mtq` for the [full example](examples/dictionaries.mtq). The [guide](docs/guide.md#dictionaries) describes `has`, `getOr`, `keys`, `len`, `remove` and changing nested values.
 
-## Функции
+## Functions
 
 ```mitq
 fn total(price, count = 1) {
@@ -164,20 +194,32 @@ fn total(price, count = 1) {
 print total(250), total(250, 3)  // 250 750
 ```
 
-Запустите `mitq examples/defaults.mtq`. [Параметры по умолчанию](docs/guide.md#параметры-по-умолчанию) можно опускать с конца списка. Выражения для них вычисляются при вызове. Явное значение `null` сохраняется.
+Run `mitq examples/defaults.mtq`. [Default parameters](docs/guide.md#default-parameters) can be omitted from the end of the list. Their expressions are evaluated at call time. An explicit `null` value is preserved.
 
-Запустите `mitq examples/functions.mtq`. [Пример](examples/functions.mtq) показывает, как объявить функцию, передать её как аргумент, вернуть из другой функции и вызвать из массива.
+Run `mitq examples/functions.mtq`. The [example](examples/functions.mtq) shows how to declare a function, pass it as an argument, return it from another function and call it from an array.
 
-### Анонимные функции
+## Default parameters
+
+```mitq
+fn total(price, count = 1) {
+    return price * count
+}
+
+print total(250), total(250, 3)  // 250 750
+```
+
+Run `mitq examples/defaults.mtq`. You can omit trailing [parameters with defaults](docs/guide.md#default-parameters). MITQ evaluates defaults at call time and preserves an explicit `null`.
+
+## Anonymous functions
 
 ```mitq
 double = fn(x) { return x * 2 }
 print double(21)  // 42
 ```
 
-Запустите `mitq examples/anonymous.mtq`. В [руководстве](docs/guide.md#анонимные-функции) показано, как передать функцию в модуль и вызвать её из массива.
+Run `mitq examples/anonymous.mtq`. The [guide](docs/guide.md#anonymous-functions) shows how to pass a function to a module and call it from an array.
 
-### Лексические замыкания
+## Lexical closures
 
 ```mitq
 fn counter(n = 0) {
@@ -187,9 +229,9 @@ next = counter()
 print next(), next()  // 1 2
 ```
 
-Каждый вызов `counter` создаёт собственное состояние. Запустите `mitq examples/closures.mtq` или откройте [руководство по замыканиям](docs/guide.md#лексические-замыкания).
+Each call to `counter` creates independent state. Run `mitq examples/closures.mtq` or read the [closure guide](docs/guide.md#lexical-closures).
 
-### Необязательные типы функций
+## Optional function types
 
 ```mitq
 fn total(price: number, count: number = 1): number {
@@ -198,9 +240,9 @@ fn total(price: number, count: number = 1): number {
 print total(250, 3)  // 750
 ```
 
-Можно указать типы только для части параметров. Запись `string?` допускает строку или `null`. MITQ проверяет значения при вызове и возврате. [Правила типизации](docs/guide.md#необязательные-типы-функций) · [Пример](examples/annotations.mtq)
+Annotate only the parameters you want to check. Use `string?` for a string or `null`. MITQ checks values on call and return. [Type rules](docs/guide.md#optional-function-types) · [Example](examples/annotations.mtq)
 
-### Записи
+## Records
 
 ```mitq
 record User { name: string, age: number }
@@ -209,9 +251,9 @@ user.age += 1
 print user.name, user.age  // Ani 25
 ```
 
-MITQ проверяет типы полей при создании и изменении записи. [Руководство](docs/guide.md#записи) · [Пример с вложенными записями](examples/records.mtq)
+MITQ checks field types when you create or update a record. [Guide](docs/guide.md#records) · [Nested records example](examples/records.mtq)
 
-### Варианты и match
+## Variants and match
 
 ```mitq
 variant Choice { Some(value: string), None }
@@ -219,23 +261,33 @@ item = Choice.Some("Ani")
 print match item { Choice.Some(name) => name, Choice.None => "Guest" }  // Ani
 ```
 
-Тип `Choice` описывает два случая. Если пропустить `Choice.None`, MITQ сообщит об этом до запуска. Ветвь `_` в конце обрабатывает все оставшиеся случаи. [Руководство](docs/guide.md#варианты-и-match) · [Пример](examples/variants.mtq)
+`Choice` has two cases. If you omit `Choice.None`, MITQ reports the missing case before execution. A final `_` arm handles all remaining cases. [Guide](docs/guide.md#variants-and-match) · [Example](examples/variants.mtq)
 
-### Строгая статическая проверка типов
+## Strict static type checking
 
-Выполните `mitq check examples/strict.mtq` для проверки без запуска. Команды `mitq --strict main.mtq` и `mitq build --strict main.mtq` проверяют типы перед запуском и сборкой. Для постоянной проверки добавьте `// @mitq-strict` в первую строку основного файла. [Руководство](docs/guide.md#строгая-статическая-проверка-типов) · [Пример](examples/strict.mtq)
+Run `mitq check examples/strict.mtq` to check the program without executing it. Use `mitq --strict main.mtq` or `mitq build --strict main.mtq` to check before running or building. Put `// @mitq-strict` on the first line of the entry file to enable checks every time. [Guide](docs/guide.md#strict-static-type-checking) · [Example](examples/strict.mtq)
 
-В VS Code и Cursor выберите **MITQ: Check Types** в палитре команд.
+In VS Code and Cursor, use **MITQ: Check Types** in the command palette.
 
-## Интерактивный пример
+## Choose an example
 
-В PowerShell запустите `mitq examples\scores.mtq`. Введите имя и три оценки по одной на строке. [Программа](examples/scores.mtq) использует ввод с клавиатуры, массивы, логические операторы и функцию вычисления среднего. На Linux и macOS подставьте `examples/scores.mtq` вместо `examples/hello.mtq` в таблице ниже.
+| Goal | Where to start |
+|---|---|
+| Use language features | [Loops](examples/loops.mtq), [operators](examples/operators.mtq), [types](examples/types.mtq), [dictionaries](examples/dictionaries.mtq), [sequences](examples/sequences.mtq) |
+| Build a desktop app | [Packages and WebView](docs/packages.md), [JavaScript bridge](docs/bridge.md), [MITQ Desk](examples/desk/main.mtq) |
+| Serve an API with SQL | [Native setup](docs/native.md#http-and-databases), [task server](examples/backend/main.mtq), [notes API](examples/database/main.mtq) |
+| Build or modify the compiler | [Native builds](docs/build.md), [self-hosting](docs/selfhost.md) |
 
-## Быстрый запуск
+For syntax highlighting and snippets, open the editor command palette, choose **Extensions: Install from VSIX...** and select `editor/mitq.vsix`. In a `.mtq` file try `slice`, `iftype` or `fortext`, then press Tab to move through the fields.
+## Interactive example
 
-Откройте терминал в корне проекта и выберите команду для своей системы.
+In PowerShell, run `mitq examples\scores.mtq`. Enter a name and three scores, one per line. The [program](examples/scores.mtq) uses keyboard input, arrays, boolean operators and an average function. On Linux and macOS, use `examples/scores.mtq` instead of `examples/hello.mtq` in the table below.
 
-| Система | Команда |
+## Quick start
+
+Open a terminal in the project root and choose the command for your system.
+
+| System | Command |
 |---|---|
 | Windows x64, PowerShell | `.\dist\mitq.exe examples\hello.mtq` |
 | Linux x64 | `./dist/mitq-linux-amd64 examples/hello.mtq` |
@@ -243,13 +295,13 @@ print match item { Choice.Some(name) => name, Choice.None => "Guest" }  // Ani
 | macOS Apple Silicon | `./dist/mitq-darwin-arm64 examples/hello.mtq` |
 | macOS Intel | `./dist/mitq-darwin-amd64 examples/hello.mtq` |
 
-На Linux и macOS при первом запуске выдайте файлу право на исполнение, например `chmod +x dist/mitq-linux-amd64`. Архитектуру покажет `uname -m`. Для x86_64 выбирайте amd64, для aarch64 или arm64 выбирайте arm64.
+On Linux and macOS, grant the file execute permission on the first run, for example `chmod +x dist/mitq-linux-amd64`. `uname -m` shows the architecture. For x86_64 choose amd64, for aarch64 or arm64 choose arm64.
 
-Для подсветки откройте палитру команд редактора, выберите **Extensions: Install from VSIX...** и укажите `editor/mitq.vsix`. Если редактор уже показывает MITQ для файлов .mtq, этот шаг можно пропустить.
+For syntax highlighting, open the editor command palette, choose **Extensions: Install from VSIX...** and select `editor/mitq.vsix`. If the editor already shows MITQ for .mtq files, this step can be skipped.
 
-## Разработка и проверка
+## Development and verification
 
-В PowerShell 7 из корня проекта выполните
+In PowerShell 7, from the project root run
 
 ```powershell
 .\build.ps1
@@ -261,6 +313,6 @@ node tests/native-https.mjs dist/mitq.exe
 node tests/native-webview.mjs dist/mitq.exe
 ```
 
-Для Unix укажите путь к своей сборке из таблицы. Тест HTTPS использует локальный сервер и временный сертификат, для него нужен OpenSSL. Оконные тесты требуют графического сеанса. Node.js используется для тестов.
+For Unix, pass the path to your build from the table. The HTTPS test uses a local server and a temporary certificate and needs OpenSSL. Window tests need a graphical session. Node.js is used for the tests.
 
-Команда `.\build.ps1 -All` собирает все пять вариантов. Сценарий `.\compiler\native\package.ps1` выпускает MITQ-native.zip. Сценарий `.\package.ps1` создаёт архив всего проекта, включая историческую версию. Старые бинарники хранятся в `dist/legacy`. Опции `-Legacy` и `-RebuildRuntime` относятся только к этой версии. Они не участвуют в сборке Native.
+`.\build.ps1 -All` builds all five variants. The `.\compiler\native\package.ps1` script releases MITQ-native.zip. The `.\package.ps1` script creates an archive of the whole project, including the historical version. Old binaries are kept in `dist/legacy`. The `-Legacy` and `-RebuildRuntime` options apply only to that version. They do not take part in the Native build.

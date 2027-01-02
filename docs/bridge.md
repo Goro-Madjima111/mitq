@@ -1,39 +1,41 @@
-# Вызовы MITQ из HTML
+# Calling MITQ from JavaScript
 
-Русский · [English](bridge.en.md)
+[Русский](bridge.ru.md) · [WebView setup](packages.md)
 
-Для запуска [калькулятора сметы](../examples/estimate/main.mtq) выполните из корня проекта
+Run `mitq install webview` once and save these two files together. Start with `mitq main.mtq`. The [estimate example](../examples/estimate/main.mtq) also demonstrates events.
+
+To run the [estimate calculator](../examples/estimate/main.mtq), run the following from the project root.
 
 ```sh
 mitq install webview
 mitq examples/estimate/main.mtq
 ```
 
-Измените скидку и нажмите «Рассчитать». [JavaScript](../examples/estimate/app.js) передаёт название проекта и массив чисел функции `estimate`. Она возвращает итог для карточки и отправляет событие `calculated` для истории. При скидке 50% за 32 часа по 2 500 ₽ получится 40 000 ₽.
+Set the discount and press "Рассчитать" (Calculate). The [JavaScript](../examples/estimate/app.js) passes the project name and an array of numbers to the `estimate` function. It returns the total for the card and sends a `calculated` event for the history. With a 50% discount for 32 hours at 2 500 ₽ the result is 40 000 ₽.
 
-## Минимальное приложение
+## main.mtq
 
-Создайте рядом два файла. В `main.mtq` зарегистрируйте функцию до открытия окна. Второй аргумент `bind` — имя функции без скобок или [анонимная функция](guide.md#анонимные-функции).
+Create two files side by side. Register the function before opening the window. The second argument of `bind` is a function name without parentheses or an [anonymous function](guide.md#anonymous-functions).
 
 ```mitq
 import webview
-
 fn multiply(a, b) {
     result = a * b
     webview.emit("calculated", [a, b])
     return result
 }
-
 webview.bind("multiply", multiply)
 webview.file("MITQ", "index.html")
 ```
 
-В `index.html` дождитесь готовности связи. MITQ автоматически добавляет объект `window.mitq` при загрузке страницы.
+## index.html
+
+Wait for the bridge to become ready. MITQ adds the `window.mitq` object automatically when the page loads.
 
 ```html
 <!doctype html>
 <meta charset="utf-8">
-<button disabled>Умножить</button>
+<button disabled>Multiply</button>
 <span></span> <output></output>
 <script>
 function start() {
@@ -42,28 +44,25 @@ function start() {
   const off = mitq.on("calculated", ([a, b]) => {
     document.querySelector("span").textContent = a + " × " + b + " = "
   })
-  window.addEventListener("pagehide", off, { once: true })
+  window.addEventListener("pagehide", off, {once: true})
   button.onclick = async () => {
-    try {
-      output.textContent = await mitq.call("multiply", 6, 7)
-    } catch (error) {
-      output.textContent = error.message
-    }
+    try { output.textContent = await mitq.call("multiply", 6, 7) }
+    catch (error) { output.textContent = error.message }
   }
   button.disabled = false
 }
 if (window.mitq) start()
-else window.addEventListener("mitq-ready", start, { once: true })
+else window.addEventListener("mitq-ready", start, {once: true})
 </script>
 ```
 
-Запустите `mitq main.mtq`. После нажатия появится «6 × 7 = 42». При открытии файла в обычном браузере кнопка останется отключённой.
+After pressing the button, "6 × 7 = 42" appears. When the file is opened in an ordinary browser, the button stays disabled.
 
-## Правила обмена
+## Calls, events and limits
 
-Для [типизированного обработчика](guide.md#необязательные-типы-функций) зарегистрируйте `webview.bind("double", fn(x: number): number { return x * 2 })` перед открытием окна. Вызов `await mitq.call("double", 21)` вернёт 42. При передаче строки `"21"` или при неверном типе результата Promise отклоняется. Обработайте ошибку через `try/catch`. Аннотации не расширяют список допустимых форматов обмена.
+To register a [typed handler](guide.md#optional-function-types), add `webview.bind("double", fn(x: number): number { return x * 2 })` before opening the window. Calling `await mitq.call("double", 21)` returns 42. Passing the string `"21"` or returning a value of the wrong type rejects the Promise. Handle the error with `try/catch`. Runtime errors arrive in `catch`. Annotations leave the supported message formats unchanged.
 
-Обработчик может хранить состояние между вызовами JavaScript. Добавьте этот код перед открытием окна после `import webview`.
+A handler can retain state between JavaScript calls. Add this code after `import webview` and before opening the window.
 
 ```mitq
 fn counter(n) {
@@ -72,18 +71,18 @@ fn counter(n) {
 webview.bind("next", counter(0))
 ```
 
-В этом окне `await mitq.call("next")` вернёт 1, затем `await mitq.call("next", 3)` вернёт 4. Чтобы начать с нуля в следующем окне, зарегистрируйте новое [замыкание](guide.md#лексические-замыкания) через `counter(0)`.
+In that window, `await mitq.call("next")` returns 1 and then `await mitq.call("next", 3)` returns 4. Register a new [closure](guide.md#lexical-closures) with `counter(0)` to start from zero in the next window.
 
-Для короткого обработчика добавьте `webview.bind("double", fn(x) { return x * 2 })` перед `webview.file`. В JavaScript вызов `await mitq.call("double", 21)` вернёт `42`. Функция выполняется в MITQ, а страница получает результат.
+For a short handler, register an [anonymous function](guide.md#anonymous-functions) with `webview.bind("double", fn(x) { return x * 2 })` before `webview.file`. In JavaScript, `await mitq.call("double", 21)` returns `42`. The handler runs in MITQ and the page receives its result.
 
-- `webview.bind(name, fn)` открывает доступ только к указанной пользовательской функции. Регистрации действуют для следующего окна. После закрытия зарегистрируйте их заново.
-- `mitq.call(name, ...args)` возвращает Promise. Передайте все обязательные аргументы. Последние параметры со [значениями по умолчанию](guide.md#параметры-по-умолчанию) можно опустить. Если изменить объявление выше на `fn multiply(a, b = 2)`, вызов `await mitq.call("multiply", 6)` вернёт `12`. Явный `null` передаётся как значение. Ошибки выполнения попадают в `catch`. Ожидание ответа ограничено 30 секундами.
-- Передавайте строки, конечные числа, логические значения, массивы и вложенные массивы. JavaScript `null` соответствует MITQ `null`. Проверить его можно выражением `value == null`. Функция без результата возвращает в JavaScript `null`. Объекты, функции и `undefined` передавать нельзя.
-- `webview.emit(name, value)` работает внутри вызванной из JavaScript функции. После успешного выполнения MITQ отправляет события по порядку до завершения Promise. При ошибке события отбрасываются. Для отмены подписки вызовите функцию, которую вернул `mitq.on`, как в примере с `off`.
-- Обработчик выполняется в потоке интерфейса. Делайте расчёты короткими. Внутри обработчика нельзя запрашивать ввод с клавиатуры, открывать окна или регистрировать функции. Лимиты на вызов составляют 2 млн проверок на границах циклов и вызовов и 64 МиБ запрошенной памяти. Размер кодированного запроса или ответа ограничен 1 МиБ, глубина вложенности — 32 с учётом служебных массивов.
+Bind functions before opening the window. Bindings apply to the next window and must be registered again for later windows. A binding opens access only to the named user function. Only expose functions you intend every script on the page to call. Validate arguments in MITQ and use `textContent` to display text. The bridge attaches on the first load of a trusted local file or inline page. Reopen the window after a page reload. Remote URL windows cannot call MITQ.
 
-## Доступ к функциям
+`mitq.call` returns a Promise. Supply all required arguments. You may omit trailing [default parameters](guide.md#default-parameters). If you change the declaration above to `fn multiply(a, b = 2)`, then `await mitq.call("multiply", 6)` returns `12`. An explicit `null` is passed as a value. JavaScript `null` corresponds to MITQ `null` and can be checked with `value == null`. Calls time out after 30 seconds. Supported values include strings, finite numbers, booleans, `null` and nested arrays. A function without a result returns JavaScript `null`. Objects, functions and `undefined` cannot cross the bridge.
 
-Используйте только доверенные страницы и скрипты. Любой скрипт страницы может вызвать доступные функции. Проверяйте аргументы в MITQ, выводите текст через `textContent`. Связь подключается при первой загрузке `webview.file` или `webview.html`. После перезагрузки страницы откройте окно заново. В `webview.url` доступ к MITQ отключён.
+Call `webview.emit` inside the handler. On success, events arrive in order before the Promise resolves. Failed calls discard pending events. `mitq.on` returns an unsubscribe function. Handlers run on the UI thread. Keep them short and avoid interactive input, nested windows or new bindings. Each call has a budget of 2 million loop and call checks and 64 MiB of requested allocations. Encoded messages are limited to 1 MiB and a nesting depth of 32 including protocol arrays.
 
-[Установка и системные требования](packages.md)
+## Access to functions
+
+Use only trusted pages and scripts. Any script on the page can call the available functions. Validate arguments in MITQ and display text through `textContent`. The bridge attaches on the first load of `webview.file` or `webview.html`. After a page reload, open the window again. In `webview.url`, access to MITQ is disabled.
+
+[Installation and system requirements](packages.md)
