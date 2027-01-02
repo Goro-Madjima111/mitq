@@ -61,6 +61,17 @@ else window.addEventListener("mitq-ready", start, { once: true })
 
 ## Правила обмена
 
+Обработчик может хранить состояние между вызовами JavaScript. Добавьте этот код перед открытием окна после `import webview`.
+
+```mitq
+fn counter(n) {
+    return fn(step = 1) { n += step return n }
+}
+webview.bind("next", counter(0))
+```
+
+В этом окне `await mitq.call("next")` вернёт 1, затем `await mitq.call("next", 3)` вернёт 4. Чтобы начать с нуля в следующем окне, зарегистрируйте новое [замыкание](guide.md#лексические-замыкания) через `counter(0)`.
+
 Для короткого обработчика добавьте `webview.bind("double", fn(x) { return x * 2 })` перед `webview.file`. В JavaScript вызов `await mitq.call("double", 21)` вернёт `42`. Функция выполняется в MITQ, а страница получает результат.
 
 - `webview.bind(name, fn)` открывает доступ только к указанной пользовательской функции. Регистрации действуют для следующего окна. После закрытия зарегистрируйте их заново.

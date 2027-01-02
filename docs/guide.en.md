@@ -116,7 +116,7 @@ for i in range(0, 10, 2) {
 
 ## Functions
 
-Declare named functions at the top level. Parameters and assignments are local to each call. A function can read a global until it assigns a local variable with the same name. Return updated values to the caller. `return` exits immediately, including from nested loops. An empty return or reaching the end produces `null`.
+Declare named functions at the top level. Parameters are local to each call. Assignment creates a local unless an enclosing function already binds the name. Nested functions can read and update [captured variables](#lexical-closures). A function can read a global until it assigns a local variable with the same name. `return` exits immediately, including from nested loops. An empty return or reaching the end produces `null`.
 
 ```mitq
 fn square(x) { return x * x }
@@ -159,7 +159,7 @@ print show()       // Choosing a default, then Guest on a new line
 
 Supplying any value, including `null`, `false`, `0` or `""`, skips evaluation of the default. The same rules apply to calls through variables, imported modules and [JavaScript](bridge.en.md).
 
-Run `mitq examples/defaults.mtq` or build the [example](../examples/defaults.mtq) with `mitq build examples/defaults.mtq -o Defaults`. In VS Code and Cursor, version 0.19.0 of the MITQ extension provides the `fndef` snippet. Type `(` or a comma to see the full signature. Module completions insert only required arguments.
+Run `mitq examples/defaults.mtq` or build the [example](../examples/defaults.mtq) with `mitq build examples/defaults.mtq -o Defaults`. In VS Code and Cursor, version 0.20.0 of the MITQ extension provides the `fndef` snippet. Type `(` or a comma to see the full signature. Module completions insert only required arguments.
 
 ### Anonymous functions
 
@@ -181,7 +181,7 @@ print steps[1](10, 4)                   // 14
 
 Here `steps[0](5)` produces 10. Then `steps[1]` adds the default value of 3. You can also call a function immediately with `print fn(x) { return x * 2 }(6)`. Omitting `return` produces `null`.
 
-Each call has its own parameters and local variables. Anonymous functions can read globals. Capturing locals from an enclosing function is planned for [step 2.4.3](roadmap.en.md). For now, pass those values explicitly as the example does with `value`. Errors inside a function report the line in its body.
+Anonymous functions can read globals and capture variables from enclosing functions. Errors inside a function report the line in its body.
 
 #### Calling a function from a module
 
@@ -198,7 +198,51 @@ import transforms
 print transforms.apply(21, fn(x) { return x * 2 })
 ```
 
-Run the [example](../examples/anonymous.mtq) with `mitq examples/anonymous.mtq` or compile it with `mitq build examples/anonymous.mtq -o Anonymous`. In VS Code and Cursor, MITQ 0.19.0 adds the `fnanon` snippet. After `double = fn(x) { … }`, type `double(` for signature help or press F12 on a call to jump to the assignment.
+Run the [example](../examples/anonymous.mtq) with `mitq examples/anonymous.mtq` or compile it with `mitq build examples/anonymous.mtq -o Anonymous`. In VS Code and Cursor, MITQ 0.20.0 adds the `fnanon` snippet. After `double = fn(x) { … }`, type `double(` for signature help or press F12 on a call to jump to the assignment.
+
+### Lexical closures
+
+A closure is a function that retains access to variables where it was created. For example, after `counter` returns, the returned function can still read and update `count`.
+
+```mitq
+fn counter(start = 0) {
+    count = start
+    return fn(step = 1) {
+        count += step
+        return count
+    }
+}
+
+first = counter()
+second = counter(10)
+print first(), first(), second(), first(3)  // 1 2 11 5
+```
+
+Each call to `counter` creates a separate `count`. Assigning `alias = first` gives you another reference to the same counter. At the end of this example, `alias()` would return 6.
+
+Two functions from one call can share a variable. Here `add` updates the parameter `balance` and `read` sees the new balance.
+
+```mitq
+fn wallet(balance) {
+    return {
+        "add": fn(amount) { balance += amount },
+        "read": fn() { return balance }
+    }
+}
+
+account = wallet(100)
+account["add"](25)
+print account["read"]()  // 125
+```
+
+**Scope rules**
+
+- MITQ resolves names in the nearest enclosing function at the point of definition. The caller's variables have no effect. A parameter with the same name shadows the outer binding.
+- Scope covers the entire function. A closure sees changes made after its creation. Both assignment and `+=` update the same captured variable.
+- Inside a function, a `for` loop shares one loop variable across iterations. For independent values, call a function on each iteration that takes the value as a parameter and returns a closure.
+- The garbage collector reclaims unreachable closures and captured data, including cycles.
+
+Run [both examples](../examples/closures.mtq) with `mitq examples/closures.mtq` or compile them with `mitq build examples/closures.mtq -o Closures`. MITQ 0.20.0 for VS Code and Cursor adds the `fnclosure` snippet. Press F12 on `count` inside the closure to find the outer assignment. Type `first(` to see `step = 1`.
 
 ## Strings and arrays
 

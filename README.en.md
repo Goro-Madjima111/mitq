@@ -60,6 +60,18 @@ print double(21)  // 42
 
 Run `mitq examples/anonymous.mtq`. The [guide](docs/guide.en.md#anonymous-functions) shows how to pass a function to a module and call it from an array.
 
+## Lexical closures
+
+```mitq
+fn counter(n = 0) {
+    return fn() { n += 1 return n }
+}
+next = counter()
+print next(), next()  // 1 2
+```
+
+Each call to `counter` creates independent state. Run `mitq examples/closures.mtq` or read the [closure guide](docs/guide.en.md#lexical-closures).
+
 ## Choose an example
 
 | Goal | Where to start |

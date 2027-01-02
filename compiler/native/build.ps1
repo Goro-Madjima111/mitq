@@ -65,7 +65,7 @@ try {
         if ($line.EndsWith("// common-only")) { 'if withWeb or withHttp or withDb {' }
         if ($webOnly) { 'if withWeb {' }
         if ($line.StartsWith('fn pathArg(') -or $line.Contains('if arity==65541')) { 'if tool {' }
-        if ($line.StartsWith('fn invoke(')) { '}' }
+        if ($line.StartsWith('fn newCell(')) { '}' }
         'put(kernel,"'+$line.Replace('\','\\').Replace('"','\"')+'\n")'
         if ($webOnly -or $unixOnly -or $line.EndsWith("// db-only") -or $line.EndsWith("// auth-only") -or $line.EndsWith("// http-only") -or $line.EndsWith("// common-only") -or $line.EndsWith('// linux-only') -or $line.Contains('if arity==65541')) { '}' }
     }

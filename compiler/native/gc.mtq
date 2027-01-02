@@ -86,6 +86,10 @@ fn collect() {
         if v==0 { sweep(); return 0 }
         store(base()+152,load(v-8))
         if load(v)==4 { roots(v+16,load(v+8)) }
+        // Only closures are heap-allocated functions. Their environment
+        // owns cells, which may in turn refer back to the same closure.
+        if load(v)==6 { trace(load(v+40+load(v+24))) }
+        if load(v)==9 { trace(load(v+8)) }
         if load(v)==8 { roots(v+24,2*load(v+8)) }
         if load(v)==7 and load(v+24)!=0 { trace(load(v+24)-16) }
     }

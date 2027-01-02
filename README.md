@@ -177,6 +177,18 @@ print double(21)  // 42
 
 Запустите `mitq examples/anonymous.mtq`. В [руководстве](docs/guide.md#анонимные-функции) показано, как передать функцию в модуль и вызвать её из массива.
 
+### Лексические замыкания
+
+```mitq
+fn counter(n = 0) {
+    return fn() { n += 1 return n }
+}
+next = counter()
+print next(), next()  // 1 2
+```
+
+Каждый вызов `counter` создаёт собственное состояние. Запустите `mitq examples/closures.mtq` или откройте [руководство по замыканиям](docs/guide.md#лексические-замыкания).
+
 ## Интерактивный пример
 
 В PowerShell запустите `mitq examples\scores.mtq`. Введите имя и три оценки по одной на строке. [Программа](examples/scores.mtq) использует ввод с клавиатуры, массивы, логические операторы и функцию вычисления среднего. На Linux и macOS подставьте `examples/scores.mtq` вместо `examples/hello.mtq` в таблице ниже.

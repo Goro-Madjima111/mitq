@@ -1,0 +1,22 @@
+fn counter(start = 0) {
+    count = start
+    return fn(step = 1) {
+        count += step
+        return count
+    }
+}
+
+first = counter()
+second = counter(10)
+print first(), first(), second(), first(3)
+
+fn wallet(balance) {
+    return {
+        "add": fn(amount) { balance += amount },
+        "read": fn() { return balance }
+    }
+}
+
+account = wallet(100)
+account["add"](25)
+print account["read"]()

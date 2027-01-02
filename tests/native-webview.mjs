@@ -38,6 +38,7 @@ try {
         const info=await mitq.call("inspect",null);
         if(JSON.stringify(info)!=='["null",true,null,"42.5"]')throw Error("types");
         if(await mitq.call("double",21)!==42)throw Error("anonymous");
+        if(await mitq.call("next")!==1 || await mitq.call("next",3)!==4)throw Error("closure");
         if(await mitq.call("greet")!=="Hi Ani" || await mitq.call("greet","Aram")!=="Hi Aram" ||
            await mitq.call("greet","Aram",null)!==null)throw Error("defaults");
         off();
@@ -56,7 +57,9 @@ try {
   writeFileSync(join(project,'assets','app.js'),script);
   const binds=['sum','echo','bad','report','missing','result','input','inspect','greet'].map(n=>'webview.bind("'+n+'",'+(n==='input'?'blocked':n)+')');
   binds.push('webview.bind("double",fn(x){return x*2})');
+  binds.push('webview.bind("next",counter(0))');
   writeFileSync(src,[
+    'fn counter(n){return fn(step=1){n+=step return n}}',
     'import webview','fn sum(a,b){return a+b}','fn echo(x){webview.emit("data",x) return x}',
     'fn inspect(x){return [type(x),x==null,null,str(num("42.50"))]}',
     'fn greet(name="Ani",text="Hi "+name){return text}',

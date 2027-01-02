@@ -46,6 +46,25 @@ assert.equal(editor.definitionPosition(callbacks,'double'), null);
 assert.equal(atEnd('print "foo(" // bar('), undefined);
 
 const snippets = JSON.parse(read('editor/mitq/snippets.json'));
+const counter = read('examples/closures.mtq');
+const signatureAt = (source,name,offset) => editor.declarationsAt(source,offset).find(f => f.name === name)?.params;
+assert.deepEqual(signatureAt(counter,'first',counter.indexOf('first()')),['step = 1']);
+assert.deepEqual(editor.definitionPosition(counter,'count',counter.indexOf('count +=')),{line:1,character:4});
+assert.equal(editor.definitionPosition(counter,'count',counter.length),null);
+assert.deepEqual(moduleFunctions(counter).map(f=>f.name),['counter','wallet']);
+const lexical = [
+  'fn make(n) {',
+  '  scale = fn(x, factor = 2){return x * factor}',
+  '  return fn(){return fn(){return scale(n)}}',
+  '}',
+  'fn shadow(n){return fn(n){return n}}'
+].join('\n');
+const inner = lexical.indexOf('scale(n)');
+assert.deepEqual(signatureAt(lexical,'scale',inner),['x','factor = 2']);
+assert.deepEqual(editor.definitionPosition(lexical,'n',inner),{line:0,character:8});
+assert.deepEqual(editor.definitionPosition(lexical,'n',lexical.lastIndexOf('n')),{line:4,character:23});
+assert.equal(signatureAt(lexical,'scale',lexical.length),undefined);
+assert.ok(Object.values(snippets).find(s=>s.prefix==='fnclosure').body.join('\n').includes('return fn('));
 assert.equal(Object.values(snippets).filter(s => s.prefix === 'fndef').length, 1);
 assert.ok(Object.values(snippets).find(s => s.prefix === 'fnanon').body[0].startsWith('fn('));
 const grammar = JSON.parse(read('editor/mitq/mitq.tmLanguage.json'));

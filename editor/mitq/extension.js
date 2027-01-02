@@ -65,16 +65,16 @@ function importedModules(source) {
 }
 
 // A module exports named declarations only. For a local lookup, also
-// include assignments visible in the current function or at top level.
-function declarationsAt(source, offset) {
+// include bindings on the lexical path from the file to the cursor.
+function bindingsAt(source, offset) {
   const code = codeOnly(source);
   const functions = [];
-  const assignments = [];
+  const closures = new Map();
   const scopes = [];
-  const pattern = /(?:\bfn\s+([\p{L}_][\p{L}\p{Nd}_]*)|([\p{L}_][\p{L}\p{Nd}_]*)\s*=\s*fn|\bfn)\s*\(/gu;
+  const pattern = /\bfn\b\s*(?:([\p{L}_][\p{L}\p{Nd}_]*)\s*)?\(/gu;
   for (const m of code.matchAll(pattern)) {
     if (offset === undefined && !m[1]) continue;
-    const params = [];
+    const params = [], parameters = [];
     let start = m.index + m[0].length, depth = 0;
     for (let i = start; i < code.length; i++) {
       const c = code[i];
@@ -82,16 +82,17 @@ function declarationsAt(source, offset) {
         const field = code.slice(start, i);
         const name = field.match(/^\s*([\p{L}_][\p{L}\p{Nd}_]*)/u);
         if (name) {
+          parameters.push({name:name[1], at:start + name[0].indexOf(name[1])});
           const eq = field.indexOf('=');
           const value = eq < 0 ? '' : ' = ' + source.slice(start + eq + 1, i).trim();
           params.push(name[1] + value);
         }
         if (c === ')') {
           if (m[1]) functions.push({name:m[1], params, at:m.index + m[0].indexOf(m[1], 2)});
-          if (m[2] && m.index <= offset) assignments.push({name:m[2], params, at:m.index});
+          if (!m[1]) closures.set(m.index, params);
           if (offset !== undefined) {
             const brace = code.slice(i + 1).match(/^\s*\{/);
-            if (brace) scopes.push({start:m.index + m[0].length, body:i + brace[0].length});
+            if (brace) scopes.push({name:m[1], start:m.index + m[0].length, body:i + brace[0].length, parameters});
           }
           break;
         }
@@ -100,25 +101,56 @@ function declarationsAt(source, offset) {
       else if (')]}'.includes(c)) depth--;
     }
   }
-  if (!assignments.length) return functions;
-  // A default like "handler = fn(x) {...}" is a parameter, not a binding.
-  // The nearest function body determines scope, even inside loops.
-  const bodies = new Set(scopes.map(s => s.body));
-  const stack = [];
-  const positions = new Set(assignments.map(a => a.at));
-  const owners = new Map();
-  for (let i = 0; i <= offset; i++) {
-    if (bodies.has(i)) stack.push(i);
-    else if (code[i] === '{') stack.push(stack[stack.length - 1]);
-    else if (code[i] === '}') stack.pop();
-    if (i === offset || positions.has(i)) {
-      owners.set(i, stack[stack.length - 1]);
+  if (offset === undefined) return functions;
+
+  // Build the lexical path at the cursor. Braces in strings/comments
+  // are already masked. A block or dictionary does not create a scope.
+  const bodies = new Map(scopes.map(s => [s.body,s]));
+  const owners = new Map(), stack = [];
+  const factories = new Map();
+  let owner, cursor;
+  const names = /([\p{L}_][\p{L}\p{Nd}_]*)\s*=(?!=)\s*|\bfor\s+([\p{L}_][\p{L}\p{Nd}_]*)\s+in\b/gu;
+  const assignments = [...code.matchAll(names)];
+  const positions = new Set(assignments.map(a => a.index));
+  for (let i = 0; i <= code.length; i++) {
+    if (positions.has(i)) owners.set(i,owner);
+    if (i === offset) cursor = owner;
+    if (code[i] === '{') {
+      stack.push(owner);
+      const scope = bodies.get(i);
+      if (scope) {
+        scope.parent = owner;
+        owner = scope;
+      }
+    } else if (code[i] === '}') owner = stack.pop();
+    // Infer signatures only for a direct, unambiguous "return fn(...)".
+    if (owner?.name && code.startsWith('return',i) && !/[\p{L}\p{Nd}_]/u.test(code[i-1] || '')) {
+      const keyword = /^return\b\s*/.exec(code.slice(i));
+      if (keyword) factories.set(owner.name, factories.has(owner.name) ? undefined : closures.get(i + keyword[0].length));
     }
   }
-  const visible = assignments.reverse().filter(a =>
-    !scopes.some(s => s.start <= a.at && a.at < s.body) &&
-    (owners.get(a.at) === undefined || owners.get(a.at) === owners.get(offset)));
-  return [...visible, ...functions];
+  const visible = new Map(functions.map(f => [f.name,f]));
+  const path = [undefined];
+  for (let s = cursor; s; s = s.parent) path.splice(1,0,s);
+  for (const scope of path) {
+    for (const param of scope?.parameters || []) visible.set(param.name,param);
+    for (const a of assignments) {
+      if (owners.get(a.index) !== scope || a.index > offset) continue;
+      if (scopes.some(s => s.start <= a.index && a.index < s.body)) continue;
+      const name = a[1] || a[2], rhs = a.index + a[0].length;
+      const factory = a[1] && /^([\p{L}_][\p{L}\p{Nd}_]*)\s*\(/u.exec(code.slice(rhs));
+      const params = (a[1] ? closures.get(rhs) : undefined) ?? (factory ? factories.get(factory[1]) : undefined);
+      const previous = visible.get(name);
+      const at = !params && previous && !previous.params ? previous.at : a.index + a[0].indexOf(name);
+      visible.delete(name);
+      visible.set(name,{name,params,at});
+    }
+  }
+  return [...visible.values()].reverse();
+}
+
+function declarationsAt(source, offset) {
+  return bindingsAt(source,offset).filter(binding => binding.params);
 }
 
 function moduleFunctions(source) {
@@ -171,7 +203,7 @@ function snippet(name, params) {
 }
 
 function definitionPosition(source, name, cursor) {
-  for (const item of declarationsAt(source, cursor)) {
+  for (const item of bindingsAt(source, cursor)) {
     if (item.name !== name) continue;
     const offset = item.at;
     const before = source.slice(0, offset);

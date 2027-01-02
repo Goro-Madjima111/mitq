@@ -42,6 +42,8 @@ chmod +x linux-amd64/mitq
 
 Запустите `mitq examples/anonymous.mtq` или соберите пример командой `mitq build examples/anonymous.mtq -o Anonymous`. Пример показывает, как передать функцию другой функции и вызвать её из массива.
 
+Запустите `mitq examples/closures.mtq` или соберите пример командой `mitq build examples/closures.mtq -o Closures`. Два независимых счётчика выведут `1 2 11 5`. Общий кошелёк покажет `125`.
+
 ## Условия и операторы
 
 Запустите `mitq examples/operators.mtq` или соберите программу командой `mitq build examples/operators.mtq -o Operators`. Она выведет `Grade B` и `Points 20` на отдельных строках.

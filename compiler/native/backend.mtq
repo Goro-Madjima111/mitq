@@ -154,9 +154,15 @@ fn localSlot(locals,id) {
     if locals==false { return 0 }
     return get(locals,id)
 }
+// Negative slots hold heap cells. The last entry records the frame owner.
+fn boxedParameter(locals,index) {
+    owner=get(locals,size(symbols))
+    return localSlot(locals,get(parameters,owner)[index])<0
+}
 fn readVar(locals,id) {
     slot=localSlot(locals,id)
-    if slot!=0 { emitBytes("\x48\x8b\x85"+word(-8*slot)) }
+    if slot>0 { emitBytes("\x48\x8b\x85"+word(-8*slot)) }
+    if slot<0 { emitBytes("\x48\x8b\x85"+word(8*slot)+"\x48\x8b\x40\x08") }
     emitBytes("\x49\x8b\x8f"+word(4096+8*id))
     if slot==0 { emitBytes("\x48\x89\xc8") }
     else { emitBytes("\x48\x85\xc0\x48\x0f\x44\xc1") }
@@ -164,16 +170,68 @@ fn readVar(locals,id) {
 fn writeVar(locals,id) {
     slot=localSlot(locals,id)
     if slot==0 { emitBytes("\x49\x89\x87"+word(4096+8*id)) }
+    else if slot<0 { emitBytes("\x48\x8b\x8d"+word(8*slot)+"\x48\x89\x41\x08") }
     else { emitBytes("\x48\x89\x85"+word(-8*slot)) }
+}
+fn initCells(locals,id) {
+    for key in get(boxedLocals,id) {
+        slot=get(locals,key)
+        set(locals,key,-slot)
+        if os==2 or os==4 {
+            armSlot(slot)
+            emitBytes(word(0xf9400040p0)) // ldr x0,[x2]
+            armPush()
+            armCall(kernelId("newCell"),1)
+            armSlot(slot)
+            emitBytes(word(0xf9000040p0)) // str x0,[x2]
+        } else {
+            emitBytes("\xff\xb5"+word(-8*slot))
+            helper(kernelId("newCell"),1)
+            emitBytes("\x48\x89\x85"+word(-8*slot))
+        }
+    }
+    return locals
+}
+// The template is on the value stack. Copy cell pointers, never their
+// current contents, so sibling closures observe subsequent writes.
+fn emitClosure(locals,ids) {
+    arm=os==2 or os==4
+    for key in ids {
+        slot=localSlot(locals,key)
+        if slot>=0 { error(0,"Missing captured variable") }
+        if arm {
+            armSlot(-slot)
+            emitBytes(word(0xf9400040p0))
+            armPush()
+        } else { emitBytes("\xff\xb5"+word(8*slot)) }
+    }
+    if arm {
+        emitBytes(word(0xaa1a03e0p0)) // mov x0,x26
+        armPush()
+        armConst(len(ids))
+        armCall(kernelId("captureStack"),2)
+        armDrop(len(ids)+1)
+        armPush()
+    } else {
+        emitBytes("\x54")
+        pushInt(len(ids))
+        helper(kernelId("captureStack"),2)
+        emitBytes("\x48\x81\xc4"+word(8*(len(ids)+1))+"\x50")
+    }
 }
 fn enterFrame(id,pc) {
     args=get(parameters,id)
     locals=vec()
     repeat size(symbols) { put(locals,0) }
+    put(locals,id)
     k=0
     repeat len(args) {
         set(locals,args[k],k+1)
         k=k+1
+    }
+    for key in get(captures,id) {
+        k=k+1
+        set(locals,key,-k)
     }
     total=k
     scanning=true
@@ -190,7 +248,7 @@ fn enterFrame(id,pc) {
         }
         if not scanning {
             if total>384 { error(0,"Too many locals") }
-            if (os==2 or os==4) { armFrame(k,total); return locals }
+            if (os==2 or os==4) { armFrame(k,total); return initCells(locals,id) }
             emitBytes("\x55\x48\x89\xe5")
             j=0
             repeat k {
@@ -198,7 +256,7 @@ fn enterFrame(id,pc) {
                 j=j+1
             }
             repeat total-k { emitBytes("\x6a\x00") }
-            return locals
+            return initCells(locals,id)
         }
     }
 }
@@ -328,7 +386,9 @@ fn generate() {
         }
         if op==32 {
             // Only omitted arguments have a zero pointer. MITQ null is boxed.
-            emitBytes("\x48\x83\xbd"+word(-8*(id+1))+"\x00")
+            if boxedParameter(locals,id) {
+                emitBytes("\x48\x8b\x85"+word(-8*(id+1))+"\x48\x83\x78\x08\x00")
+            } else { emitBytes("\x48\x83\xbd"+word(-8*(id+1))+"\x00") }
             rel("\x0f\x85",n)
         }
         if op==27 {
@@ -372,6 +432,7 @@ fn generate() {
                 }
             }
             emitBytes("\x50")
+            if not raw and len(get(captures,n))>0 { emitClosure(locals,get(captures,n)) }
         }
         if op==3 {
             if n==0 { emitBytes("\x58") }
@@ -477,7 +538,7 @@ fn generate() {
                 emitBytes(word(-1))
             }
             emitBytes(q(size(name))+name)
-            if builtin==0 { emitBytes(q(get(requiredArgs,i))) }
+            if builtin==0 { emitBytes(q(get(requiredArgs,i))+q(0)) }
         }
         i=i+1
     }

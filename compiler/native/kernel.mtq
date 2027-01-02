@@ -1100,7 +1100,7 @@ fn symbol(name,user) {
     count=load(addr)
     if count>=16384 { fail("Too many symbols") }
     if user or dictId(name)!=0 or dbId(name)!=0 or authId(name)!=0 or httpId(name)!=0 or webId(name)!=0 or same(name,"num") or same(name,"len") or same(name,"input") or same(name,"append") or same(name,"type") or same(name,"str") {
-        v=alloc(32+n)
+        v=alloc(48+n)
         store(v,6)
         store(v+8,-1)
         store(v+16,count)
@@ -1115,13 +1115,46 @@ fn varAddress(v,id) {
     if id<0 or id>=load(base()+128) { fail("Unknown name") }
     if n==0 { return base()+300000+8*id }
     if id>=n { fail("Invalid frame") }
-    return load(v+24)+8*id
+    slot=load(v+24)+8*id
+    obj=load(slot)
+    if obj!=0 and load(obj)==9 { return obj+8 }
+    return slot
 }
 fn at(v,id) {
     if id<0 or id>=expect(v,7) { fail("Invalid buffer index") }
     return load(v+24)+8*id
 }
 fn vmHost(name,args,n,a,b) {
+    if same(name,"capture") {
+        ids=arg(args,n,3)
+        count=expect(ids,4)
+        env=array(count)
+        i=0
+        repeat count {
+            cell=load(at(b,value(load(ids+16+i*8))))
+            expect(cell,9)
+            store(env+16+i*8,cell)
+            i=i+1
+        }
+        return makeClosure(a,env)
+    }
+    if same(name,"enclose") {
+        ids=arg(args,n,3)
+        own=arg(args,n,4)
+        env=load(b+40+load(b+24))
+        i=0
+        repeat expect(ids,4) {
+            store(at(a,value(load(ids+16+i*8))),load(env+16+i*8))
+            i=i+1
+        }
+        i=0
+        repeat expect(own,4) {
+            slot=at(a,value(load(own+16+i*8)))
+            store(slot,newCell(load(slot)))
+            i=i+1
+        }
+        return box(5,0)
+    }
     if same(name,"sequence") { return sequenceCall(value(a),b) }
     if same(name,"dictCall") { return dictCall(dictId(a),b) }
     if same(name,"symbol") { symbol(a,boolean(b)); return box(5,0) }
@@ -1214,7 +1247,14 @@ fn host(args,n) {
     }
     a=arg(args,n,1)
     if n==2 {
-        if same(name,"clear") { expect(a,7); store(a+8,0); return box(5,0) }
+        if same(name,"clear") {
+            // Drop captured environments when a window releases its bindings.
+            expect(a,7)
+            store(a+8,0)
+            store(a+16,0)
+            store(a+24,0)
+            return box(5,0)
+        }
         if same(name,"bind") { store(base()+232,a); return box(5,0) }
         if same(name,"release") { return box(5,0) }
         if same(name,"web") { if load(base()+176) { savePackage(load(base()+176),load(base()+184)) }; return box(5,0) }
@@ -1302,6 +1342,22 @@ fn host(args,n) {
     if same(name,"finishFile") { return box(5,0) }
     return vmHost(name,args,n,a,b)
 }
+fn newCell(initialValue) { return box(9,initialValue) }
+// Keep the normal function layout, followed by its minimum arity and
+// an environment of shared cells. VM functions store a symbol ID, while
+// native functions have a code displacement relative to the object.
+fn makeClosure(template,env) {
+    arity=expect(template,6)
+    bytes=40+load(template+24)
+    result=heap(bytes+8)
+    copy(result,template,bytes)
+    if arity!=-1 { store(result+16,template+load(template+16)-result) }
+    store(result+bytes,env)
+    return result
+}
+fn captureStack(args,n) {
+    return makeClosure(load(args+8*n),arrayOf(args,n))
+}
 fn invoke(fnValue,args,n) {
     arity=expect(fnValue,6)
     if arity==65541 { return host(args,n) }
@@ -1323,13 +1379,21 @@ fn invoke(fnValue,args,n) {
     if arity==65582 and n==1 { return typeName(load(args)) }
     if arity==65583 and n==1 { return toString(load(args)) }
     if arity>=65536 or n>arity { fail("Неверное число аргументов") }
-    if n<arity {
-        // Native user functions store their minimum arity after the name.
-        if n<load(fnValue+32+load(fnValue+24)) { fail("Неверное число аргументов") }
-        // The caller stack holds arguments in reverse order. Zero-filled
-        // slots at the front represent the omitted trailing arguments.
-        frame=array(arity)
-        if n>0 { copy(frame+16+8*(arity-n),args,8*n) }
+    tail=fnValue+32+load(fnValue+24)
+    if n<load(tail) { fail("Неверное число аргументов") }
+    env=load(tail+8)
+    if n<arity or env!=0 {
+        // On the reversed argument stack, hidden cells follow the public
+        // parameters. Omitted arguments keep their zero-filled slots.
+        count=0
+        if env { count=expect(env,4) }
+        frame=array(arity+count)
+        if n>0 { copy(frame+16+8*(arity+count-n),args,8*n) }
+        i=0
+        repeat count {
+            store(frame+16+8*(count-1-i),load(env+16+i*8))
+            i=i+1
+        }
         args=frame+16
     }
     depth=load(base()+96)

@@ -202,6 +202,8 @@ state=vec()
 put(state,0); put(state,0); put(state,""); put(state,0); put(state,0); put(state,false); put(state,false); put(state,false); put(state,false)
 symbols=vec()
 anonymousIds=vec()
+captures=vec()
+boxedLocals=vec()
 parameters=vec()
 requiredArgs=vec()
 imports=vec()
@@ -270,6 +272,8 @@ fn intern(t) {
     if t=="input" { set(state,5,true) }
     put(parameters,false)
     put(requiredArgs,0)
+    put(captures,[])
+    put(boxedLocals,[])
     return put(symbols,t)
 }
 fn variable(t) {
@@ -493,6 +497,7 @@ fn anonymous(at) {
 }
 fn functionBody(id,at) {
     depth=get(state,3)
+    before=size(anonymousIds)
     if depth>=64 { error(at,"Слишком глубокая вложенность функций") }
     loop=get(activeLoop,0)
     set(activeLoop,0,false)
@@ -510,6 +515,53 @@ fn functionBody(id,at) {
     emit("end",0,id,at)
     patch(start)
     patch(skip)
+    if depth==0 and size(anonymousIds)>before { resolveCaptures(start,[]) }
+}
+// A parameter always shadows an outer binding. An assignment creates a
+// function-local binding only if there is no enclosing local of that name.
+// Discover the entire scope first, including recursive assignments.
+fn resolveCaptures(start,outer) {
+    header=get(ir,start)
+    id=header[2]
+    end=header[1]-1
+    own=get(parameters,id)
+    pc=start+1
+    while pc<end {
+        row=get(ir,pc)
+        if row[0]=="begin" { pc=row[1]; continue }
+        if row[0]==3 and not contains(outer,row[2]) and not contains(own,row[2]) {
+            own=append(own,row[2])
+        }
+        pc+=1
+    }
+    visible=concat(outer,own)
+    free=[]
+    cells=[]
+    pc=start+1
+    while pc<end {
+        row=get(ir,pc)
+        pc+=1
+        if row[0]=="begin" {
+            // Pass grandparent cells through intermediate functions even
+            // if those functions never access the variable themselves.
+            nested=resolveCaptures(pc-1,visible)
+            for key in nested {
+                if contains(own,key) {
+                    if not contains(cells,key) { cells=append(cells,key) }
+                } else if not contains(free,key) { free=append(free,key) }
+            }
+            pc=row[1]
+        } else if row[0]==1 or row[0]==2 or row[0]==3 {
+            key=row[1]
+            if row[0]==3 { key=row[2] }
+            if contains(outer,key) and not contains(own,key) and not contains(free,key) {
+                free=append(free,key)
+            }
+        }
+    }
+    set(captures,id,free)
+    set(boxedLocals,id,cells)
+    return free
 }
 fn module(at) {
     name=peek()
@@ -1804,7 +1856,8 @@ fn publish(machine,meta,kind,gui) {
 }
 // Interpreter. Instruction numbers match the native helper table.
 // Each call owns three temporary buffers. Only global values outlive the root.
-fn interpretFunction(id,args,depth,at) {
+fn interpretFunction(callee,args,depth,at) {
+    id=__io("callee",callee,at)
     params=get(parameters,id)
     if params==false { return systemCall(get(symbols,id),args,at) }
     if len(args)<get(requiredArgs,id) or len(args)>len(params) { error(at,"Неверное число аргументов") }
@@ -1816,6 +1869,9 @@ fn interpretFunction(id,args,depth,at) {
         set(locals,params[i],args[i])
         i=i+1
     }
+    if len(get(captures,id))>0 or len(get(boxedLocals,id))>0 {
+        __io("enclose",locals,callee,get(captures,id),get(boxedLocals,id))
+    }
     result=executeBody(get(entries,id),locals,depth,len(args))
     __io("release",locals)
     return result
@@ -1823,11 +1879,11 @@ fn interpretFunction(id,args,depth,at) {
 // Each local window has its own export table. Never look up arbitrary
 // names from a page in the program's global symbol table.
 exportNames=vec()
-exportIds=vec()
+exportFunctions=vec()
 fn webDispatch(name,args) {
     index=__io("find",exportNames,name)
     if index<0 { error(0,"Функция не зарегистрирована") }
-    return interpretFunction(get(exportIds,index),args,1,0)
+    return interpretFunction(get(exportFunctions,index),args,1,0)
 }
 fn bridgeCall(name,args,at) {
     if len(args)!=2 or __io("type",args[0])!=3 or size(args[0])==0 or size(args[0])>64 or __io("locate",args[0],chr(0),0)>=0 {
@@ -1845,7 +1901,7 @@ fn bridgeCall(name,args,at) {
     if __io("find",exportNames,args[0])>=0 { error(at,"Имя уже зарегистрировано") }
     if size(exportNames)>=128 { error(at,"Слишком много функций") }
     put(exportNames,args[0])
-    put(exportIds,id)
+    put(exportFunctions,args[1])
     return __io("bind",webDispatch)
 }
 fn systemCall(name,args,at) {
@@ -1881,7 +1937,7 @@ fn systemCall(name,args,at) {
     if len(args)!=4 { error(at,"webview: укажите заголовок, содержимое и при необходимости ширину и высоту") }
     result=__io("window",name,args,at)
     __io("clear",exportNames)
-    __io("clear",exportIds)
+    __io("clear",exportFunctions)
     return result
 }
 fn executeBody(pc,locals,depth,supplied) {
@@ -1903,7 +1959,9 @@ fn executeBody(pc,locals,depth,supplied) {
             sp=sp+1
         }
         if op==1 or op==2 {
-            __io("slot",stack,sp,__io("lookup",locals,n,at,op==2))
+            v=__io("lookup",locals,n,at,op==2)
+            if len(get(captures,n))>0 { v=__io("capture",v,locals,get(captures,n)) }
+            __io("slot",stack,sp,v)
             sp=sp+1
         }
         if op==3 {
@@ -1929,8 +1987,7 @@ fn executeBody(pc,locals,depth,supplied) {
         }
         if op==6 {
             sp=sp-n
-            id=__io("callee",get(stack,sp-1),at)
-            result=interpretFunction(id,__io("items",stack,sp,n,at),depth+1,at)
+            result=interpretFunction(get(stack,sp-1),__io("items",stack,sp,n,at),depth+1,at)
             set(stack,sp-1,result)
         }
         if op==7 { return get(stack,sp-1) }

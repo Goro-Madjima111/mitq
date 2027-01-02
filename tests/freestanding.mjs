@@ -108,6 +108,17 @@ try{
     'fn make(){return [fn(x){return x+1},fn(x){return x*2}]} ops=make() repeat num(input()){tmp=[ops,["a"+"b"]]} print ops[num(input())](4)',
     [['1000\n0\n','5\n']]);
   assert.equal(run(join(dir,'anonymous-gc'+ext),[],'150000\n1\n'),'8\n');
+  compare('closures',readFileSync(join(root,'examples/closures.mtq'),'utf8'),[['','1 2 11 5\n125\n']]);
+  writeFileSync(join(dir,'stateful.mtq'),
+    'fn scale(n){return n*2} fn make(start){return fn(delta=1){start+=delta return scale(start)}}');
+  compare('closure-module',
+    'import stateful a=stateful.make(num(input())) b=stateful.make(0) print a(),b(),a(3)',[['8','18 2 24\n']]);
+  // Keep only a closure alive across collections. Discard cyclic graphs
+  // while a sibling updates the captured dictionary through the same cell.
+  compare('closure-gc',
+    'fn cycle(){f=fn(){return f} return f} fn make(x){d={"s":x} return [fn(){d["s"]+="!"},fn(){return d["s"]}]} pair=make(input()) pair[0]() repeat num(input()){tmp=cycle()} pair[0]() print pair[1](),tmp()==tmp',
+    [['hello\n500\n','hello!! true\n']]);
+  assert.equal(run(join(dir,'closure-gc'+ext),[],'hello\n150000\n'),'hello!! true\n');
   compare('dictionaries',readFileSync(join(root,'examples/dictionaries.mtq'),'utf8'),
     [['','Ani 3\nAram 2\nMariam 1\n[title, results]\nfalse\n2 3\n']]);
   writeFileSync(join(dir,'catalog.mtq'),'fn lookup(d,k){if has(d,k){return d[k]} return getOr(d,k,"missing")}');

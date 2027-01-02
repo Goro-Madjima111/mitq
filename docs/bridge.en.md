@@ -45,6 +45,17 @@ else window.addEventListener("mitq-ready", start, {once: true})
 
 ## Calls, events and limits
 
+A handler can retain state between JavaScript calls. Add this code after `import webview` and before opening the window.
+
+```mitq
+fn counter(n) {
+    return fn(step = 1) { n += step return n }
+}
+webview.bind("next", counter(0))
+```
+
+In that window, `await mitq.call("next")` returns 1 and then `await mitq.call("next", 3)` returns 4. Register a new [closure](guide.en.md#lexical-closures) with `counter(0)` to start from zero in the next window.
+
 For a short handler, register an [anonymous function](guide.en.md#anonymous-functions) with `webview.bind("double", fn(x) { return x * 2 })` before `webview.file`. In JavaScript, `await mitq.call("double", 21)` returns `42`. The handler runs in MITQ and the page receives its result.
 
 Bind functions before opening the window. Bindings apply to the next window and must be registered again for later windows. Only expose functions you intend every script on the page to call. Validate arguments in MITQ and use `textContent` to display text. The bridge attaches on the first load of a trusted local file or inline page. Reopen the window after a page reload. Remote URL windows cannot call MITQ.
