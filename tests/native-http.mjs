@@ -346,6 +346,9 @@ try {
   const dictApp=join(dir,process.platform==='win32'?'objects.exe':'objects');
   writeFileSync(src,[
     'import http',
+    'record Profile{name:string,bio:string?}',
+    'record Person{id:number,profile:Profile}',
+    'p=Person{id:1,profile:Profile{name:"Ani",bio:null}} p.id+=1 print http.json([p])',
     'value={"name":"Անի","extra":{"a\\"b":[true,{},{"x":1},null]},"a":1,"b":2,"c":3,"d":4}',
     'body=http.json({"data":value})',
     'print http.save(http.field(body,"data",{}))',
@@ -355,7 +358,7 @@ try {
     'print http.field("{\\"data\\":{\\"x\\":1,}}","data",{})'
   ].join('\n'));
   const expectedObject={name:'Անի',extra:{'a"b':[true,{},{x:1},null]},a:1,b:2,c:3,d:4};
-  const expectedLines=['true',JSON.stringify(expectedObject),'null null true','true','{}'];
+  const expectedLines=[JSON.stringify([{id:2,profile:{name:'Ani',bio:null}}]),'true',JSON.stringify(expectedObject),'null null true','true','{}'];
   assert.deepEqual(run(src).trim().split(/\r?\n/),expectedLines);
   run('build',src,'-o',dictApp);
   const objects=spawnSync(dictApp,[],{...options,encoding:'utf8',timeout:8000});

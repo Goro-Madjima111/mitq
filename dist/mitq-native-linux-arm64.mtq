@@ -207,6 +207,9 @@ boxedLocals=vec()
 parameters=vec()
 requiredArgs=vec()
 imports=vec()
+recordNames=vec()
+recordFields=vec()
+primitiveTypes=["any","number","boolean","string","array","null","function","","dictionary"]
 ir=vec()
 literals=vec()
 values=vec()
@@ -287,15 +290,15 @@ fn reference() {
     name=peek()
     id=variable(name)
     advance()
-    if take(".") {
+    if peek()=="." and __io("find",imports,get(symbols,id))>=0 {
+        advance()
         name=get(symbols,id)
-        if __io("find",imports,name)<0 { error(lineNo(),"Сначала добавьте import для пакета") }
         at=lineNo()
         // Keep the existing SQL NULL constructor callable after reserving null.
         if name=="db" and take("null") { qualified="db.null" }
         else { qualified=name+"."+identifier() }
         id=intern(qualified)
-        if get(parameters,id)==false and not builtinName(qualified) { error(at,"Нет такой функции в пакете") }
+        if get(parameters,id)==false and not builtinName(qualified) and __io("find",recordNames,qualified)<0 { error(at,"Нет такой функции в пакете") }
     }
     return id
 }
@@ -362,6 +365,14 @@ fn dictionaryItems(depth) {
         if not take(",") { need("}"); return n }
     }
 }
+// Dot access uses the same key path as indexing, including nested writes.
+fn readKey(depth,at) {
+    if take(".") { literal(3,identifier(),at); return true }
+    if not take("[") { return false }
+    expression(1,depth+1)
+    need("]")
+    return true
+}
 fn postfix(depth) {
     repeat size(get(state,0)) {
         at=lineNo()
@@ -369,15 +380,14 @@ fn postfix(depth) {
             n=arguments(")",depth)
             emit(6,n,0,at)
         } else {
-            if not take("[") { return }
-            expression(1,depth+1)
-            need("]")
+            if not readKey(depth,at) { return }
             emit(5,0,0,at)
         }
     }
 }
 fn loadName(id,at) {
     if peek()=="(" { return emit(2,id,0,at) }
+    if peek()=="." { return emit(1,id,1,at) }
     return emit(1,id,0,at)
 }
 fn expression(minimum,depth) {
@@ -407,7 +417,11 @@ fn expression(minimum,depth) {
                         if take("false") { literal(2,0,at) }
                         else {
                             if t[1]!=4 { error(at,"Ожидалось выражение") }
-                            loadName(reference(),at)
+                            id=reference()
+                            schema=-1
+                            if peek()=="{" { schema=__io("find",recordNames,get(symbols,id)) }
+                            if schema>=0 { recordLiteral(schema,depth,at) }
+                            else { loadName(id,at) }
                         }
                     }
                 }
@@ -433,23 +447,85 @@ fn expression(minimum,depth) {
     }
 }
 // A missing annotation and "any" both leave the value unchecked.
-// Tags match typeName in the native kernel. Bit 4 also accepts null.
+// Primitive tags use bit 4 for nullability. Record types have their own
+// namespace of even tags starting at 32, with the low bit for nullability.
 fn readAnnotation() {
     if not take(":") { return false }
     at=lineNo()
     name=peek()
     if token()[1]!=4 and name!="null" { error(at,"Ожидалось имя типа") }
     advance()
-    names=["any","number","boolean","string","array","null","function","","dictionary"]
-    tag=find(names,name)
-    if tag<0 { error(at,"Неизвестный тип "+name) }
+    tag=find(primitiveTypes,name)
+    if tag<0 {
+        if take(".") {
+            if __io("find",imports,name)<0 { error(at,"Сначала добавьте import для пакета") }
+            name=name+"."+identifier()
+        } else if get(state,2)!="" { name=get(state,2)+"."+name }
+        index=__io("find",recordNames,name)
+        if index<0 { error(at,"Неизвестный тип "+name) }
+        tag=32+2*index
+    }
     if take("?") {
         if tag==0 or tag==5 or peek()=="?" { error(at,"Лишний знак ? в типе "+name) }
-        tag=tag+16
+        if tag>=32 { tag=tag+1 } else { tag=tag+16 }
         name=name+"?"
     }
     if tag==0 { return false }
     return [tag,name]
+}
+fn recordDefinition(at) {
+    name=identifier()
+    if contains(primitiveTypes,name) or builtinName(name) { error(at,"Недопустимое имя записи "+name) }
+    if get(state,2)!="" { name=get(state,2)+"."+name }
+    if __io("find",recordNames,name)>=0 { error(at,"Запись уже определена "+name) }
+    // Register before parsing fields so a nullable field can refer to itself.
+    put(recordNames,name)
+    need("{")
+    fields=[]
+    specs=[]
+    while not take("}") {
+        line=lineNo()
+        key=identifier()
+        if contains(fields,key) { error(line,"Повтор поля "+name+"."+key) }
+        if peek()!=":" { error(line,"Укажите тип поля "+name+"."+key) }
+        spec=readAnnotation()
+        if spec==false { spec=[0,"any"] }
+        fields=append(fields,key)
+        specs=append(specs,spec)
+        if not take(",") { need("}"); break }
+    }
+    put(recordFields,[fields,specs])
+}
+fn recordLiteral(index,depth,at) {
+    name=get(recordNames,index)
+    fields=get(recordFields,index)[0]
+    specs=get(recordFields,index)[1]
+    seen=[]
+    need("{")
+    literal(1,32+2*index,at)
+    literal(3,name,at)
+    // Keep source order for side effects and for the runtime field table.
+    while not take("}") {
+        line=lineNo()
+        key=identifier()
+        pos=find(fields,key)
+        if pos<0 { error(line,"Неизвестное поле "+name+"."+key) }
+        if contains(seen,key) { error(line,"Повтор поля "+name+"."+key) }
+        seen=append(seen,key)
+        spec=specs[pos]
+        need(":")
+        literal(3,key,line)
+        literal(1,spec[0],line)
+        literal(3,"Поле "+name+"."+key+" — ожидался тип "+spec[1]+", получен ",line)
+        literal(1,line,line)
+        expression(1,depth+1)
+        if not take(",") { need("}"); break }
+    }
+    for field in fields {
+        if not contains(seen,field) { error(at,"Не задано поле "+name+"."+field) }
+    }
+    emit(4,2+5*len(fields),0,at)
+    emit(34,0,0,at)
 }
 // Op 33 consumes the value and diagnostic prefix and returns the original
 // value unchanged. Both execution modes use the same kernel check.
@@ -651,15 +727,13 @@ fn module(at) {
 fn indices(base,at) {
     chain=[base]
     repeat size(get(state,0)) {
-        if not take("[") { return chain }
-        expression(1,1)
-        need("]")
+        if not readKey(0,at) { return chain }
         chain=append(chain,emit(5,0,0,at))
     }
 }
 fn statement(at) {
     if token()[1]!=4 or peek()=="true" or peek()=="false" { error(at,"Ожидалось имя переменной") }
-    member=get(get(state,0),get(state,1)+1)[0]=="."
+    member=get(get(state,0),get(state,1)+1)[0]=="." and __io("find",imports,peek())>=0
     id=reference()
     if member and peek()!="(" { error(at,"Функции пакета доступны только для вызова") }
     base=loadName(id,at)
@@ -750,7 +824,14 @@ fn conditional(depth,at) {
 }
 fn command(depth) {
     at=lineNo()
-    if get(state,2)!="" and depth==0 and peek()!="fn" { error(at,"В библиотеке разрешены только объявления fn") }
+    // Contextual keyword: older programs can still use record as a name.
+    if peek()=="record" and get(get(state,0),get(state,1)+1)[1]==4 {
+        if depth!=0 { error(at,"Объявите запись на верхнем уровне") }
+        advance()
+        recordDefinition(at)
+        return
+    }
+    if get(state,2)!="" and depth==0 and peek()!="fn" { error(at,"В библиотеке разрешены только объявления fn и record") }
     if take("import") {
         if depth!=0 { error(at,"import разрешён только на верхнем уровне") }
         module(at)
@@ -758,7 +839,7 @@ fn command(depth) {
     }
     if take("fn") {
         if peek()=="(" {
-            if get(state,2)!="" and depth==0 { error(at,"В библиотеке разрешены только объявления fn") }
+            if get(state,2)!="" and depth==0 { error(at,"В библиотеке разрешены только объявления fn и record") }
             anonymous(at)
             if peek()!="(" { error(lineNo(),"Ожидался вызов анонимной функции") }
             postfix(0)
@@ -931,6 +1012,7 @@ fn executeBody(pc,locals,depth,supplied) {
         n=row[1]
         at=row[3]
         if op==32 and supplied>row[2] { pc=n }
+        if op==34 { set(stack,sp-1,__io("record",get(stack,sp-1))) }
         if op==33 {
             sp=sp-1
             __io("guard",get(stack,sp-1),get(stack,sp),n)
@@ -940,7 +1022,7 @@ fn executeBody(pc,locals,depth,supplied) {
             sp=sp+1
         }
         if op==1 or op==2 {
-            v=__io("lookup",locals,n,at,op==2)
+            v=__io("lookup",locals,n,row[2],op==2)
             if len(get(captures,n))>0 { v=__io("capture",v,locals,get(captures,n)) }
             __io("slot",stack,sp,v)
             sp=sp+1
@@ -1156,6 +1238,7 @@ put(kernel,"        // Only closures are heap-allocated functions. Their environ
 put(kernel,"        // owns cells, which may in turn refer back to the same closure.\n")
 put(kernel,"        if load(v)==6 { trace(load(v+40+load(v+24))) }\n")
 put(kernel,"        if load(v)==9 { trace(load(v+8)) }\n")
+put(kernel,"        if load(v)==10 { roots(v+16,3) }\n")
 put(kernel,"        if load(v)==8 { roots(v+24,2*load(v+8)) }\n")
 put(kernel,"        if load(v)==7 and load(v+24)!=0 { trace(load(v+24)-16) }\n")
 put(kernel,"    }\n")
@@ -1541,6 +1624,10 @@ put(kernel,"    writeAll(load(base()+32),msg+16,load(msg+8))\n")
 put(kernel,"    writeAll(load(base()+32),\"\\n\"+16,1)\n")
 put(kernel,"    quit(1)\n")
 put(kernel,"}\n")
+put(kernel,"fn checkMember(v) {\n")
+put(kernel,"    if v==0 { fail(\"Неизвестная переменная. Для доступа к модулю добавьте import\") }\n")
+put(kernel,"    return v\n")
+put(kernel,"}\n")
 put(kernel,"fn check(v) {\n")
 put(kernel,"    if v==0 { fail(\"Неизвестная переменная\") }\n")
 put(kernel,"    return v\n")
@@ -1838,6 +1925,51 @@ put(kernel,"        return dictCopy(d,count-1,offset)\n")
 put(kernel,"    }\n")
 put(kernel,"    fail(\"Invalid dictionary operation\")\n")
 put(kernel,"}\n")
+put(kernel,"// Kind 10 contains a nominal tag and three traced references: qualified\n")
+put(kernel,"// name, private ordered field dictionary and immutable type descriptors.\n")
+put(kernel,"fn recordValue(tag,name,fields,checks) {\n")
+put(kernel,"    obj=heap(40)\n")
+put(kernel,"    store(obj,10)\n")
+put(kernel,"    store(obj+8,tag)\n")
+put(kernel,"    store(obj+16,name)\n")
+put(kernel,"    store(obj+24,fields)\n")
+put(kernel,"    store(obj+32,checks)\n")
+put(kernel,"    return obj\n")
+put(kernel,"}\n")
+put(kernel,"fn recordOf(items) {\n")
+put(kernel,"    count=expect(items,4)\n")
+put(kernel,"    if count<2 or (count-2)%5!=0 { fail(\"Invalid record layout\") }\n")
+put(kernel,"    n=(count-2)/5\n")
+put(kernel,"    fields=newDict(n)\n")
+put(kernel,"    checks=array(2*n)\n")
+put(kernel,"    line=load(base()+856)\n")
+put(kernel,"    p=items+32\n")
+put(kernel,"    q=checks+16\n")
+put(kernel,"    repeat n {\n")
+put(kernel,"        key=load(p)\n")
+put(kernel,"        tag=load(p+8)\n")
+put(kernel,"        message=load(p+16)\n")
+put(kernel,"        store(base()+856,value(load(p+24)))\n")
+put(kernel,"        item=guardType(load(p+32),message,value(tag))\n")
+put(kernel,"        dictPut(fields,key,item)\n")
+put(kernel,"        store(q,tag)\n")
+put(kernel,"        store(q+8,message)\n")
+put(kernel,"        p=p+40\n")
+put(kernel,"        q=q+16\n")
+put(kernel,"    }\n")
+put(kernel,"    store(base()+856,line)\n")
+put(kernel,"    return recordValue(value(load(items+16)),load(items+24),fields,checks)\n")
+put(kernel,"}\n")
+put(kernel,"fn recordOffset(v,k) {\n")
+put(kernel,"    fields=load(v+24)\n")
+put(kernel,"    if load(check(k))!=3 { fail(\"Имя поля должно быть строкой\") }\n")
+put(kernel,"    offset=load(dictSlot(fields,k))\n")
+put(kernel,"    if offset==0 {\n")
+put(kernel,"        label=binary(load(v+16),\".\",16,0)\n")
+put(kernel,"        fail(binary(\"Неизвестное поле \",binary(label,k,16,0),16,0))\n")
+put(kernel,"    }\n")
+put(kernel,"    return offset\n")
+put(kernel,"}\n")
 put(kernel,"fn index(v,k) {\n")
 put(kernel,"    if load(check(v))==8 {\n")
 put(kernel,"        offset=load(dictSlot(v,k))\n")
@@ -1850,6 +1982,7 @@ put(kernel,"    if i<0 or i>=n or not fpEq(load(k+8),asFloat(i)) { fail(\"Инд
 put(kernel,"    return 16+8*i\n")
 put(kernel,"}\n")
 put(kernel,"fn indexAt(v,k) {\n")
+put(kernel,"    if load(check(v))==10 { return load(load(v+24)+recordOffset(v,k)+8) }\n")
 put(kernel,"    if load(check(v))==3 {\n")
 put(kernel,"        i=checkedPosition(k,textLength(v))\n")
 put(kernel,"        p=byteOffset(v,i)\n")
@@ -1860,6 +1993,14 @@ put(kernel,"}\n")
 put(kernel,"fn change(v,args,n) {\n")
 put(kernel,"    if n==0 { return load(args) }\n")
 put(kernel,"    k=load(args+8*n)\n")
+put(kernel,"    if load(check(v))==10 {\n")
+put(kernel,"        offset=recordOffset(v,k)\n")
+put(kernel,"        fields=change(load(v+24),args,n)\n")
+put(kernel,"        // Each pair in the field dictionary has a matching descriptor pair.\n")
+put(kernel,"        checkPair=load(v+32)+16+(offset-24)\n")
+put(kernel,"        guardType(load(fields+offset+8),load(checkPair+8),value(load(checkPair)))\n")
+put(kernel,"        return recordValue(load(v+8),load(v+16),fields,load(v+32))\n")
+put(kernel,"    }\n")
 put(kernel,"    if load(check(v))==3 { fail(\"Строка неизменяема. Используйте replace или slice\") }\n")
 put(kernel,"    if load(check(v))==8 {\n")
 put(kernel,"        offset=load(dictSlot(v,k))\n")
@@ -2072,6 +2213,11 @@ put(kernel,"        }\n")
 put(kernel,"        formatText(out,\"]\")\n")
 put(kernel,"    }\n")
 put(kernel,"    if kind==5 { formatText(out,\"null\") }\n")
+put(kernel,"    if kind==10 {\n")
+put(kernel,"        formatText(out,load(v+16))\n")
+put(kernel,"        formatText(out,\" \")\n")
+put(kernel,"        return render(out,load(v+24),depth)\n")
+put(kernel,"    }\n")
 put(kernel,"    if kind==8 {\n")
 put(kernel,"        formatText(out,\"{\")\n")
 put(kernel,"        i=0\n")
@@ -2098,10 +2244,20 @@ put(kernel,"    if kind==4 { return \"array\" }\n")
 put(kernel,"    if kind==5 { return \"null\" }\n")
 put(kernel,"    if kind==6 { return \"function\" }\n")
 put(kernel,"    if kind==8 { return \"dictionary\" }\n")
+put(kernel,"    if kind==10 { return load(v+16) }\n")
 put(kernel,"    fail(\"Неизвестный тип значения\")\n")
 put(kernel,"}\n")
 put(kernel,"fn guardType(v,prefix,tag) {\n")
 put(kernel,"    kind=load(check(v))\n")
+put(kernel,"    if tag==0 { return v }\n")
+put(kernel,"    if tag>=32 {\n")
+put(kernel,"        if tag%2==1 {\n")
+put(kernel,"            if kind==5 { return v }\n")
+put(kernel,"            tag=tag-1\n")
+put(kernel,"        }\n")
+put(kernel,"        if kind!=10 or load(v+8)!=tag { fail(binary(prefix,typeName(v),16,0)) }\n")
+put(kernel,"        return v\n")
+put(kernel,"    }\n")
 put(kernel,"    if tag>=16 {\n")
 put(kernel,"        if kind==5 { return v }\n")
 put(kernel,"        tag=tag-16\n")
@@ -2805,6 +2961,7 @@ put(kernel,"// JSON for the HTTP package. Strings are UTF-8. Parse failures retu
 put(kernel,"// internal zero pointer, never a runtime exception for a malformed request.\n")
 put(kernel,"fn writeJson(out,v,depth) {\n")
 put(kernel,"    if depth>32 { fail(\"JSON nesting limit\") }\n")
+put(kernel,"    if load(v)==10 { v=load(v+24) }\n")
 put(kernel,"    kind=load(v)\n")
 put(kernel,"    n=load(v+8)\n")
 put(kernel,"    if kind==1 {\n")
@@ -2868,7 +3025,7 @@ put(kernel,"}\n")
 put(kernel,"fn jsonEncode(v) {\n")
 put(kernel,"    capacity=128\n")
 put(kernel,"    if load(v)==3 { capacity=load(v+8)*6+2 }\n")
-put(kernel,"    if load(v)==4 or load(v)==8 or capacity>1048576 { capacity=1048576 }\n")
+put(kernel,"    if load(v)==4 or load(v)==8 or load(v)==10 or capacity>1048576 { capacity=1048576 }\n")
 put(kernel,"    out=text(capacity)\n")
 put(kernel,"    store(out+8,0)\n")
 put(kernel,"    writeJson(out,v,0)\n")
@@ -5616,6 +5773,7 @@ put(kernel,"        id=value(b)\n")
 put(kernel,"        v=load(varAddress(a,id))\n")
 put(kernel,"        if v==0 { v=load(base()+300000+8*id) }\n")
 put(kernel,"        if boolean(arg(args,n,4)) { return callable(v) }\n")
+put(kernel,"        if v==0 and value(arg(args,n,3))==1 { return checkMember(v) }\n")
 put(kernel,"        return check(v)\n")
 put(kernel,"    }\n")
 put(kernel,"    if same(name,\"callee\") {\n")
@@ -5702,6 +5860,7 @@ put(kernel,"        if same(name,\"write\") { display(a,0); return box(5,0) }\n"
 put(kernel,"        if same(name,\"size\") { return integer(load(check(a)+8)) }\n")
 put(kernel,"        if same(name,\"type\") { return integer(load(a)) }\n")
 put(kernel,"        if same(name,\"dict\") { return dictOf(a) }\n")
+put(kernel,"        if same(name,\"record\") { return recordOf(a) }\n")
 put(kernel,"        if same(name,\"floor\") {\n")
 put(kernel,"            i=value(a)\n")
 put(kernel,"            if fpLt(load(a+8),asFloat(i)) { i=i-1 }\n")
@@ -6012,6 +6171,7 @@ fn armRow(row,locals,raw) {
     n=row[1]
     id=row[2]
     if op=="jump" { armDrop(id); armLink(0,n) }
+    if op==34 { armCall(kernelId("recordOf"),1); armPush() }
     if op==33 {
         armConst(n)
         armCall(kernelId("guardType"),3)
@@ -6058,7 +6218,9 @@ fn armRow(row,locals,raw) {
                 emitBytes(/* cmp x0,#0; csel x0,x1,x0,eq */ (word(0xf100001fp0)+word(0x9a800020p0)))
             } else {
                 armPush()
-                if op==2 { armCall(kernelId("callable"),1) } else { armCall(kernelId("check"),1) }
+                if op==2 { armCall(kernelId("callable"),1) }
+                else if id==1 { armCall(kernelId("checkMember"),1) }
+                else { armCall(kernelId("check"),1) }
             }
         }
         armPush()
@@ -6796,6 +6958,7 @@ fn generate() {
             if id==1 { emitBytes("\x58") }
             rel("\xe9",n)
         }
+        if op==34 { helper(kernelId("recordOf"),1); emitBytes("\x50") }
         if op==33 {
             pushInt(n)
             helper(kernelId("guardType"),3)
@@ -6845,7 +7008,9 @@ fn generate() {
                     emitBytes("\x48\x85\xc0\x48\x0f\x44\xc1")
                 } else {
                     emitBytes("\x50")
-                    if op==2 { helper(kernelId("callable"),1) } else { helper(check,1) }
+                    if op==2 { helper(kernelId("callable"),1) }
+                    else if id==1 { helper(kernelId("checkMember"),1) }
+                    else { helper(check,1) }
                 }
             }
             emitBytes("\x50")

@@ -35,6 +35,8 @@ Run `mitq examples/closures.mtq` or compile it with `mitq build examples/closure
 
 Run `mitq examples/annotations.mtq` or compile it with `mitq build examples/annotations.mtq -o Annotations`. Both modes check annotated parameters at call time and the result when the function returns. Unknown type names fail during parsing.
 
+Run `mitq examples/records.mtq` or build it with `mitq build examples/records.mtq -o Records`. Reading `team.owner.name` returns `Ani`. Updating the nested owner preserves the original user.
+
 ## Packages
 
 Run `mitq install examples/packages/geometry.mtq`, then `mitq list`. A script containing `import geometry` followed by `print geometry.distanceSquared(3, 4)` prints `25`. Remove the installed copy with `mitq remove geometry`. Local modules next to the script take priority over `MITQ_HOME` or the default `.mitq` directory under your home folder.

@@ -11,11 +11,31 @@
       "end": "\\*/"
     },
     {
+      "match": "\\b(record)\\s+([\\p{L}_][\\p{L}\\p{Nd}_]*)(?=\\s*(?:\\{|$))",
+      "captures": {
+        "1": { "name": "storage.type.record.mitq" },
+        "2": { "name": "entity.name.type.record.mitq" }
+      }
+    },
+    {
+      "match": "(?:([\\p{L}_][\\p{L}\\p{Nd}_]*)|(?<=\\)))\\s*(:)\\s*((?:[a-z_][a-z_0-9]*\\.)?\\p{Lu}[\\p{L}\\p{Nd}_]*)(\\?)?(?=\\s*[,=){}]|\\s*$)",
+      "captures": {
+        "1": { "name": "variable.parameter.mitq" },
+        "2": { "name": "punctuation.separator.type.mitq" },
+        "3": { "name": "entity.name.type.record.mitq" },
+        "4": { "name": "keyword.operator.nullable.mitq" }
+      }
+    },
+    {
+      "name": "entity.name.type.record.mitq",
+      "match": "\\b\\p{Lu}[\\p{L}\\p{Nd}_]*(?=\\s*\\{)"
+    },
+    {
       "name": "support.type.property-name.mitq",
       "match": "\"(?:[^\"\\\\]|\\\\.)*\"(?=\\s*:)"
     },
     {
-      "match": "(?:([\\p{L}_][\\p{L}\\p{Nd}_]*)|(?<=\\)))\\s*(:)\\s*(number|string|boolean|array|dictionary|function|null|any)\\b(\\?)?(?=\\s*[,=){]|\\s*$)",
+      "match": "(?:([\\p{L}_][\\p{L}\\p{Nd}_]*)|(?<=\\)))\\s*(:)\\s*(number|string|boolean|array|dictionary|function|null|any)\\b(\\?)?(?=\\s*[,=){}]|\\s*$)",
       "captures": {
         "1": { "name": "variable.parameter.mitq" },
         "2": { "name": "punctuation.separator.type.mitq" },
@@ -74,6 +94,10 @@
     {
       "name": "support.function.mitq",
       "match": "(?<=webview\\.)(file|url|html|bind|emit)\\b"
+    },
+    {
+      "name": "variable.other.property.mitq",
+      "match": "(?<=\\.)[\\p{L}_][\\p{L}\\p{Nd}_]*(?![\\p{L}\\p{Nd}_]|\\s*\\()"
     },
     {
       "name": "entity.name.namespace.mitq",

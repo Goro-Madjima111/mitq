@@ -2,6 +2,7 @@
 // internal zero pointer, never a runtime exception for a malformed request.
 fn writeJson(out,v,depth) {
     if depth>32 { fail("JSON nesting limit") }
+    if load(v)==10 { v=load(v+24) }
     kind=load(v)
     n=load(v+8)
     if kind==1 {
@@ -65,7 +66,7 @@ fn writeJson(out,v,depth) {
 fn jsonEncode(v) {
     capacity=128
     if load(v)==3 { capacity=load(v+8)*6+2 }
-    if load(v)==4 or load(v)==8 or capacity>1048576 { capacity=1048576 }
+    if load(v)==4 or load(v)==8 or load(v)==10 or capacity>1048576 { capacity=1048576 }
     out=text(capacity)
     store(out+8,0)
     writeJson(out,v,0)

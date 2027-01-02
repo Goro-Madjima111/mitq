@@ -65,6 +65,20 @@ function importedModules(source) {
   return names;
 }
 
+function recordDeclarations(source) {
+  const code = codeOnly(source);
+  const records = [];
+  for (const match of code.matchAll(/\brecord\s+([\p{L}_][\p{L}\p{Nd}_]*)\s*\{([^{}]*)\}/gu)) {
+    const start = match.index + match[0].indexOf('{') + 1;
+    const fields = [];
+    for (const field of match[2].matchAll(/([\p{L}_][\p{L}\p{Nd}_]*)\s*:\s*((?:[a-z_][a-z_0-9]*\s*\.\s*)?[\p{L}_][\p{L}\p{Nd}_]*\s*\??)/gu)) {
+      fields.push({name:field[1],type:field[2].replace(/\s/g,''),at:start+field.index});
+    }
+    records.push({name:match[1],fields,at:match.index+match[0].indexOf(match[1],6)});
+  }
+  return records;
+}
+
 // A module exports named declarations only. For a local lookup, also
 // include bindings on the lexical path from the file to the cursor.
 function bindingsAt(source, offset) {
@@ -81,9 +95,9 @@ function bindingsAt(source, offset) {
       const c = code[i];
       if (depth === 0 && (c === ',' || c === ')')) {
         const field = code.slice(start, i);
-        const name = field.match(/^\s*([\p{L}_][\p{L}\p{Nd}_]*)(?:\s*:\s*(\w+)\s*(\?)?)?/u);
+        const name = field.match(/^\s*([\p{L}_][\p{L}\p{Nd}_]*)(?:\s*:\s*((?:[a-z_][a-z_0-9]*\.)?[\p{L}_][\p{L}\p{Nd}_]*)\s*(\?)?)?/u);
         if (name) {
-          parameters.push({name:name[1], at:start + name[0].indexOf(name[1])});
+          parameters.push({name:name[1], at:start + name[0].indexOf(name[1]), valueType:name[2]});
           const eq = field.indexOf('=');
           const value = eq < 0 ? '' : ' = ' + source.slice(start + eq + 1, i).trim();
           const annotation = name[2] ? ': ' + name[2] + (name[3] || '') : '';
@@ -91,7 +105,7 @@ function bindingsAt(source, offset) {
         }
         if (c === ')') {
           const tail = code.slice(i + 1);
-          const result = tail.match(/^\s*:\s*(\w+)\s*(\?)?/);
+          const result = tail.match(/^\s*:\s*((?:[a-z_][a-z_0-9]*\.)?[\p{L}_][\p{L}\p{Nd}_]*)\s*(\?)?/u);
           const signature = {params};
           if (result) signature.returnType = result[1] + (result[2] || '');
           if (m[1]) functions.push({name:m[1], ...signature, at:m.index + m[0].indexOf(m[1], 2)});
@@ -116,7 +130,7 @@ function bindingsAt(source, offset) {
   const owners = new Map(), stack = [];
   const factories = new Map();
   let owner, cursor;
-  const names = /([\p{L}_][\p{L}\p{Nd}_]*)\s*=(?!=)\s*|\bfor\s+([\p{L}_][\p{L}\p{Nd}_]*)\s+in\b/gu;
+  const names = /(?<![.\p{L}\p{Nd}_])([\p{L}_][\p{L}\p{Nd}_]*)\s*=(?!=)\s*|\bfor\s+([\p{L}_][\p{L}\p{Nd}_]*)\s+in\b/gu;
   const assignments = [...code.matchAll(names)];
   const positions = new Set(assignments.map(a => a.index));
   for (let i = 0; i <= code.length; i++) {
@@ -145,12 +159,14 @@ function bindingsAt(source, offset) {
       if (owners.get(a.index) !== scope || a.index > offset) continue;
       if (scopes.some(s => s.start <= a.index && a.index < s.body)) continue;
       const name = a[1] || a[2], rhs = a.index + a[0].length;
-      const factory = a[1] && /^([\p{L}_][\p{L}\p{Nd}_]*)\s*\(/u.exec(code.slice(rhs));
+      const init = a[1] && /^((?:[a-z_][a-z_0-9]*\.)?[\p{L}_][\p{L}\p{Nd}_]*)\s*([({])/u.exec(code.slice(rhs));
+      const factory = init?.[2] === '(' && init;
+      const valueType = init?.[2] === '{' ? init[1] : factory ? visible.get(init[1])?.returnType : undefined;
       const signature = (a[1] ? closures.get(rhs) : undefined) ?? (factory ? factories.get(factory[1]) : undefined);
       const previous = visible.get(name);
       const at = !signature && previous && !previous.params ? previous.at : a.index + a[0].indexOf(name);
       visible.delete(name);
-      visible.set(name,{name,...signature,at});
+      visible.set(name,{name,...signature,at,valueType, factory:factory?.[1]});
     }
   }
   return [...visible.values()].reverse();
@@ -164,6 +180,38 @@ function moduleFunctions(source) {
   return declarationsAt(source).map(({at,...fn}) => fn);
 }
 
+// Infer fields for explicit annotations, literals and declared factory results.
+// Keep the declaring module with nested types so names from different files
+// never accidentally resolve against the same local record.
+function recordMembers(source, offset, path, loadModule = () => undefined) {
+  const [base,...keys] = path;
+  const binding = bindingsAt(source,offset).find(item=>item.name===base);
+  let type = binding?.valueType, module;
+  if (!type && binding?.factory?.includes('.')) {
+    const [owner,fn] = binding.factory.split('.');
+    module = loadModule(owner);
+    type = module?.functions.find(f=>f.name===fn)?.returnType;
+  }
+  for (let i=0; type; i++) {
+    type = type.replace(/\?$/,'');
+    if (type.includes('.')) {
+      const [owner,name] = type.split('.');
+      module = loadModule(owner);
+      if (!module) return;
+      type = name;
+    }
+    const record = (module?.records || recordDeclarations(source)).find(r=>r.name===type);
+    if (!record) return;
+    if (i===keys.length) return {record,module};
+    type = record.fields.find(f=>f.name===keys[i])?.type;
+  }
+}
+
+function memberPath(before) {
+  const m = /((?:[\p{L}_][\p{L}\p{Nd}_]*\s*\.\s*)+)[\p{L}\p{Nd}_]*$/u.exec(before);
+  return m && m[1].replace(/\s/g,'').split('.').slice(0,-1);
+}
+
 function signatureLabel(f) {
   return f.name + '(' + f.params.join(', ') + ')' + (f.returnType ? ': ' + f.returnType : '');
 }
@@ -172,7 +220,7 @@ function signatureLabel(f) {
 // in a dictionary, comment or string must not trigger type suggestions.
 function typePosition(source, offset) {
   const code = codeOnly(source.slice(0,offset));
-  const colon = /:\s*\w*$/.exec(code);
+  const colon = /:\s*[\p{L}\p{Nd}_]*$/u.exec(code);
   if (!colon) return false;
   const head = code.slice(0,colon.index).trimEnd();
   const result = head.endsWith(')');
@@ -184,6 +232,9 @@ function typePosition(source, offset) {
     else if (c === ',' && stack.length) stack[stack.length-1].start = i+1;
   }
   const top = stack[stack.length-1];
+  if (top && head[top.at] === '{' && /\brecord\s+[\p{L}_][\p{L}\p{Nd}_]*\s*$/u.test(head.slice(0,top.at))) {
+    return /^\s*[\p{L}_][\p{L}\p{Nd}_]*$/u.test(head.slice(top.start));
+  }
   if (!top || head[top.at] !== '(') return false;
   if (!result && !/^\s*[\p{L}_][\p{L}\p{Nd}_]*$/u.test(head.slice(top.start))) return false;
   return /\bfn\b\s*(?:[\p{L}_][\p{L}\p{Nd}_]*\s*)?$/u.test(head.slice(0,top.at));
@@ -235,7 +286,7 @@ function snippet(name, params) {
 }
 
 function definitionPosition(source, name, cursor) {
-  for (const item of bindingsAt(source, cursor)) {
+  for (const item of [...bindingsAt(source, cursor), ...recordDeclarations(source)]) {
     if (item.name !== name) continue;
     const offset = item.at;
     const before = source.slice(0, offset);
@@ -257,7 +308,8 @@ function activate(context) {
     const file = moduleFile(name, dir);
     if (!file) return undefined;
     try {
-      return { functions: moduleFunctions(fs.readFileSync(file, 'utf8')), origin: path.basename(file) };
+      const source = fs.readFileSync(file,'utf8');
+      return { functions: moduleFunctions(source), records: recordDeclarations(source), file, source, origin: path.basename(file) };
     } catch {
       return undefined;
     }
@@ -288,15 +340,24 @@ function activate(context) {
       const before = document
         .lineAt(position.line)
         .text.slice(0, position.character);
-      const member = /(?:^|[^\p{L}\p{Nd}_])([\p{L}_][\p{L}\p{Nd}_]*)\s*\.\s*[\p{L}\p{Nd}_]*$/u.exec(before);
+      const member = memberPath(before);
       if (!member) {
-        if (!/:\s*\w*$/.test(before) || !typePosition(document.getText(),document.offsetAt(position))) return undefined;
-        return TYPES.map(name => new vscode.CompletionItem(name,vscode.CompletionItemKind.TypeParameter));
+        if (!/:\s*[\p{L}\p{Nd}_]*$/u.test(before) || !typePosition(document.getText(),document.offsetAt(position))) return undefined;
+        const names = [...TYPES,...recordDeclarations(document.getText()).map(r=>r.name)];
+        return names.map(name => new vscode.CompletionItem(name,vscode.CompletionItemKind.TypeParameter));
       }
-      const decls = declarations(document, member[1]);
+      const loadModule = name => declarations(document,name);
+      const found = recordMembers(document.getText(),document.offsetAt(position),member,loadModule);
+      if (found) return found.record.fields.map(field=>{
+        const item = new vscode.CompletionItem(field.name,vscode.CompletionItemKind.Field);
+        item.detail = found.record.name + '.' + field.name + ': ' + field.type;
+        return item;
+      });
+      if (member.length !== 1) return undefined;
+      const decls = loadModule(member[0]);
       if (!decls) return undefined;
       const {functions, origin} = decls;
-      return functions.map(f => {
+      const items = functions.map(f => {
         const item = new vscode.CompletionItem(
           f.name,
           vscode.CompletionItemKind.Function
@@ -305,6 +366,12 @@ function activate(context) {
         item.insertText = new vscode.SnippetString(snippet(f.name, f.params));
         return item;
       });
+      for (const record of decls.records || []) {
+        const item = new vscode.CompletionItem(record.name,vscode.CompletionItemKind.Struct);
+        item.detail = 'record ' + record.name + ' — ' + origin;
+        items.push(item);
+      }
+      return items;
     }
   };
   // Ctrl+click: `module.func` opens the module file, a plain name stays here.
@@ -316,10 +383,19 @@ function activate(context) {
       const before = document
         .lineAt(position.line)
         .text.slice(0, word.start.character);
-      const member = /(?:^|[^\p{L}\p{Nd}_])([\p{L}_][\p{L}\p{Nd}_]*)\s*\.\s*$/u.exec(before);
+      const member = memberPath(before);
       let source, uri;
       if (member) {
-        const moduleName = member[1];
+        const found = recordMembers(document.getText(),document.offsetAt(position),member,n=>declarations(document,n));
+        if (found) {
+          const field = found.record.fields.find(f=>f.name===name);
+          if (!field) return undefined;
+          const prefix = (found.module?.source || document.getText()).slice(0,field.at);
+          const uri = found.module ? vscode.Uri.file(found.module.file) : document.uri;
+          return new vscode.Location(uri,new vscode.Position(prefix.split('\n').length-1,field.at-prefix.lastIndexOf('\n')-1));
+        }
+        if (member.length !== 1) return undefined;
+        const moduleName = member[0];
         if (moduleName === 'webview') return undefined;
         if (!importedModules(document.getText()).has(moduleName)) return undefined;
         const dir = document.uri.scheme === 'file'
@@ -364,6 +440,9 @@ module.exports = {
   deactivate,
   codeOnly,
   importedModules,
+  recordDeclarations,
+  recordMembers,
+  memberPath,
   signatureLabel,
   typePosition,
   declarationsAt,

@@ -200,6 +200,17 @@ print total(250, 3)  // 750
 
 Можно указать типы только для части параметров. Запись `string?` допускает строку или `null`. MITQ проверяет значения при вызове и возврате. [Правила типизации](docs/guide.md#необязательные-типы-функций) · [Пример](examples/annotations.mtq)
 
+### Записи
+
+```mitq
+record User { name: string, age: number }
+user = User { name: "Ani", age: 24 }
+user.age += 1
+print user.name, user.age  // Ani 25
+```
+
+MITQ проверяет типы полей при создании и изменении записи. [Руководство](docs/guide.md#записи) · [Пример с вложенными записями](examples/records.mtq)
+
 ## Интерактивный пример
 
 В PowerShell запустите `mitq examples\scores.mtq`. Введите имя и три оценки по одной на строке. [Программа](examples/scores.mtq) использует ввод с клавиатуры, массивы, логические операторы и функцию вычисления среднего. На Linux и macOS подставьте `examples/scores.mtq` вместо `examples/hello.mtq` в таблице ниже.

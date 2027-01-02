@@ -384,6 +384,7 @@ fn generate() {
             if id==1 { emitBytes("\x58") }
             rel("\xe9",n)
         }
+        if op==34 { helper(kernelId("recordOf"),1); emitBytes("\x50") }
         if op==33 {
             pushInt(n)
             helper(kernelId("guardType"),3)
@@ -433,7 +434,9 @@ fn generate() {
                     emitBytes("\x48\x85\xc0\x48\x0f\x44\xc1")
                 } else {
                     emitBytes("\x50")
-                    if op==2 { helper(kernelId("callable"),1) } else { helper(check,1) }
+                    if op==2 { helper(kernelId("callable"),1) }
+                    else if id==1 { helper(kernelId("checkMember"),1) }
+                    else { helper(check,1) }
                 }
             }
             emitBytes("\x50")

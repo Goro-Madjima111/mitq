@@ -83,6 +83,17 @@ print total(250, 3)  // 750
 
 Annotate only the parameters you want to check. Use `string?` for a string or `null`. MITQ checks values on call and return. [Type rules](docs/guide.en.md#optional-function-types) · [Example](examples/annotations.mtq)
 
+## Records
+
+```mitq
+record User { name: string, age: number }
+user = User { name: "Ani", age: 24 }
+user.age += 1
+print user.name, user.age  // Ani 25
+```
+
+MITQ checks field types when you create or update a record. [Guide](docs/guide.en.md#records) · [Nested records example](examples/records.mtq)
+
 ## Choose an example
 
 | Goal | Where to start |

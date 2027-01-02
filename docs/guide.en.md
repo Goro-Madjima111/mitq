@@ -41,6 +41,7 @@ The language reserves `if`, `else`, `repeat`, `while`, `for`, `in`, `break`, `co
 | `[1, 2]` | `"array"` |
 | `{"id": 1}` | `"dictionary"` |
 | `len` or a user function | `"function"` |
+| An instance of the [record](#records) `User` | `"User"` or a qualified name such as `"models.User"` |
 
 ```mitq
 price = "12.50"
@@ -159,7 +160,7 @@ print show()       // Choosing a default, then Guest on a new line
 
 Supplying any value, including `null`, `false`, `0` or `""`, skips evaluation of the default. The same rules apply to calls through variables, imported modules and [JavaScript](bridge.en.md).
 
-Run `mitq examples/defaults.mtq` or build the [example](../examples/defaults.mtq) with `mitq build examples/defaults.mtq -o Defaults`. In VS Code and Cursor, version 0.21.0 of the MITQ extension provides the `fndef` snippet. Type `(` or a comma to see the full signature. Module completions insert only required arguments.
+Run `mitq examples/defaults.mtq` or build the [example](../examples/defaults.mtq) with `mitq build examples/defaults.mtq -o Defaults`. In VS Code and Cursor, version 0.22.0 of the MITQ extension provides the `fndef` snippet. Type `(` or a comma to see the full signature. Module completions insert only required arguments.
 
 ### Anonymous functions
 
@@ -198,7 +199,7 @@ import transforms
 print transforms.apply(21, fn(x) { return x * 2 })
 ```
 
-Run the [example](../examples/anonymous.mtq) with `mitq examples/anonymous.mtq` or compile it with `mitq build examples/anonymous.mtq -o Anonymous`. In VS Code and Cursor, MITQ 0.21.0 adds the `fnanon` snippet. After `double = fn(x) { … }`, type `double(` for signature help or press F12 on a call to jump to the assignment.
+Run the [example](../examples/anonymous.mtq) with `mitq examples/anonymous.mtq` or compile it with `mitq build examples/anonymous.mtq -o Anonymous`. In VS Code and Cursor, MITQ 0.22.0 adds the `fnanon` snippet. After `double = fn(x) { … }`, type `double(` for signature help or press F12 on a call to jump to the assignment.
 
 ### Lexical closures
 
@@ -242,7 +243,7 @@ print account["read"]()  // 125
 - Inside a function, a `for` loop shares one loop variable across iterations. For independent values, call a function on each iteration that takes the value as a parameter and returns a closure.
 - The garbage collector reclaims unreachable closures and captured data, including cycles.
 
-Run [both examples](../examples/closures.mtq) with `mitq examples/closures.mtq` or compile them with `mitq build examples/closures.mtq -o Closures`. MITQ 0.21.0 for VS Code and Cursor adds the `fnclosure` snippet. Press F12 on `count` inside the closure to find the outer assignment. Type `first(` to see `step = 1`.
+Run [both examples](../examples/closures.mtq) with `mitq examples/closures.mtq` or compile them with `mitq build examples/closures.mtq -o Closures`. MITQ 0.22.0 for VS Code and Cursor adds the `fnclosure` snippet. Press F12 on `count` inside the closure to find the outer assignment. Type `first(` to see `step = 1`.
 
 ### Optional function types
 
@@ -268,6 +269,7 @@ Nullability and argument omission are separate. A parameter declared as `name: s
 | --- | --- |
 | `number`, `string`, `boolean` | A number, string or boolean respectively |
 | `array`, `dictionary` | An array or dictionary. Check individual items and fields separately |
+| `User`, `models.User` | An instance of the specified [record](#records) type |
 | `function` | Any callable, including built-ins and closures. The signature of the callable is unchecked |
 | `null` | Only `null`. Useful for functions that return no value |
 | `any` or no annotation | Any value, including `null` |
@@ -292,7 +294,53 @@ print apply(5, fn(x: number): number { return x * x })  // 25
 
 Value checks run at runtime in the interpreter and in programs compiled with `mitq build`. Annotations leave subsequent local assignments unrestricted. Calling `total("250")` reports the line declaring `price`, the expected type `number` and the actual type `string`. Convert explicitly with `total(num("250"))`. A result mismatch points to the `return` statement or closing brace.
 
-Run the [example](../examples/annotations.mtq) with `mitq examples/annotations.mtq` or compile it with `mitq build examples/annotations.mtq -o Annotations`. In VS Code and Cursor, MITQ 0.21.0 suggests types after `:`, shows the result type in signature help and adds the `fntyped` snippet.
+Run the [example](../examples/annotations.mtq) with `mitq examples/annotations.mtq` or compile it with `mitq build examples/annotations.mtq -o Annotations`. In VS Code and Cursor, MITQ 0.22.0 suggests types after `:`, shows the result type in signature help and adds the `fntyped` snippet.
+
+### Records
+
+A record groups a fixed set of fields. Declare a type with `record` at the top level before its first use. Give each field a type, then create a value by listing the fields by name.
+
+```mitq
+record User {
+    name: string,
+    age: number,
+    email: string?
+}
+
+fn birthday(user: User): User {
+    user.age += 1
+    return user
+}
+
+ani = User { name: "Ani", age: 24, email: null }
+older = birthday(ani)
+print type(older), older.name  // User Ani
+print ani.age, older.age       // 24 25
+```
+
+Supply every field exactly once in any order. Expressions run in the order written. The field `email: string?` accepts `null` and is still required. Use `any` to allow any value. A field can reference an earlier record or its enclosing record, for example `record Node { value: number, next: Node? }`.
+
+Read or update a field with `older.age` or `older["age"]`. Both forms check the field name. As with arrays, updating a copy preserves the original value, including nested fields.
+
+```mitq
+record City { name: string }
+record Address { city: City }
+
+home = Address { city: City { name: "Yerevan" } }
+office = home
+office.city.name = "Gyumri"
+print home.city.name, office.city.name  // Yerevan Gyumri
+```
+
+**When checks run**
+
+- The parser rejects unknown field types, duplicate declarations, and extra, missing or repeated fields in a literal.
+- At runtime MITQ checks field values on construction and every update. For example, `older.age = "25"` reports the field `User.age`, the expected type `number` and the actual type `string`. Convert strings explicitly with `num`.
+- A record's declaration determines its type. A parameter declared as `user: User` accepts only `User`. A dictionary or a `Customer` with identical fields causes an error. Use `User?` to allow `null`.
+
+In a [module](packages.en.md#records-in-modules) named `models.mtq` use `User`. After `import models` in the main file use `models.User`. The function `http.json` serializes records and nested records as JSON objects. JSON omits the type name. Construct records explicitly from validated input fields when reading external data.
+
+Run the [example](../examples/records.mtq) with `mitq examples/records.mtq` or compile it with `mitq build examples/records.mtq -o Records`. MITQ 0.22.0 for VS Code and Cursor adds the `record` snippet. In the example, typing `team.owner.` suggests `name`, `age` and `email`. Press F12 on a field to open its declaration.
 
 ## Strings and arrays
 

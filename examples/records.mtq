@@ -1,0 +1,23 @@
+record User {
+    name: string,
+    age: number,
+    email: string?
+}
+
+record Team {
+    title: string,
+    owner: User
+}
+
+fn birthday(user: User): User {
+    user.age += 1
+    return user
+}
+
+ani = User { name: "Ani", age: 24, email: null }
+team = Team { title: "MITQ", owner: birthday(ani) }
+team.owner.email = "ani@example.com"
+
+print type(team.owner), team.owner.name
+print ani.age, team.owner.age
+print ani.email, team.owner.email

@@ -91,6 +91,10 @@ fn fail(msg) {
     writeAll(load(base()+32),"\n"+16,1)
     quit(1)
 }
+fn checkMember(v) {
+    if v==0 { fail("Неизвестная переменная. Для доступа к модулю добавьте import") }
+    return v
+}
 fn check(v) {
     if v==0 { fail("Неизвестная переменная") }
     return v
@@ -388,6 +392,51 @@ fn dictCall(id,args) {
     }
     fail("Invalid dictionary operation")
 }
+// Kind 10 contains a nominal tag and three traced references: qualified
+// name, private ordered field dictionary and immutable type descriptors.
+fn recordValue(tag,name,fields,checks) {
+    obj=heap(40)
+    store(obj,10)
+    store(obj+8,tag)
+    store(obj+16,name)
+    store(obj+24,fields)
+    store(obj+32,checks)
+    return obj
+}
+fn recordOf(items) {
+    count=expect(items,4)
+    if count<2 or (count-2)%5!=0 { fail("Invalid record layout") }
+    n=(count-2)/5
+    fields=newDict(n)
+    checks=array(2*n)
+    line=load(base()+856)
+    p=items+32
+    q=checks+16
+    repeat n {
+        key=load(p)
+        tag=load(p+8)
+        message=load(p+16)
+        store(base()+856,value(load(p+24)))
+        item=guardType(load(p+32),message,value(tag))
+        dictPut(fields,key,item)
+        store(q,tag)
+        store(q+8,message)
+        p=p+40
+        q=q+16
+    }
+    store(base()+856,line)
+    return recordValue(value(load(items+16)),load(items+24),fields,checks)
+}
+fn recordOffset(v,k) {
+    fields=load(v+24)
+    if load(check(k))!=3 { fail("Имя поля должно быть строкой") }
+    offset=load(dictSlot(fields,k))
+    if offset==0 {
+        label=binary(load(v+16),".",16,0)
+        fail(binary("Неизвестное поле ",binary(label,k,16,0),16,0))
+    }
+    return offset
+}
 fn index(v,k) {
     if load(check(v))==8 {
         offset=load(dictSlot(v,k))
@@ -400,6 +449,7 @@ fn index(v,k) {
     return 16+8*i
 }
 fn indexAt(v,k) {
+    if load(check(v))==10 { return load(load(v+24)+recordOffset(v,k)+8) }
     if load(check(v))==3 {
         i=checkedPosition(k,textLength(v))
         p=byteOffset(v,i)
@@ -410,6 +460,14 @@ fn indexAt(v,k) {
 fn change(v,args,n) {
     if n==0 { return load(args) }
     k=load(args+8*n)
+    if load(check(v))==10 {
+        offset=recordOffset(v,k)
+        fields=change(load(v+24),args,n)
+        // Each pair in the field dictionary has a matching descriptor pair.
+        checkPair=load(v+32)+16+(offset-24)
+        guardType(load(fields+offset+8),load(checkPair+8),value(load(checkPair)))
+        return recordValue(load(v+8),load(v+16),fields,load(v+32))
+    }
     if load(check(v))==3 { fail("Строка неизменяема. Используйте replace или slice") }
     if load(check(v))==8 {
         offset=load(dictSlot(v,k))
@@ -622,6 +680,11 @@ fn render(out,v,depth) {
         formatText(out,"]")
     }
     if kind==5 { formatText(out,"null") }
+    if kind==10 {
+        formatText(out,load(v+16))
+        formatText(out," ")
+        return render(out,load(v+24),depth)
+    }
     if kind==8 {
         formatText(out,"{")
         i=0
@@ -648,10 +711,20 @@ fn typeName(v) {
     if kind==5 { return "null" }
     if kind==6 { return "function" }
     if kind==8 { return "dictionary" }
+    if kind==10 { return load(v+16) }
     fail("Неизвестный тип значения")
 }
 fn guardType(v,prefix,tag) {
     kind=load(check(v))
+    if tag==0 { return v }
+    if tag>=32 {
+        if tag%2==1 {
+            if kind==5 { return v }
+            tag=tag-1
+        }
+        if kind!=10 or load(v+8)!=tag { fail(binary(prefix,typeName(v),16,0)) }
+        return v
+    }
     if tag>=16 {
         if kind==5 { return v }
         tag=tag-16
@@ -1187,6 +1260,7 @@ fn vmHost(name,args,n,a,b) {
         v=load(varAddress(a,id))
         if v==0 { v=load(base()+300000+8*id) }
         if boolean(arg(args,n,4)) { return callable(v) }
+        if v==0 and value(arg(args,n,3))==1 { return checkMember(v) }
         return check(v)
     }
     if same(name,"callee") {
@@ -1273,6 +1347,7 @@ fn host(args,n) {
         if same(name,"size") { return integer(load(check(a)+8)) }
         if same(name,"type") { return integer(load(a)) }
         if same(name,"dict") { return dictOf(a) }
+        if same(name,"record") { return recordOf(a) }
         if same(name,"floor") {
             i=value(a)
             if fpLt(load(a+8),asFloat(i)) { i=i-1 }

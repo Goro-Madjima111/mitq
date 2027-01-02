@@ -156,6 +156,7 @@ fn armRow(row,locals,raw) {
     n=row[1]
     id=row[2]
     if op=="jump" { armDrop(id); armLink(0,n) }
+    if op==34 { armCall(kernelId("recordOf"),1); armPush() }
     if op==33 {
         armConst(n)
         armCall(kernelId("guardType"),3)
@@ -202,7 +203,9 @@ fn armRow(row,locals,raw) {
                 emitBytes(/* cmp x0,#0; csel x0,x1,x0,eq */ (word(0xf100001fp0)+word(0x9a800020p0)))
             } else {
                 armPush()
-                if op==2 { armCall(kernelId("callable"),1) } else { armCall(kernelId("check"),1) }
+                if op==2 { armCall(kernelId("callable"),1) }
+                else if id==1 { armCall(kernelId("checkMember"),1) }
+                else { armCall(kernelId("check"),1) }
             }
         }
         armPush()

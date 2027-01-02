@@ -121,12 +121,23 @@ try{
   assert.equal(run(join(dir,'closure-gc'+ext),[],'hello\n150000\n'),'hello!! true\n');
   compare('annotations',readFileSync(join(root,'examples/annotations.mtq'),'utf8'),
     [['','250 750\nGuest Ani\n25\n11 14\n']]);
+  compare('records',readFileSync(join(root,'examples/records.mtq'),'utf8'),
+    [['','User Ani\n24 25\nnull ani@example.com\n']]);
+  writeFileSync(join(dir,'models.mtq'),'record User{name:string} fn make(name:string):User{return User{name:name}} fn label(u:User):string{return u.name}');
+  compare('record-module',
+    'import models record User{name:string} fn same(u:models.User):models.User{return u} a=models.User{name:input()} print type(a),models.label(same(a)),models.make("Bob").name,type(User{name:"Jen"})',
+    [['Ani','models.User Ani Bob User\n']]);
+  compare('record-gc',
+    'record State{count:number,label:string} fn make(s:State){return fn(){s.count+=1 return s}} get=make(State{label:input()+"!",count:3}) repeat num(input()){tmp=State{count:1,label:"x"}} print get().label,get().count',
+    [['Ani\n500\n','Ani! 5\n']]);
+  assert.equal(run(join(dir,'record-gc'+ext),[],'Ani\n150000\n'),'Ani! 5\n');
   writeFileSync(join(dir,'typed.mtq'),
     'fn apply(x:number,f:function):number{return f(x)} fn wrong(x):boolean{return x}');
   compare('typed-module',
     'import typed call=typed.apply print call(num(input()),fn(x:number):number{return x*2})',
     [['21','42\n']]);
   for (const [src,diagnostic] of [
+    ['import models record User{name:string} models.label(User{name:input()})',/models\.User.*получен User/],
     ['import typed typed.apply(input(),len)',/typed\.apply.*number.*string/],
     ['import typed typed.wrong(input())',/typed\.wrong.*boolean.*string/]
   ]) {

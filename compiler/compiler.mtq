@@ -207,6 +207,9 @@ boxedLocals=vec()
 parameters=vec()
 requiredArgs=vec()
 imports=vec()
+recordNames=vec()
+recordFields=vec()
+primitiveTypes=["any","number","boolean","string","array","null","function","","dictionary"]
 ir=vec()
 literals=vec()
 values=vec()
@@ -287,15 +290,15 @@ fn reference() {
     name=peek()
     id=variable(name)
     advance()
-    if take(".") {
+    if peek()=="." and __io("find",imports,get(symbols,id))>=0 {
+        advance()
         name=get(symbols,id)
-        if __io("find",imports,name)<0 { error(lineNo(),"Сначала добавьте import для пакета") }
         at=lineNo()
         // Keep the existing SQL NULL constructor callable after reserving null.
         if name=="db" and take("null") { qualified="db.null" }
         else { qualified=name+"."+identifier() }
         id=intern(qualified)
-        if get(parameters,id)==false and not builtinName(qualified) { error(at,"Нет такой функции в пакете") }
+        if get(parameters,id)==false and not builtinName(qualified) and __io("find",recordNames,qualified)<0 { error(at,"Нет такой функции в пакете") }
     }
     return id
 }
@@ -362,6 +365,14 @@ fn dictionaryItems(depth) {
         if not take(",") { need("}"); return n }
     }
 }
+// Dot access uses the same key path as indexing, including nested writes.
+fn readKey(depth,at) {
+    if take(".") { literal(3,identifier(),at); return true }
+    if not take("[") { return false }
+    expression(1,depth+1)
+    need("]")
+    return true
+}
 fn postfix(depth) {
     repeat size(get(state,0)) {
         at=lineNo()
@@ -369,15 +380,14 @@ fn postfix(depth) {
             n=arguments(")",depth)
             emit(6,n,0,at)
         } else {
-            if not take("[") { return }
-            expression(1,depth+1)
-            need("]")
+            if not readKey(depth,at) { return }
             emit(5,0,0,at)
         }
     }
 }
 fn loadName(id,at) {
     if peek()=="(" { return emit(2,id,0,at) }
+    if peek()=="." { return emit(1,id,1,at) }
     return emit(1,id,0,at)
 }
 fn expression(minimum,depth) {
@@ -407,7 +417,11 @@ fn expression(minimum,depth) {
                         if take("false") { literal(2,0,at) }
                         else {
                             if t[1]!=4 { error(at,"Ожидалось выражение") }
-                            loadName(reference(),at)
+                            id=reference()
+                            schema=-1
+                            if peek()=="{" { schema=__io("find",recordNames,get(symbols,id)) }
+                            if schema>=0 { recordLiteral(schema,depth,at) }
+                            else { loadName(id,at) }
                         }
                     }
                 }
@@ -433,23 +447,85 @@ fn expression(minimum,depth) {
     }
 }
 // A missing annotation and "any" both leave the value unchecked.
-// Tags match typeName in the native kernel. Bit 4 also accepts null.
+// Primitive tags use bit 4 for nullability. Record types have their own
+// namespace of even tags starting at 32, with the low bit for nullability.
 fn readAnnotation() {
     if not take(":") { return false }
     at=lineNo()
     name=peek()
     if token()[1]!=4 and name!="null" { error(at,"Ожидалось имя типа") }
     advance()
-    names=["any","number","boolean","string","array","null","function","","dictionary"]
-    tag=find(names,name)
-    if tag<0 { error(at,"Неизвестный тип "+name) }
+    tag=find(primitiveTypes,name)
+    if tag<0 {
+        if take(".") {
+            if __io("find",imports,name)<0 { error(at,"Сначала добавьте import для пакета") }
+            name=name+"."+identifier()
+        } else if get(state,2)!="" { name=get(state,2)+"."+name }
+        index=__io("find",recordNames,name)
+        if index<0 { error(at,"Неизвестный тип "+name) }
+        tag=32+2*index
+    }
     if take("?") {
         if tag==0 or tag==5 or peek()=="?" { error(at,"Лишний знак ? в типе "+name) }
-        tag=tag+16
+        if tag>=32 { tag=tag+1 } else { tag=tag+16 }
         name=name+"?"
     }
     if tag==0 { return false }
     return [tag,name]
+}
+fn recordDefinition(at) {
+    name=identifier()
+    if contains(primitiveTypes,name) or builtinName(name) { error(at,"Недопустимое имя записи "+name) }
+    if get(state,2)!="" { name=get(state,2)+"."+name }
+    if __io("find",recordNames,name)>=0 { error(at,"Запись уже определена "+name) }
+    // Register before parsing fields so a nullable field can refer to itself.
+    put(recordNames,name)
+    need("{")
+    fields=[]
+    specs=[]
+    while not take("}") {
+        line=lineNo()
+        key=identifier()
+        if contains(fields,key) { error(line,"Повтор поля "+name+"."+key) }
+        if peek()!=":" { error(line,"Укажите тип поля "+name+"."+key) }
+        spec=readAnnotation()
+        if spec==false { spec=[0,"any"] }
+        fields=append(fields,key)
+        specs=append(specs,spec)
+        if not take(",") { need("}"); break }
+    }
+    put(recordFields,[fields,specs])
+}
+fn recordLiteral(index,depth,at) {
+    name=get(recordNames,index)
+    fields=get(recordFields,index)[0]
+    specs=get(recordFields,index)[1]
+    seen=[]
+    need("{")
+    literal(1,32+2*index,at)
+    literal(3,name,at)
+    // Keep source order for side effects and for the runtime field table.
+    while not take("}") {
+        line=lineNo()
+        key=identifier()
+        pos=find(fields,key)
+        if pos<0 { error(line,"Неизвестное поле "+name+"."+key) }
+        if contains(seen,key) { error(line,"Повтор поля "+name+"."+key) }
+        seen=append(seen,key)
+        spec=specs[pos]
+        need(":")
+        literal(3,key,line)
+        literal(1,spec[0],line)
+        literal(3,"Поле "+name+"."+key+" — ожидался тип "+spec[1]+", получен ",line)
+        literal(1,line,line)
+        expression(1,depth+1)
+        if not take(",") { need("}"); break }
+    }
+    for field in fields {
+        if not contains(seen,field) { error(at,"Не задано поле "+name+"."+field) }
+    }
+    emit(4,2+5*len(fields),0,at)
+    emit(34,0,0,at)
 }
 // Op 33 consumes the value and diagnostic prefix and returns the original
 // value unchanged. Both execution modes use the same kernel check.
@@ -651,15 +727,13 @@ fn module(at) {
 fn indices(base,at) {
     chain=[base]
     repeat size(get(state,0)) {
-        if not take("[") { return chain }
-        expression(1,1)
-        need("]")
+        if not readKey(0,at) { return chain }
         chain=append(chain,emit(5,0,0,at))
     }
 }
 fn statement(at) {
     if token()[1]!=4 or peek()=="true" or peek()=="false" { error(at,"Ожидалось имя переменной") }
-    member=get(get(state,0),get(state,1)+1)[0]=="."
+    member=get(get(state,0),get(state,1)+1)[0]=="." and __io("find",imports,peek())>=0
     id=reference()
     if member and peek()!="(" { error(at,"Функции пакета доступны только для вызова") }
     base=loadName(id,at)
@@ -750,7 +824,14 @@ fn conditional(depth,at) {
 }
 fn command(depth) {
     at=lineNo()
-    if get(state,2)!="" and depth==0 and peek()!="fn" { error(at,"В библиотеке разрешены только объявления fn") }
+    // Contextual keyword: older programs can still use record as a name.
+    if peek()=="record" and get(get(state,0),get(state,1)+1)[1]==4 {
+        if depth!=0 { error(at,"Объявите запись на верхнем уровне") }
+        advance()
+        recordDefinition(at)
+        return
+    }
+    if get(state,2)!="" and depth==0 and peek()!="fn" { error(at,"В библиотеке разрешены только объявления fn и record") }
     if take("import") {
         if depth!=0 { error(at,"import разрешён только на верхнем уровне") }
         module(at)
@@ -758,7 +839,7 @@ fn command(depth) {
     }
     if take("fn") {
         if peek()=="(" {
-            if get(state,2)!="" and depth==0 { error(at,"В библиотеке разрешены только объявления fn") }
+            if get(state,2)!="" and depth==0 { error(at,"В библиотеке разрешены только объявления fn и record") }
             anonymous(at)
             if peek()!="(" { error(lineNo(),"Ожидался вызов анонимной функции") }
             postfix(0)
@@ -2000,6 +2081,7 @@ fn executeBody(pc,locals,depth,supplied) {
         n=row[1]
         at=row[3]
         if op==32 and supplied>row[2] { pc=n }
+        if op==34 { set(stack,sp-1,__io("record",get(stack,sp-1))) }
         if op==33 {
             sp=sp-1
             __io("guard",get(stack,sp-1),get(stack,sp),n)
@@ -2009,7 +2091,7 @@ fn executeBody(pc,locals,depth,supplied) {
             sp=sp+1
         }
         if op==1 or op==2 {
-            v=__io("lookup",locals,n,at,op==2)
+            v=__io("lookup",locals,n,row[2],op==2)
             if len(get(captures,n))>0 { v=__io("capture",v,locals,get(captures,n)) }
             __io("slot",stack,sp,v)
             sp=sp+1

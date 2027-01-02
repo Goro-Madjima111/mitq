@@ -165,6 +165,17 @@
       "}$0"
     ]
   },
+  "Record with typed fields": {
+    "prefix": "record",
+    "body": [
+      "record ${1:User} {",
+      "    ${2:name}: ${3:string},",
+      "    ${4:age}: ${5:number}",
+      "}",
+      "$0"
+    ],
+    "description": "Запись с типизированными полями / Record with typed fields"
+  },
   "Function with types": {
     "prefix": "fntyped",
     "body": [

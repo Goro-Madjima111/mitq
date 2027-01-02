@@ -25,7 +25,7 @@ try {
             Add-MITQFile $doc $doc
         }
     }
-    foreach ($name in 'hello','greeting','scores','functions','defaults','anonymous','closures','annotations','loops','operators','dictionaries','types','sequences','order','contacts','dispatch') {
+    foreach ($name in 'hello','greeting','scores','functions','defaults','anonymous','closures','annotations','records','loops','operators','dictionaries','types','sequences','order','contacts','dispatch') {
         Add-MITQFile "examples/$name.mtq" "examples/$name.mtq"
     }
     foreach ($name in 'WebView2Loader.dll','WebView2-LICENSE.txt','WebView2-NOTICE.txt') {
